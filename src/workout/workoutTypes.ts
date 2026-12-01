@@ -229,7 +229,7 @@ export const WORKOUT_NOTES_MAX_LENGTH = 1000;
 
 // ── Quick Start & Completed Workout ──────────────────────────────────
 
-export type QuickStartType = 'free_run' | 'distance' | 'timed' | 'intervals' | 'tempo' | 'easy_run' | 'custom';
+export type QuickStartType = 'free_run' | 'distance' | 'timed' | 'intervals' | 'tempo' | 'easy_run' | 'run_walk' | 'custom';
 
 /** Conditions at the end of a run, from Apple WeatherKit. Stored in metric. */
 export interface RunWeather {

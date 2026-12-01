@@ -56,6 +56,11 @@ export const WORKOUT_TYPES: WorkoutTypeInfo[] = [
     example: '30 min at a pace you could chat at',
   },
   {
+    name: 'Run / Walk',
+    summary: 'Alternating between running and walking. A great way to build up to continuous running, manage longer distances, or ease back after time off.',
+    example: '8 × (2 min run, 1 min walk)',
+  },
+  {
     name: 'Recovery',
     summary: 'Very light running on the day after a hard session. Finish feeling like you could do more.',
     example: '20 min, effort 2–3',

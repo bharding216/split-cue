@@ -128,6 +128,21 @@ function factoryDefault(type: QuickStartType): WorkoutDefinition {
         ],
       };
 
+    case 'run_walk':
+      return {
+        ...base,
+        name: 'Run / Walk',
+        category: 'easy',
+        blocks: [
+          seg('warmup', time(180), { label: 'Walk', intensity: 'easy' }),
+          repeat(8, [
+            seg('run', time(120), { label: 'Run', intensity: 'easy' }),
+            seg('recovery', time(60), { label: 'Walk' }),
+          ]),
+          seg('cooldown', time(120), { label: 'Walk', intensity: 'easy' }),
+        ],
+      };
+
     case 'custom':
     default:
       return {
@@ -213,6 +228,21 @@ function newRunnerDefault(type: QuickStartType): WorkoutDefinition | null {
         ],
       };
 
+    case 'run_walk':
+      return {
+        ...base,
+        name: 'Run / Walk',
+        category: 'easy',
+        blocks: [
+          seg('warmup', time(180), { label: 'Walk', intensity: 'easy' }),
+          repeat(8, [
+            seg('run', time(60), { label: 'Run', intensity: 'easy' }),
+            seg('recovery', time(60), { label: 'Walk' }),
+          ]),
+          seg('cooldown', time(120), { label: 'Walk', intensity: 'easy' }),
+        ],
+      };
+
     default:
       return null;
   }
@@ -271,6 +301,7 @@ export const QUICK_START_TILES: { type: QuickStartType; label: string; icon: str
   { type: 'intervals', label: 'Intervals', icon: 'repeat', color: '#F87171' },
   { type: 'tempo', label: 'Tempo', icon: 'speedometer-outline', color: '#FBBF24' },
   { type: 'easy_run', label: 'Easy Run', icon: 'leaf-outline', color: '#4ADE80' },
+  { type: 'run_walk', label: 'Run / Walk', icon: 'walk-outline', color: '#38BDF8' },
   { type: 'custom', label: 'Custom', icon: 'settings-outline', color: '#94A3B8' },
   { type: 'free_run', label: 'Free Run', icon: 'footsteps-outline', color: '#A78BFA' },
 ];

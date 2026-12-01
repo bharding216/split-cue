@@ -474,9 +474,12 @@ export function paceCue(
 
 // ── Clip lists for pre-generation ────────────────────────────────────
 
+/** Common custom labels that should be pre-generated alongside default labels. */
+const EXTRA_SHARED_LABELS = ['Walk', 'Jog', 'Easy Jog'];
+
 /** Pieces any workout can use, independent of its labels and names. */
 function sharedCuePieces(unit: PaceUnit): Piece[] {
-  const labels = SEGMENT_TYPES.map(defaultSegmentLabel);
+  const labels = [...SEGMENT_TYPES.map(defaultSegmentLabel), ...EXTRA_SHARED_LABELS];
   return [
     ...range(1, SHARED_MAX_MINUTES).flatMap((m) => [
       minutesPiece(m, false),
