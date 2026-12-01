@@ -76,7 +76,7 @@ export default (context: ConfigContext): ExpoConfig =>
 const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
   name: APP_NAME,
   slug: 'pace-cue',
-  version: '1.10.0',
+  version: '1.11.0',
   orientation: 'portrait',
   icon: './assets/icon.png',
   userInterfaceStyle: 'dark',
