@@ -28,6 +28,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useStrava } from './useStrava';
 import {
   getPendingStravaUpload,
+  onStravaUploaded,
   stravaActivityUrl,
   STRAVA_AT_CAPACITY_MESSAGE,
   type PushResult,
@@ -121,6 +122,18 @@ export function StravaPushButton({
     };
   }, [completedEntryId, stravaActivityId]);
 
+  // If the upload finishes while this component is mounted (or re-mounts
+  // after the upload already completed), catch the success event.
+  useEffect(() => {
+    if (!completedEntryId) return;
+    return onStravaUploaded((entryId, activityId) => {
+      if (entryId === completedEntryId) {
+        setPushState('success');
+        setActivityUrl(stravaActivityUrl(activityId));
+      }
+    });
+  }, [completedEntryId]);
+
   // Don't render until the workout is saved and Strava status is known,
   // or when Strava isn't connected and connecting isn't offered here
   if (!completedEntryId) return null;
@@ -178,7 +191,12 @@ export function StravaPushButton({
       notes: notes?.trim() || undefined,
     };
 
-    applyResult(await strava.pushWorkout(completed, 'manual'));
+    // Fire-and-forget: the global toast handles feedback even if the
+    // user navigates away. The result still updates local state if
+    // the component is still mounted.
+    strava.pushWorkout(completed, 'manual').then((result) => {
+      applyResult(result);
+    });
   };
 
   if (pushState === 'success') {
@@ -256,6 +274,17 @@ export function StravaPushButton({
     );
   }
 
+  if (pushState === 'pushing') {
+    return (
+      <View style={styles.container}>
+        <View style={styles.uploadingRow}>
+          <ActivityIndicator color={STRAVA_ORANGE} size="small" />
+          <Text style={styles.uploadingText}>Uploading to Strava…</Text>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.container}>
       <TouchableOpacity
@@ -269,9 +298,7 @@ export function StravaPushButton({
         {busy ? (
           <>
             <ActivityIndicator color="#FFFFFF" size="small" />
-            <Text style={styles.pushBtnText}>
-              {pushState === 'connecting' ? 'Connecting to Strava…' : 'Uploading…'}
-            </Text>
+            <Text style={styles.pushBtnText}>Connecting to Strava…</Text>
           </>
         ) : (
           <>
@@ -346,6 +373,19 @@ const styles = StyleSheet.create({
     fontSize: FontSize.xs,
     color: Colors.textMuted,
     textAlign: 'center',
+  },
+  uploadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    paddingVertical: Spacing.sm,
+  },
+  uploadingText: {
+    flexShrink: 1,
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Colors.textSecondary,
   },
   successRow: {
     flexDirection: 'row',

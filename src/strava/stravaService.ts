@@ -349,6 +349,26 @@ export function onStravaUploaded(
   return () => uploadedListeners.delete(listener);
 }
 
+// ── Upload lifecycle events ──────────────────────────────────
+// Let global UI (e.g. a toast) react to upload start / finish
+// regardless of which screen is active.
+
+export type UploadEvent =
+  | { type: 'started'; entryId: string; workoutName: string; trigger: PushTrigger }
+  | { type: 'success'; entryId: string; activityUrl?: string; trigger: PushTrigger }
+  | { type: 'error'; entryId: string; error: string; trigger: PushTrigger };
+
+const uploadEventListeners = new Set<(event: UploadEvent) => void>();
+
+export function onUploadEvent(listener: (event: UploadEvent) => void): () => void {
+  uploadEventListeners.add(listener);
+  return () => uploadEventListeners.delete(listener);
+}
+
+function emitUploadEvent(event: UploadEvent): void {
+  uploadEventListeners.forEach((listener) => listener(event));
+}
+
 /** The upload already running for this history entry, if any. */
 export function getPendingStravaUpload(entryId: string): Promise<PushResult> | undefined {
   return pendingUploads.get(entryId);
@@ -373,9 +393,35 @@ export function pushWorkoutToStrava(
   const pending = pendingUploads.get(completed.id);
   if (pending) return pending;
 
-  const upload = uploadWorkout(completed, trigger).finally(() => {
-    pendingUploads.delete(completed.id);
+  emitUploadEvent({
+    type: 'started',
+    entryId: completed.id,
+    workoutName: completed.workoutName,
+    trigger,
   });
+
+  const upload = uploadWorkout(completed, trigger)
+    .then((result) => {
+      if (result.success) {
+        emitUploadEvent({
+          type: 'success',
+          entryId: completed.id,
+          activityUrl: result.activityUrl,
+          trigger,
+        });
+      } else {
+        emitUploadEvent({
+          type: 'error',
+          entryId: completed.id,
+          error: result.error ?? 'Upload failed',
+          trigger,
+        });
+      }
+      return result;
+    })
+    .finally(() => {
+      pendingUploads.delete(completed.id);
+    });
   pendingUploads.set(completed.id, upload);
   return upload;
 }

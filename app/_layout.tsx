@@ -43,6 +43,7 @@ import { openStoreListing, useVersionGate } from '../src/updates/requiredUpdate'
 import { useOtaUpdate } from '../src/updates/otaUpdate';
 import { RequiredUpdateScreen } from '../src/components/RequiredUpdateScreen';
 import { OptionalUpdateBanner } from '../src/components/OptionalUpdateBanner';
+import { StravaUploadToast } from '../src/strava/StravaUploadToast';
 
 Observe.configure({ environment: appInfo().environment });
 
@@ -486,6 +487,7 @@ function RootLayoutInner() {
       {versionGate.status === 'update-available' && !inWorkoutRun && (
         <OptionalUpdateBanner latestVersion={versionGate.latestVersion} />
       )}
+      <StravaUploadToast />
     </>
   );
 }
