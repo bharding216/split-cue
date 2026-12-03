@@ -240,6 +240,10 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
   ],
   updates: {
     url: 'https://u.expo.dev/15ab975c-acf7-482d-8059-edfe8218ef58',
+    // Only check automatically after crash recovery. All other update
+    // checking is done by useOtaUpdate() so we can defer downloads and
+    // reloads while a workout is in progress.
+    checkAutomatically: 'ON_ERROR_RECOVERY',
   },
   runtimeVersion: {
     policy: 'appVersion',

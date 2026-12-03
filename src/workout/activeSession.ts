@@ -63,6 +63,15 @@ function sessionFile(): File {
   return new File(Paths.document, 'active-workout.json');
 }
 
+/** Fast check for whether a workout session file exists on disk. */
+export function sessionFileExists(): boolean {
+  try {
+    return sessionFile().exists;
+  } catch {
+    return false;
+  }
+}
+
 export function saveActiveSession(
   session: Omit<ActiveSessionSnapshot, 'version' | 'savedAt'>,
 ): void {
