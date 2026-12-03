@@ -219,7 +219,7 @@ export const WORKOUT_TAG_GROUPS: readonly WorkoutTagGroup[] = [
     category: 'type',
     label: 'Run Type',
     icon: 'footsteps-outline',
-    tags: ['Easy Day', 'Long Run', 'Tempo', 'Speed Work', 'Race', 'Trail', 'Treadmill'],
+    tags: ['Easy Day', 'Long Run', 'Tempo', 'Speed Work', 'Race', 'Trail', 'Treadmill', 'Stroller'],
   },
 ] as const;
 
