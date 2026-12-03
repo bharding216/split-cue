@@ -506,9 +506,16 @@ function ActiveWorkoutInner({
     if (!entryId) return;
     hapticTap();
     track('post_workout_details_opened', { selected_feel: selectedFeel });
-    leaveFinishedScreen();
-    router.push(`/run/${entryId}` as any);
-  }, [leaveFinishedScreen, router, runner.completedEntryId, selectedFeel]);
+    // Perform cleanup without dismissAll — using replace instead so the
+    // navigation is a single atomic action. Calling dismissAll() then push()
+    // in the same tick causes React Navigation to batch the state updates;
+    // the push fires against the pre-dismiss state and gets overwritten,
+    // landing the user on the home screen with the details push lost.
+    annotations.flush();
+    startAutoUploadRef.current();
+    requestReviewAfterRun({ completed: runner.runCompleted, feel: selectedFeel });
+    router.replace(`/run/${entryId}` as any);
+  }, [annotations, router, runner.completedEntryId, runner.runCompleted, selectedFeel]);
 
   // ── Sharing ──
   const { openShare, shareSheet } = useShareSheet();
