@@ -294,9 +294,22 @@ function smoothGrades(
   return result;
 }
 
+/** Rank terrain types so we can pick the nearest-type neighbour when merging. */
+const TYPE_RANK: Record<TerrainType, number> = { uphill: 0, flat: 1, downhill: 2 };
+
+function typeDistance(a: TerrainType, b: TerrainType): number {
+  return Math.abs(TYPE_RANK[a] - TYPE_RANK[b]);
+}
+
 /**
  * Merge segments shorter than MIN_SEGMENT_DISTANCE_M into the adjacent
- * segment they are most similar to (preferring the previous neighbour).
+ * segment with the most similar terrain type.
+ *
+ * When a same-type neighbour exists the short segment is always absorbed
+ * there. Otherwise we pick the neighbour whose terrain type is closest
+ * (e.g. flat merges into uphill before downhill). This prevents a cascade
+ * where many short downhill segments near a hilltop get swallowed by a
+ * preceding uphill segment.
  */
 function mergeShortSegments(
   segments: RawSegment[],
@@ -316,12 +329,37 @@ function mergeShortSegments(
       const dist = route[seg.end].dist - route[seg.start].dist;
 
       if (dist < MIN_SEGMENT_DISTANCE_M && merged.length > 1) {
-        // Absorb into previous or next segment
-        if (next.length > 0) {
-          next[next.length - 1].end = seg.end;
+        const prev = next.length > 0 ? next[next.length - 1] : null;
+        const nxt = i + 1 < merged.length ? merged[i + 1] : null;
+
+        const prevSameType = prev != null && prev.type === seg.type;
+        const nxtSameType = nxt != null && nxt.type === seg.type;
+
+        if (prevSameType && !nxtSameType) {
+          // Same-type match on the left only
+          prev!.end = seg.end;
           changed = true;
-        } else if (i + 1 < merged.length) {
-          merged[i + 1].start = seg.start;
+        } else if (nxtSameType && !prevSameType) {
+          // Same-type match on the right only
+          nxt!.start = seg.start;
+          changed = true;
+        } else if (prevSameType && nxtSameType) {
+          // Both match — absorb into previous
+          prev!.end = seg.end;
+          changed = true;
+        } else if (prev && nxt) {
+          // Neither matches — pick the neighbour with the closest terrain type
+          if (typeDistance(seg.type, nxt.type) < typeDistance(seg.type, prev.type)) {
+            nxt.start = seg.start;
+          } else {
+            prev.end = seg.end;
+          }
+          changed = true;
+        } else if (prev) {
+          prev.end = seg.end;
+          changed = true;
+        } else if (nxt) {
+          nxt.start = seg.start;
           changed = true;
         } else {
           next.push(seg);
