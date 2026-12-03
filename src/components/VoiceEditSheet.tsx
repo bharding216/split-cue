@@ -572,6 +572,7 @@ export function VoiceEditSheet({
         workouts: workoutWindow,
       },
       client: aiClientMeta('edit_sheet', inputMethod, text),
+      targetDate: workout.date,
     });
 
     outcome.begin(adjustResult.requestId);
@@ -906,14 +907,14 @@ export function VoiceEditSheet({
                     </View>
                   ))}
                 </View>
-              ) : (
+              ) : !aiMessage ? (
                 <View style={styles.noChanges}>
                   <Ionicons name="information-circle-outline" size={18} color={Colors.textMuted} />
                   <Text style={styles.noChangesText}>
                     No changes suggested. Try describing what you'd like differently.
                   </Text>
                 </View>
-              )}
+              ) : null}
 
               {/* Action buttons */}
               {modifications.length > 0 && (

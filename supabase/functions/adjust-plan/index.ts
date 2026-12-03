@@ -56,6 +56,8 @@ interface RequestBody {
   };
   conversation?: ConversationMessage[];
   client?: ClientMeta;
+  /** When editing a specific workout, its date — always valid for modifications even outside the plan range. */
+  target_date?: string;
 }
 
 // ── System prompt ────────────────────────────────────────────
@@ -176,8 +178,10 @@ Rules:
 - action "update" replaces the workout for that date.
 - If the user wants to swap two days, include both dates as "update" modifications.
 - warmup and cooldown default to empty arrays for simple easy runs and include them for structured sessions (intervals, tempo, threshold). If the user asks to add or remove a warmup or cooldown, always do what they ask.
-- Dates must be between ${plan.start_date} and ${plan.race_date}.
-- Use null for any optional field you leave out (and for "workout" on skips).`);
+- Dates must be between ${plan.start_date} and ${plan.race_date}${body.target_date ? `, EXCEPT the workout date ${body.target_date} which is ALWAYS valid for modifications regardless of the plan date range` : ''}.
+- Use null for any optional field you leave out (and for "workout" on skips).
+- When the user asks to edit the workout structure (change intervals, paces, durations, effort levels, etc.), you MUST return a modification with the full updated workout. Do NOT just describe the changes in the message — always generate the workout object so the user can preview and apply it.
+- If the change is purely structural (editing what's already there), return a modification for the workout's date with action "update" and the modified workout object.`);
 
   return sections.join("\n\n");
 }
@@ -290,7 +294,7 @@ function legacyWorkoutSeconds(w: LegacyWorkout): number {
   );
 }
 
-function validateAdjustment(adj: Adjustment, plan: RequestBody["plan_summary"]): string[] {
+function validateAdjustment(adj: Adjustment, plan: RequestBody["plan_summary"], targetDate?: string): string[] {
   const problems: string[] = [];
   for (const mod of adj.modifications ?? []) {
     const at = `Modification for ${mod.date}`;
@@ -298,7 +302,8 @@ function validateAdjustment(adj: Adjustment, plan: RequestBody["plan_summary"]):
       problems.push(`${at}: date must be a valid YYYY-MM-DD.`);
       continue;
     }
-    if (mod.date < plan.start_date || mod.date > plan.race_date) {
+    const isTargetDate = targetDate && mod.date === targetDate;
+    if (!isTargetDate && (mod.date < plan.start_date || mod.date > plan.race_date)) {
       problems.push(`${at}: date is outside the plan (${plan.start_date} to ${plan.race_date}).`);
     }
     if (mod.action === "update" && !mod.day_label?.trim()) {
@@ -402,7 +407,7 @@ Deno.serve(async (req) => {
         schema: ADJUSTMENT_SCHEMA,
         reasoningEffort: "medium",
         maxCompletionTokens: 16000,
-        validate: (adj) => validateAdjustment(adj, body.plan_summary),
+        validate: (adj) => validateAdjustment(adj, body.plan_summary, body.target_date),
         stats,
       }));
     } catch (err) {

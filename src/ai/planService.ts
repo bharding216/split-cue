@@ -513,6 +513,8 @@ export interface PlanAdjustmentInput {
   };
   conversation?: { role: 'user' | 'assistant'; content: string }[];
   client?: AiClientMeta;
+  /** When editing a specific workout, its date — always valid for modifications even outside the plan range. */
+  targetDate?: string;
 }
 
 export async function adjustPlan(input: PlanAdjustmentInput): Promise<PlanAdjustmentResult> {
@@ -532,6 +534,7 @@ export async function adjustPlan(input: PlanAdjustmentInput): Promise<PlanAdjust
     profile: input.profile,
     conversation: input.conversation,
     client: input.client,
+    target_date: input.targetDate,
   };
 
   console.log('[adjustPlan] prompt:', input.prompt);
