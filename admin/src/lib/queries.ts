@@ -846,3 +846,186 @@ export async function getWorkoutPickerStats(days = 30): Promise<WorkoutPickerSta
     uniqueDismissers: row?.unique_dismissers ?? 0,
   };
 }
+
+// ── Fitness Benchmark Metrics ─────────────────────────────────
+
+export type ActivationRate48hStats = {
+  installs: number;
+  activated: number;
+  activationPct: number;
+};
+
+/**
+ * % of new installs who complete a qualifying run within 48 hours.
+ * Only counts installs at least 48 hours old.
+ */
+export async function getActivationRate48h(days = 30): Promise<ActivationRate48hStats> {
+  const supabase = createServiceClient();
+
+  const { data } = await supabase.rpc('activation_rate_48h', { num_days: days });
+  const row = Array.isArray(data) ? data[0] : data;
+  return {
+    installs: row?.installs ?? 0,
+    activated: row?.activated ?? 0,
+    activationPct: Number(row?.activation_pct ?? 0),
+  };
+}
+
+export type CohortRetentionStats = {
+  week1CohortSize: number;
+  week1Active: number;
+  week1Pct: number;
+  week4CohortSize: number;
+  week4Active: number;
+  week4Pct: number;
+};
+
+/**
+ * Week-1 and Week-4 cohort retention: % of an install cohort who
+ * started a workout in the given week after install.
+ */
+export async function getCohortRetention(): Promise<CohortRetentionStats> {
+  const supabase = createServiceClient();
+
+  const { data } = await supabase.rpc('cohort_retention_weekly');
+  const row = Array.isArray(data) ? data[0] : data;
+  return {
+    week1CohortSize: row?.week1_cohort_size ?? 0,
+    week1Active: row?.week1_active ?? 0,
+    week1Pct: Number(row?.week1_pct ?? 0),
+    week4CohortSize: row?.week4_cohort_size ?? 0,
+    week4Active: row?.week4_active ?? 0,
+    week4Pct: Number(row?.week4_pct ?? 0),
+  };
+}
+
+export type QualifiedCompletionStats = {
+  qualifiedEnded: number;
+  qualifiedCompletions: number;
+  completionPct: number;
+};
+
+/**
+ * Workout completion rate excluding runs under 2 minutes.
+ */
+export async function getQualifiedCompletionRate(days = 7): Promise<QualifiedCompletionStats> {
+  const supabase = createServiceClient();
+
+  const { data } = await supabase.rpc('workout_completion_rate_qualified', { num_days: days });
+  const row = Array.isArray(data) ? data[0] : data;
+  return {
+    qualifiedEnded: row?.qualified_ended ?? 0,
+    qualifiedCompletions: row?.qualified_completions ?? 0,
+    completionPct: Number(row?.completion_pct ?? 0),
+  };
+}
+
+export type WarStickinessStats = {
+  activeRunners: number;
+  multiRunRunners: number;
+  stickinessPct: number;
+  consecutive3wkRunners: number;
+};
+
+/**
+ * WAR stickiness: % of active runners logging 2+ runs/week,
+ * plus runners sustaining that for 3+ consecutive weeks.
+ */
+export async function getWarStickiness(weeks = 8): Promise<WarStickinessStats> {
+  const supabase = createServiceClient();
+
+  const { data } = await supabase.rpc('war_stickiness', { num_weeks: weeks });
+  const row = Array.isArray(data) ? data[0] : data;
+  return {
+    activeRunners: row?.active_runners ?? 0,
+    multiRunRunners: row?.multi_run_runners ?? 0,
+    stickinessPct: Number(row?.stickiness_pct ?? 0),
+    consecutive3wkRunners: row?.consecutive_3wk_runners ?? 0,
+  };
+}
+
+// ── New vs Returning Splits ──────────────────────────────────
+
+export type DAUTodaySplit = {
+  newDevices: number;
+  returningDevices: number;
+};
+
+export type DailyDAUSplit = {
+  date: string;
+  new_devices: number;
+  returning_devices: number;
+};
+
+export type DailyWorkoutSplit = {
+  date: string;
+  new_started: number;
+  returning_started: number;
+  new_completed: number;
+  returning_completed: number;
+};
+
+export type WorkoutNewReturningStats = {
+  newStartedToday: number;
+  returningStartedToday: number;
+  newCompletedToday: number;
+  returningCompletedToday: number;
+  newStartedPeriod: number;
+  returningStartedPeriod: number;
+  newCompletedPeriod: number;
+  returningCompletedPeriod: number;
+};
+
+/**
+ * Today's DAU split into new (first open today) vs returning.
+ */
+export async function getDAUTodaySplit(): Promise<DAUTodaySplit> {
+  const supabase = createServiceClient();
+
+  const { data } = await supabase.rpc('dau_today_split');
+  const row = Array.isArray(data) ? data[0] : data;
+  return {
+    newDevices: row?.new_devices ?? 0,
+    returningDevices: row?.returning_devices ?? 0,
+  };
+}
+
+/**
+ * DAU per day split into new vs returning for the last N days.
+ */
+export async function getDAUOverTimeSplit(days = 30): Promise<DailyDAUSplit[]> {
+  const supabase = createServiceClient();
+
+  const { data } = await supabase.rpc('dau_per_day_split', { num_days: days });
+  return (data as DailyDAUSplit[]) ?? [];
+}
+
+/**
+ * Workouts started/completed per day split into new vs returning (last N days).
+ */
+export async function getWorkoutsOverTimeSplit(days = 30): Promise<DailyWorkoutSplit[]> {
+  const supabase = createServiceClient();
+
+  const { data } = await supabase.rpc('workouts_per_day_split', { num_days: days });
+  return (data as DailyWorkoutSplit[]) ?? [];
+}
+
+/**
+ * Workout new/returning stats for stat cards (today + last N days).
+ */
+export async function getWorkoutNewReturningStats(days = 7): Promise<WorkoutNewReturningStats> {
+  const supabase = createServiceClient();
+
+  const { data } = await supabase.rpc('workout_new_returning_stats', { num_days: days });
+  const row = Array.isArray(data) ? data[0] : data;
+  return {
+    newStartedToday: row?.new_started_today ?? 0,
+    returningStartedToday: row?.returning_started_today ?? 0,
+    newCompletedToday: row?.new_completed_today ?? 0,
+    returningCompletedToday: row?.returning_completed_today ?? 0,
+    newStartedPeriod: row?.new_started_period ?? 0,
+    returningStartedPeriod: row?.returning_started_period ?? 0,
+    newCompletedPeriod: row?.new_completed_period ?? 0,
+    returningCompletedPeriod: row?.returning_completed_period ?? 0,
+  };
+}

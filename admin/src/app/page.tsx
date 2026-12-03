@@ -16,6 +16,7 @@ import {
   AppVersionsSectionAsync,
   OnboardingFunnelSection,
   RunLadderSection,
+  FitnessBenchmarksSection,
   TrendsSection,
   DrilldownsSection,
   CardGridSkeleton,
@@ -84,6 +85,11 @@ export default async function DashboardPage() {
       {/* ── Growth & Engagement ───────────────────────────── */}
       <Suspense fallback={<CardGridSkeleton cols={3} count={3} />}>
         <GrowthSection />
+      </Suspense>
+
+      {/* ── Fitness Benchmarks ────────────────────────────── */}
+      <Suspense fallback={<SectionSkeleton />}>
+        <FitnessBenchmarksSection />
       </Suspense>
 
       {/* ── Sharing ───────────────────────────────────────── */}

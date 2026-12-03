@@ -1737,6 +1737,182 @@ returns table(
   from counts c, dwell d;
 $$ language sql security definer set search_path = public;
 
+-- ── New vs Returning Splits ──────────────────────────────────
+-- A "new" device on a given day is one whose very first app_opened event
+-- falls on that day; "returning" means they opened the app on a prior day.
+-- This lets the admin dashboard show how much of DAU and workout activity
+-- comes from brand-new users vs the existing user base.
+
+-- Today's DAU split: new vs returning.
+drop function if exists dau_today_split();
+create or replace function dau_today_split()
+returns table(new_devices int, returning_devices int) as $$
+  with first_open as (
+    select anonymous_user_id, min(created_at)::date as first_date
+    from events
+    where event_name = 'app_opened'
+    group by anonymous_user_id
+  ),
+  today_devices as (
+    select distinct e.anonymous_user_id, f.first_date
+    from events e
+    join first_open f on f.anonymous_user_id = e.anonymous_user_id
+    where e.event_name = 'app_opened'
+      and e.created_at::date = current_date
+  )
+  select
+    count(*) filter (where first_date = current_date)::int as new_devices,
+    count(*) filter (where first_date < current_date)::int as returning_devices
+  from today_devices;
+$$ language sql security definer set search_path = public, pg_temp;
+
+-- DAU per day, split into new vs returning devices.
+drop function if exists dau_per_day_split(int);
+create or replace function dau_per_day_split(num_days int default 30)
+returns table(date text, new_devices int, returning_devices int) as $$
+  with first_open as (
+    select anonymous_user_id, min(created_at)::date as first_date
+    from events
+    where event_name = 'app_opened'
+    group by anonymous_user_id
+  )
+  select
+    to_char(d.day, 'YYYY-MM-DD') as date,
+    coalesce(count(distinct e.anonymous_user_id) filter (
+      where fo.first_date = d.day::date
+    ), 0)::int as new_devices,
+    coalesce(count(distinct e.anonymous_user_id) filter (
+      where fo.first_date < d.day::date
+    ), 0)::int as returning_devices
+  from generate_series(
+    current_date - (num_days - 1),
+    current_date,
+    '1 day'::interval
+  ) as d(day)
+  left join events e
+    on e.created_at::date = d.day::date
+    and e.event_name = 'app_opened'
+  left join first_open fo on fo.anonymous_user_id = e.anonymous_user_id
+  group by d.day
+  order by d.day;
+$$ language sql security definer set search_path = public, pg_temp;
+
+-- Workouts started/completed per day, split into new vs returning users.
+drop function if exists workouts_per_day_split(int);
+create or replace function workouts_per_day_split(num_days int default 30)
+returns table(
+  date text,
+  new_started int, returning_started int,
+  new_completed int, returning_completed int
+) as $$
+  with first_open as (
+    select anonymous_user_id, min(created_at)::date as first_date
+    from events
+    where event_name = 'app_opened'
+    group by anonymous_user_id
+  )
+  select
+    to_char(d.day, 'YYYY-MM-DD') as date,
+    coalesce(count(*) filter (
+      where e.event_name = 'workout_started'
+        and (fo.first_date = d.day::date or fo.first_date is null)
+    ), 0)::int as new_started,
+    coalesce(count(*) filter (
+      where e.event_name = 'workout_started'
+        and fo.first_date < d.day::date
+    ), 0)::int as returning_started,
+    coalesce(count(*) filter (
+      where e.event_name = 'workout_completed'
+        and (fo.first_date = d.day::date or fo.first_date is null)
+    ), 0)::int as new_completed,
+    coalesce(count(*) filter (
+      where e.event_name = 'workout_completed'
+        and fo.first_date < d.day::date
+    ), 0)::int as returning_completed
+  from generate_series(
+    current_date - (num_days - 1),
+    current_date,
+    '1 day'::interval
+  ) as d(day)
+  left join events e
+    on e.created_at::date = d.day::date
+    and e.event_name in ('workout_started', 'workout_completed')
+  left join first_open fo on fo.anonymous_user_id = e.anonymous_user_id
+  group by d.day
+  order by d.day;
+$$ language sql security definer set search_path = public, pg_temp;
+
+-- Workout new/returning stats for stat cards (today + last N days).
+-- Mirrors workout_completion_stats but splits into new vs returning.
+drop function if exists workout_new_returning_stats(int);
+create or replace function workout_new_returning_stats(num_days int default 7)
+returns table(
+  new_started_today int, returning_started_today int,
+  new_completed_today int, returning_completed_today int,
+  new_started_period int, returning_started_period int,
+  new_completed_period int, returning_completed_period int
+) as $$
+  with first_open as (
+    select anonymous_user_id, min(created_at)::date as first_date
+    from events
+    where event_name = 'app_opened'
+    group by anonymous_user_id
+  ),
+  we as (
+    select
+      e.created_at,
+      e.anonymous_user_id,
+      e.event_name,
+      fo.first_date
+    from events e
+    left join first_open fo on fo.anonymous_user_id = e.anonymous_user_id
+    where e.event_name in ('workout_started', 'workout_completed')
+      and e.environment = 'production'
+      and e.anonymous_user_id not in (
+        select anonymous_user_id from analytics_excluded_devices
+      )
+      and e.created_at > now() - (num_days || ' days')::interval
+  )
+  select
+    count(*) filter (
+      where event_name = 'workout_started'
+        and created_at::date = current_date
+        and (first_date = current_date or first_date is null)
+    )::int as new_started_today,
+    count(*) filter (
+      where event_name = 'workout_started'
+        and created_at::date = current_date
+        and first_date < current_date
+    )::int as returning_started_today,
+    count(*) filter (
+      where event_name = 'workout_completed'
+        and created_at::date = current_date
+        and (first_date = current_date or first_date is null)
+    )::int as new_completed_today,
+    count(*) filter (
+      where event_name = 'workout_completed'
+        and created_at::date = current_date
+        and first_date < current_date
+    )::int as returning_completed_today,
+    count(*) filter (
+      where event_name = 'workout_started'
+        and (first_date = created_at::date or first_date is null)
+    )::int as new_started_period,
+    count(*) filter (
+      where event_name = 'workout_started'
+        and first_date < created_at::date
+    )::int as returning_started_period,
+    count(*) filter (
+      where event_name = 'workout_completed'
+        and (first_date = created_at::date or first_date is null)
+    )::int as new_completed_period,
+    count(*) filter (
+      where event_name = 'workout_completed'
+        and first_date < created_at::date
+    )::int as returning_completed_period
+  from we;
+$$ language sql security definer set search_path = public, pg_temp;
+
 -- ── Access Control ───────────────────────────────────────────
 -- Keep this block last. Dropping and recreating a function restores the
 -- default execute grant to anon/authenticated (the mobile app's public key).
@@ -1796,7 +1972,15 @@ begin
     'gps_denied_workout_stats(int)',
     'hr_scan_funnel(int)',
     'hr_not_listed_reports(int)',
-    'workout_picker_stats(int)'
+    'workout_picker_stats(int)',
+    'dau_today_split()',
+    'dau_per_day_split(int)',
+    'workouts_per_day_split(int)',
+    'workout_new_returning_stats(int)',
+    'activation_rate_48h(int)',
+    'cohort_retention_weekly()',
+    'workout_completion_rate_qualified(int)',
+    'war_stickiness(int)'
   ] loop
     execute format('revoke execute on function %s from public, anon, authenticated', fn);
     execute format('grant execute on function %s to service_role', fn);

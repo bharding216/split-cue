@@ -7,8 +7,8 @@ import {
   getTrainingPlanStats,
   getTrainingCalendarStats,
   getTrainingCalendarDaily,
-  getDAUOverTime,
-  getWorkoutsOverTime,
+  getDAUOverTimeSplit,
+  getWorkoutsOverTimeSplit,
   getSignupsOverTime,
   getEventsOverTime,
   getTodaysEventsByUser,
@@ -26,6 +26,12 @@ import {
   getHrScanFunnel,
   getHrNotListedReports,
   getWorkoutPickerStats,
+  getDAUTodaySplit,
+  getWorkoutNewReturningStats,
+  getActivationRate48h,
+  getCohortRetention,
+  getQualifiedCompletionRate,
+  getWarStickiness,
 } from '@/lib/queries';
 import HeartRateFeatureSection from '@/components/HeartRateFeatureSection';
 import SharingSection from '@/components/SharingSection';
@@ -76,9 +82,10 @@ export function SectionSkeleton() {
 /* ── Usage ──────────────────────────────────────────────────── */
 
 export async function UsageSection() {
-  const [stats, engagement] = await Promise.all([
+  const [stats, engagement, dauSplit] = await Promise.all([
     getOverviewStats(),
     getEngagementStats(),
+    getDAUTodaySplit(),
   ]);
 
   return (
@@ -88,7 +95,11 @@ export async function UsageSection() {
       </h2>
       <section className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatCard label="Accounts" value={stats.totalUsers} detail="Registered users" />
-        <StatCard label="DAU" value={stats.dauToday} detail="Unique devices today (UTC)" />
+        <StatCard
+          label="DAU"
+          value={stats.dauToday}
+          detail={`${dauSplit.newDevices} new · ${dauSplit.returningDevices} returning`}
+        />
         <StatCard label="WAU" value={stats.wau} detail="Unique devices, rolling 7 days" />
         <StatCard
           label="Pro Subscribers"
@@ -156,11 +167,12 @@ export async function TrainingCalendarSectionAsync() {
 /* ── Workouts ──────────────────────────────────────────────── */
 
 export async function WorkoutsSection() {
-  const [workoutStats, workoutCadence, gpsDeniedStats, pickerStats] = await Promise.all([
+  const [workoutStats, workoutCadence, gpsDeniedStats, pickerStats, nrStats] = await Promise.all([
     getWorkoutCompletionStats(),
     getWorkoutCadence(),
     getGpsDeniedWorkoutStats(30),
     getWorkoutPickerStats(30),
+    getWorkoutNewReturningStats(7),
   ]);
 
   return (
@@ -169,10 +181,26 @@ export async function WorkoutsSection() {
         Workouts
       </h2>
       <section className="mb-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-        <StatCard label="Started Today" value={workoutStats.startedToday} />
-        <StatCard label="Completed Today" value={workoutStats.completedToday} />
-        <StatCard label="Started" value={workoutStats.startedPeriod} detail="Last 7 days" />
-        <StatCard label="Completed" value={workoutStats.completedPeriod} detail="Last 7 days" />
+        <StatCard
+          label="Started Today"
+          value={workoutStats.startedToday}
+          detail={`${nrStats.newStartedToday} new · ${nrStats.returningStartedToday} returning`}
+        />
+        <StatCard
+          label="Completed Today"
+          value={workoutStats.completedToday}
+          detail={`${nrStats.newCompletedToday} new · ${nrStats.returningCompletedToday} returning`}
+        />
+        <StatCard
+          label="Started"
+          value={workoutStats.startedPeriod}
+          detail={`${nrStats.newStartedPeriod} new · ${nrStats.returningStartedPeriod} returning, last 7 days`}
+        />
+        <StatCard
+          label="Completed"
+          value={workoutStats.completedPeriod}
+          detail={`${nrStats.newCompletedPeriod} new · ${nrStats.returningCompletedPeriod} returning, last 7 days`}
+        />
         <StatCard
           label="Completion Rate"
           value={workoutStats.completionRate}
@@ -383,12 +411,75 @@ export async function RunLadderSection() {
   );
 }
 
+/* ── Fitness Benchmarks ─────────────────────────────────────── */
+
+export async function FitnessBenchmarksSection() {
+  const [activation, retention, completion, war] = await Promise.all([
+    getActivationRate48h(30),
+    getCohortRetention(),
+    getQualifiedCompletionRate(7),
+    getWarStickiness(8),
+  ]);
+
+  return (
+    <>
+      <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500">
+        Fitness Benchmarks
+      </h2>
+      <section className="mb-4 grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatCard
+          label="48h Activation"
+          value={activation.activationPct}
+          format="percent"
+          detail={`${activation.activated}/${activation.installs} installs ran within 48h (benchmark: ~26%)`}
+        />
+        <StatCard
+          label="Week-1 Retention"
+          value={retention.week1Pct}
+          format="percent"
+          detail={`${retention.week1Active}/${retention.week1CohortSize} cohort active in wk 1 (benchmark: 7–8.5%)`}
+        />
+        <StatCard
+          label="Week-4 Retention"
+          value={retention.week4Pct}
+          format="percent"
+          detail={`${retention.week4Active}/${retention.week4CohortSize} cohort active in wk 4 (benchmark: 3–4%, 10%+ = strong PMF)`}
+        />
+        <StatCard
+          label="Completion Rate"
+          value={completion.completionPct}
+          format="percent"
+          detail={`${completion.qualifiedCompletions}/${completion.qualifiedEnded} runs ≥ 2 min, last 7 days (benchmark: >85%)`}
+        />
+      </section>
+      <section className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-3">
+        <StatCard
+          label="WAR Stickiness"
+          value={war.stickinessPct}
+          format="percent"
+          detail={`${war.multiRunRunners}/${war.activeRunners} active runners log 2+ runs/wk`}
+        />
+        <StatCard
+          label="2+/wk Runners"
+          value={war.multiRunRunners}
+          detail="Last 8 weeks — prime paywall conversion targets"
+        />
+        <StatCard
+          label="Paywall-Ready"
+          value={war.consecutive3wkRunners}
+          detail="2+ runs/wk for 3+ consecutive weeks"
+        />
+      </section>
+    </>
+  );
+}
+
 /* ── Trends (Charts) ───────────────────────────────────────── */
 
 export async function TrendsSection() {
   const [dau, workouts, signups, events] = await Promise.all([
-    getDAUOverTime(30),
-    getWorkoutsOverTime(30),
+    getDAUOverTimeSplit(30),
+    getWorkoutsOverTimeSplit(30),
     getSignupsOverTime(30),
     getEventsOverTime(30),
   ]);

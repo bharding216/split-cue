@@ -8,10 +8,11 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
+  Legend,
 } from 'recharts';
-import type { DailyCount } from '@/lib/queries';
+import type { DailyDAUSplit } from '@/lib/queries';
 
-type Props = { data: DailyCount[] };
+type Props = { data: DailyDAUSplit[] };
 
 export default function DAUChart({ data }: Props) {
   return (
@@ -41,15 +42,34 @@ export default function DAUChart({ data }: Props) {
                 fontSize: 13,
               }}
               labelStyle={{ color: '#d1d5db' }}
-              itemStyle={{ color: '#c084fc' }}
+              formatter={(value: number, name: string) => [
+                value,
+                name === 'returning_devices' ? 'Returning' : 'New',
+              ]}
+            />
+            <Legend
+              wrapperStyle={{ fontSize: 12, color: '#9ca3af' }}
+              formatter={(value: string) =>
+                value === 'returning_devices' ? 'Returning' : 'New'
+              }
             />
             <Area
               type="monotone"
-              dataKey="count"
-              stroke="#a855f7"
-              strokeWidth={2}
-              fill="#a855f7"
-              fillOpacity={0.15}
+              dataKey="returning_devices"
+              stackId="dau"
+              stroke="#7c3aed"
+              fill="#7c3aed"
+              fillOpacity={0.3}
+              strokeWidth={1.5}
+            />
+            <Area
+              type="monotone"
+              dataKey="new_devices"
+              stackId="dau"
+              stroke="#34d399"
+              fill="#34d399"
+              fillOpacity={0.5}
+              strokeWidth={1.5}
             />
           </AreaChart>
         </ResponsiveContainer>
