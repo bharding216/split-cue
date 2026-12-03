@@ -862,7 +862,8 @@ export type ActivationRate48hStats = {
 export async function getActivationRate48h(days = 30): Promise<ActivationRate48hStats> {
   const supabase = createServiceClient();
 
-  const { data } = await supabase.rpc('activation_rate_48h', { num_days: days });
+  const { data, error } = await supabase.rpc('activation_rate_48h', { num_days: days });
+  if (error) console.error('activation_rate_48h failed:', error.message);
   const row = Array.isArray(data) ? data[0] : data;
   return {
     installs: row?.installs ?? 0,
@@ -887,7 +888,8 @@ export type CohortRetentionStats = {
 export async function getCohortRetention(): Promise<CohortRetentionStats> {
   const supabase = createServiceClient();
 
-  const { data } = await supabase.rpc('cohort_retention_weekly');
+  const { data, error } = await supabase.rpc('cohort_retention_weekly');
+  if (error) console.error('cohort_retention_weekly failed:', error.message);
   const row = Array.isArray(data) ? data[0] : data;
   return {
     week1CohortSize: row?.week1_cohort_size ?? 0,
@@ -911,7 +913,8 @@ export type QualifiedCompletionStats = {
 export async function getQualifiedCompletionRate(days = 7): Promise<QualifiedCompletionStats> {
   const supabase = createServiceClient();
 
-  const { data } = await supabase.rpc('workout_completion_rate_qualified', { num_days: days });
+  const { data, error } = await supabase.rpc('workout_completion_rate_qualified', { num_days: days });
+  if (error) console.error('workout_completion_rate_qualified failed:', error.message);
   const row = Array.isArray(data) ? data[0] : data;
   return {
     qualifiedEnded: row?.qualified_ended ?? 0,
@@ -934,7 +937,8 @@ export type WarStickinessStats = {
 export async function getWarStickiness(weeks = 8): Promise<WarStickinessStats> {
   const supabase = createServiceClient();
 
-  const { data } = await supabase.rpc('war_stickiness', { num_weeks: weeks });
+  const { data, error } = await supabase.rpc('war_stickiness', { num_weeks: weeks });
+  if (error) console.error('war_stickiness failed:', error.message);
   const row = Array.isArray(data) ? data[0] : data;
   return {
     activeRunners: row?.active_runners ?? 0,
