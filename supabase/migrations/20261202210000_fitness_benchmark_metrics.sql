@@ -7,36 +7,56 @@
 -- % of new installs who complete at least one qualifying run within
 -- 48 hours of their first app_opened event. Only counts installs
 -- that are at least 48 hours old so incomplete windows are excluded.
+-- Uses a pre-aggregated join instead of correlated EXISTS to avoid
+-- repeated sequential scans of the events table.
 drop function if exists activation_rate_48h(int);
 create or replace function activation_rate_48h(num_days int default 30)
 returns table(installs int, activated int, activation_pct numeric) as $$
-  with first_opens as (
-    select anonymous_user_id, min(created_at) as installed_at
+  with new_installs as (
+    select anonymous_user_id,
+           min(created_at) as installed_at
     from events
     where event_name = 'app_opened'
       and environment = 'production'
+      and created_at > now() - interval '90 days'
       and anonymous_user_id not in (
         select anonymous_user_id from analytics_excluded_devices
       )
     group by anonymous_user_id
     having min(created_at) > now() - (num_days || ' days')::interval
        and min(created_at) <= now() - interval '48 hours'
+  ),
+  first_qualifying_run as (
+    select e.anonymous_user_id,
+           min(e.created_at) as first_run_at
+    from events e
+    where e.environment = 'production'
+      and e.event_name in ('workout_completed', 'workout_abandoned')
+      and e.created_at > now() - (num_days || ' days')::interval
+      and (
+        e.event_name = 'workout_completed'
+        or case
+          when e.metadata ? 'qualifies' then (e.metadata->>'qualifies')::boolean
+          else coalesce((e.metadata->>'completion_pct')::numeric, 0) >= 50
+            or (
+              coalesce((e.metadata->>'completion_pct')::numeric, 0) = 0
+              and coalesce((e.metadata->>'elapsed_ms')::numeric, 0) >= 600000
+            )
+        end
+      )
+    group by e.anonymous_user_id
   )
   select
     count(*)::int as installs,
-    count(*) filter (where exists (
-      select 1 from qualifying_runs q
-      where q.anonymous_user_id = fo.anonymous_user_id
-        and q.created_at <= fo.installed_at + interval '48 hours'
-    ))::int as activated,
+    count(fq.anonymous_user_id)::int as activated,
     case when count(*) = 0 then 0 else round(
-      count(*) filter (where exists (
-        select 1 from qualifying_runs q
-        where q.anonymous_user_id = fo.anonymous_user_id
-          and q.created_at <= fo.installed_at + interval '48 hours'
-      ))::numeric / count(*)::numeric * 100, 1
+      count(fq.anonymous_user_id)::numeric
+        / count(*)::numeric * 100, 1
     ) end as activation_pct
-  from first_opens fo;
+  from new_installs ni
+  left join first_qualifying_run fq
+    on fq.anonymous_user_id = ni.anonymous_user_id
+    and fq.first_run_at <= ni.installed_at + interval '48 hours';
 $$ language sql security definer set search_path = public;
 
 -- 2. Cohort Retention (Week-1 and Week-4)
