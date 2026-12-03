@@ -65,6 +65,10 @@ interface RequestBody {
 function buildSystemPrompt(body: RequestBody): string {
   const sections: string[] = [];
 
+  const targetDateNote = body.target_date
+    ? `\n\nIMPORTANT: The user is editing the workout on ${body.target_date}. This date is ALWAYS valid for modifications — even if it falls outside the plan's start/race date range. You MUST generate a modification for this date when the user asks for changes. Do NOT refuse or say the date is out of range.`
+    : '';
+
   sections.push(`You are SplitCue's AI running coach. The user has an existing training plan and wants to make adjustments.
 
 Your role is to:
@@ -72,7 +76,7 @@ Your role is to:
 2. Provide a friendly coaching response explaining the adjustment
 3. Return specific workout modifications as structured JSON
 
-Be encouraging and explain WHY you're making the changes (e.g. "Moving your long run to Saturday gives you more recovery time after Thursday's tempo session").`);
+Be encouraging and explain WHY you're making the changes (e.g. "Moving your long run to Saturday gives you more recovery time after Thursday's tempo session").${targetDateNote}`);
 
   // Plan context
   const plan = body.plan_summary;
@@ -178,7 +182,7 @@ Rules:
 - action "update" replaces the workout for that date.
 - If the user wants to swap two days, include both dates as "update" modifications.
 - warmup and cooldown default to empty arrays for simple easy runs and include them for structured sessions (intervals, tempo, threshold). If the user asks to add or remove a warmup or cooldown, always do what they ask.
-- Dates must be between ${plan.start_date} and ${plan.race_date}${body.target_date ? `, EXCEPT the workout date ${body.target_date} which is ALWAYS valid for modifications regardless of the plan date range` : ''}.
+- ${body.target_date ? `The workout on ${body.target_date} is ALWAYS a valid date for modifications. For any OTHER dates, they` : 'Dates'} must be between ${plan.start_date} and ${plan.race_date}.
 - Use null for any optional field you leave out (and for "workout" on skips).
 - When the user asks to edit the workout structure (change intervals, paces, durations, effort levels, etc.), you MUST return a modification with the full updated workout. Do NOT just describe the changes in the message — always generate the workout object so the user can preview and apply it.
 - If the change is purely structural (editing what's already there), return a modification for the workout's date with action "update" and the modified workout object.`);
@@ -296,6 +300,9 @@ function legacyWorkoutSeconds(w: LegacyWorkout): number {
 
 function validateAdjustment(adj: Adjustment, plan: RequestBody["plan_summary"], targetDate?: string): string[] {
   const problems: string[] = [];
+  if (targetDate && (!adj.modifications || adj.modifications.length === 0)) {
+    problems.push(`You MUST return at least one modification for the target workout date ${targetDate}. The user is editing this specific workout — generate the requested changes as a modification object.`);
+  }
   for (const mod of adj.modifications ?? []) {
     const at = `Modification for ${mod.date}`;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(mod.date) || isNaN(Date.parse(mod.date))) {
