@@ -1,0 +1,29 @@
+{
+  "name": "splitcue-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-01-01",
+  "routes": [
+    { "pattern": "mcp.splitcue.app/*", "zone_name": "splitcue.app" },
+    { "pattern": "mcp.splitcue.app", "custom_domain": true }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "MCP_AUTH_CODES",
+      "id": "fe4d3f3a1e624bfbaf5507a30648117e"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "MCP_RATE_LIMITER",
+      "namespace_id": "1002",
+      "simple": { "limit": 120, "period": 60 }
+    }
+  ],
+  "vars": {
+    "SUPABASE_URL": "https://oakhqqrxsavmoeqlzcny.supabase.co",
+    "MCP_ORIGIN": "https://mcp.splitcue.app"
+  }
+  // Secrets (set via `wrangler secret put`):
+  //   SUPABASE_SERVICE_ROLE_KEY
+  //   JWT_SIGNING_SECRET
+}
