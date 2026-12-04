@@ -18,6 +18,13 @@ export interface Announcement {
  */
 export const ANNOUNCEMENTS: Announcement[] = [
   {
+    id: '2026-12-strava-open',
+    date: '2026-12-04',
+    expiresAt: '2027-01-15',
+    title: 'Strava is now open to everyone',
+    body: 'We hit the connection limit early on, and many of you waited patiently. Strava has approved a much higher cap, so if you were locked out before, head to Settings → Account to connect and start uploading your runs.',
+  },
+  {
     id: '2026-11-heart-rate-monitors',
     date: '2026-11-10',
     expiresAt: '2026-12-31',

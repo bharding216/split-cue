@@ -43,7 +43,7 @@ const AT_CAPACITY_CODE = 'strava_at_capacity';
 
 /** Shown when Strava connections are full. */
 export const STRAVA_AT_CAPACITY_MESSAGE =
-  "Strava limits how many runners SplitCue can connect, and we've reached that limit for now. We're working with Strava to raise it, so please check back soon.";
+  "Strava limits how many runners SplitCue can connect, and we've temporarily reached that limit. Please try again shortly.";
 
 // ── Connection status ────────────────────────────────────────
 
