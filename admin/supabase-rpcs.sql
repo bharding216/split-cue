@@ -451,7 +451,8 @@ returns table(
 $$ language sql security definer;
 
 -- Training Calendar engagement stats (last N days). Counts unique users and
--- event totals from the training_* client events.
+-- event totals from the training_* client events. active_users is the total
+-- app_opened devices in the same window for computing calendar adoption rate.
 create or replace function training_calendar_stats(num_days int default 30)
 returns table(
   viewers int,
@@ -466,7 +467,8 @@ returns table(
   runs_viewed int,
   runs_repeated int,
   unique_adders int,
-  unique_starters int
+  unique_starters int,
+  active_users int
 ) as $$
   with e as (
     select anonymous_user_id, event_name, metadata
@@ -494,7 +496,10 @@ returns table(
     (select count(distinct anonymous_user_id) from e
       where event_name = 'training_workout_added')::int as unique_adders,
     (select count(distinct anonymous_user_id) from e
-      where event_name = 'training_workout_started')::int as unique_starters;
+      where event_name = 'training_workout_started')::int as unique_starters,
+    (select count(distinct anonymous_user_id) from events
+      where event_name = 'app_opened'
+        and created_at > now() - (num_days || ' days')::interval)::int as active_users;
 $$ language sql security definer;
 
 -- Training Calendar daily time-series: viewers and workouts added per day.

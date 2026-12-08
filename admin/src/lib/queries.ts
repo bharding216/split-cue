@@ -57,6 +57,7 @@ export type TrainingCalendarStats = {
   runsRepeated: number;
   uniqueAdders: number;
   uniqueStarters: number;
+  activeUsers: number;
 };
 
 export type TrainingCalendarDaily = {
@@ -445,6 +446,7 @@ export async function getTrainingCalendarStats(days = 30): Promise<TrainingCalen
     runsRepeated: row?.runs_repeated ?? 0,
     uniqueAdders: row?.unique_adders ?? 0,
     uniqueStarters: row?.unique_starters ?? 0,
+    activeUsers: row?.active_users ?? 0,
   };
 }
 

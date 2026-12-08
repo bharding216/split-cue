@@ -15,6 +15,17 @@ export default function TrainingCalendarSection({ stats, daily, days }: Props) {
       ? 0
       : Math.round((stats.viewersWithAction / stats.viewers) * 1000) / 10;
 
+  const reachPct =
+    stats.activeUsers === 0
+      ? 0
+      : Math.round((stats.viewers / stats.activeUsers) * 1000) / 10;
+
+  const viewOnlyCount = stats.viewers - stats.viewersWithAction;
+  const viewOnlyPct =
+    stats.viewers === 0
+      ? 0
+      : Math.round((viewOnlyCount / stats.viewers) * 1000) / 10;
+
   const maxY = Math.max(...daily.map((d) => Math.max(d.viewers, d.added, d.started)), 1);
 
   return (
@@ -23,12 +34,19 @@ export default function TrainingCalendarSection({ stats, daily, days }: Props) {
         Training Calendar
       </h2>
 
-      {/* Summary stat cards */}
-      <section className="mb-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+      {/* Adoption cards */}
+      <section className="mb-4 grid grid-cols-2 gap-4 sm:grid-cols-3">
         <StatCard
-          label="Calendar Viewers"
-          value={stats.viewers}
-          detail={`Unique devices, last ${days} days`}
+          label="Calendar Reach"
+          value={reachPct}
+          format="percent"
+          detail={`${stats.viewers}/${stats.activeUsers} active users visited, last ${days} days`}
+        />
+        <StatCard
+          label="View Only"
+          value={viewOnlyPct}
+          format="percent"
+          detail={`${viewOnlyCount}/${stats.viewers} viewers browsed without any action`}
         />
         <StatCard
           label="Engaged Viewers"
@@ -36,6 +54,10 @@ export default function TrainingCalendarSection({ stats, daily, days }: Props) {
           format="percent"
           detail={`${stats.viewersWithAction}/${stats.viewers} took an action beyond viewing`}
         />
+      </section>
+
+      {/* Activity cards */}
+      <section className="mb-4 grid grid-cols-2 gap-4 sm:grid-cols-3">
         <StatCard
           label="Workouts Added"
           value={stats.workoutsAdded}
