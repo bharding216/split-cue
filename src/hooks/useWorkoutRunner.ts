@@ -754,9 +754,16 @@ export function useWorkoutRunner(
           const settingsNow = settingsRef.current;
           const timeBased = !isDistanceInterval(ci) && ci.durationSeconds > 0;
           const suppressTimeCues = timeBased && secs <= maxWarn;
+          // Use the absolute clock for open-ended intervals so the
+          // second count is derived from the same source as the HR
+          // announcement timer. Without this, the incremental
+          // intervalElapsedMsRef can cross a cue boundary one tick
+          // before or after workoutElapsedAt, causing two routine
+          // cues to fire on adjacent ticks where the second one
+          // interrupts the first mid-speech.
           const elapsedSec = timeBased
             ? Math.max(0, ci.durationSeconds - secs)
-            : Math.floor(intervalElapsedMsRef.current / 1000);
+            : Math.floor((workoutElapsedAt(nowMs) - intervalStartElapsedRef.current) / 1000);
           const intervalDist =
             paceTrackerRef.current.getPaceState().totalDistanceMeters - intervalStartDistanceRef.current;
           const phrases: CuePhrase[] = [];
@@ -826,7 +833,7 @@ export function useWorkoutRunner(
           if (settingsNow.hrMode === 'announce') {
             const hrBpm = heartRateRef.current.currentBpm;
             if (hrBpm != null) {
-              const workoutSec = Math.floor(workoutElapsedAt(Date.now()) / 1000);
+              const workoutSec = Math.floor(workoutElapsedAt(nowMs) / 1000);
               const hrStep = settingsNow.hrAnnouncementFrequency;
               const hrMark = nextCueMark(workoutSec, hrStep, lastHrAnnounceMark.current);
               if (hrMark != null) {
@@ -846,7 +853,7 @@ export function useWorkoutRunner(
               const distMark = nextCueMark(totalDist, calloutStep, lastDistanceCalloutMark.current);
               if (distMark != null) {
                 lastDistanceCalloutMark.current = distMark;
-                const workoutSec = Math.floor(workoutElapsedAt(Date.now()) / 1000);
+                const workoutSec = Math.floor(workoutElapsedAt(nowMs) / 1000);
                 phrases.push(distanceSplitCue(distMark * calloutStep, workoutSec, settingsNow.paceUnit));
               }
             }
