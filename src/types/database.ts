@@ -15,6 +15,8 @@ export type SubscriptionStatus =
   | 'past_due';
 export type SubscriptionProvider = 'apple' | 'google' | 'stripe' | 'manual';
 
+export type PurchaseType = 'subscription' | 'lifetime';
+
 export type Subscription = {
   id: string;
   user_id: string;
@@ -22,6 +24,7 @@ export type Subscription = {
   status: SubscriptionStatus;
   provider: SubscriptionProvider | null;
   provider_subscription_id: string | null;
+  purchase_type: PurchaseType;
   trial_started_at: string | null;
   trial_ends_at: string | null;
   current_period_start: string | null;

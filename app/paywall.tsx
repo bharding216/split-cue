@@ -1,7 +1,7 @@
 /**
  * Paywall screen — upgrade to SplitCue Pro.
  *
- * Shows plan options (monthly / annual), feature comparison,
+ * Shows plan options (monthly / annual / lifetime), feature highlights,
  * and purchase buttons. Presented as a modal.
  */
 
@@ -15,6 +15,7 @@ import {
   ActivityIndicator,
   Alert,
   Linking,
+  Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { PACKAGE_TYPE } from 'react-native-purchases';
@@ -23,29 +24,22 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSubscription } from '../src/contexts/SubscriptionContext';
 import { Colors, Spacing, FontSize, BorderRadius } from '../src/constants/theme';
 
-const FEATURES_FREE = [
-  'Unlimited workouts & intervals',
-  'Full pace tracking',
-  'Heart rate recording & graphs',
-  'Cloud sync',
-  '5 premium runs',
-];
-
-const FEATURES_PRO = [
+const PRO_FEATURES = [
   'Premium voice coach',
   'Detailed interval HR analysis',
   'Race time predictions',
-  'Unlimited cloud history',
   'Post-run performance insights',
+  'Unlimited cloud history',
   'Priority support',
 ];
+
+type PlanKey = 'monthly' | 'annual' | 'lifetime';
 
 export default function PaywallScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const {
     tier,
-    planCount,
     offerings,
     offeringsLoading,
     purchasePackage,
@@ -53,7 +47,7 @@ export default function PaywallScreen() {
   } = useSubscription();
 
   const [loading, setLoading] = useState<'purchase' | 'restore' | null>(null);
-  const [selectedPlan, setSelectedPlan] = useState<'monthly' | 'annual'>('annual');
+  const [selectedPlan, setSelectedPlan] = useState<PlanKey>('annual');
 
   const monthlyPkg = offerings?.current?.availablePackages?.find(
     (p) => p.packageType === PACKAGE_TYPE.MONTHLY,
@@ -61,15 +55,15 @@ export default function PaywallScreen() {
   const annualPkg = offerings?.current?.availablePackages?.find(
     (p) => p.packageType === PACKAGE_TYPE.ANNUAL,
   );
+  const lifetimePkg = offerings?.current?.availablePackages?.find(
+    (p) => p.packageType === PACKAGE_TYPE.LIFETIME,
+  );
 
-  // Dev fallbacks when StoreKit isn't available
   type PlanDisplay = { priceString: string; price: number } | null;
-  const devMonthly: PlanDisplay = __DEV__ && !monthlyPkg
-    ? { priceString: '$3.99', price: 3.99 }
-    : null;
-  const devAnnual: PlanDisplay = __DEV__ && !annualPkg
-    ? { priceString: '$29.99', price: 29.99 }
-    : null;
+
+  const devMonthly: PlanDisplay = __DEV__ && !monthlyPkg ? { priceString: '$4.99', price: 4.99 } : null;
+  const devAnnual: PlanDisplay = __DEV__ && !annualPkg ? { priceString: '$24.99', price: 24.99 } : null;
+  const devLifetime: PlanDisplay = __DEV__ && !lifetimePkg ? { priceString: '$59.99', price: 59.99 } : null;
 
   const showMonthly: PlanDisplay = monthlyPkg
     ? { priceString: monthlyPkg.product.priceString, price: monthlyPkg.product.price }
@@ -77,25 +71,28 @@ export default function PaywallScreen() {
   const showAnnual: PlanDisplay = annualPkg
     ? { priceString: annualPkg.product.priceString, price: annualPkg.product.price }
     : devAnnual;
+  const showLifetime: PlanDisplay = lifetimePkg
+    ? { priceString: lifetimePkg.product.priceString, price: lifetimePkg.product.price }
+    : devLifetime;
+
+  const pkgForPlan = (plan: PlanKey) =>
+    plan === 'annual' ? annualPkg : plan === 'lifetime' ? lifetimePkg : monthlyPkg;
 
   const handlePurchase = async () => {
-    const pkg = selectedPlan === 'annual' ? annualPkg : monthlyPkg;
+    const pkg = pkgForPlan(selectedPlan);
     if (!pkg) {
       if (__DEV__) {
-        Alert.alert(
-          'Dev Mode',
-          `Simulated ${selectedPlan} purchase. Use a production build to test real IAP.`,
-        );
+        Alert.alert('Dev mode', `Simulated ${selectedPlan} purchase. Use a production build to test real IAP.`);
         return;
       }
-      Alert.alert('Error', 'No subscription package available.');
+      Alert.alert('Error', 'No package available for this plan.');
       return;
     }
     setLoading('purchase');
     const { error } = await purchasePackage(pkg);
     setLoading(null);
     if (error) {
-      Alert.alert('Purchase Failed', error.message);
+      Alert.alert('Purchase failed', error.message);
     } else {
       router.back();
     }
@@ -108,12 +105,11 @@ export default function PaywallScreen() {
     if (error) {
       Alert.alert('Restore', error.message);
     } else {
-      Alert.alert('Restored', 'Your SplitCue Pro subscription has been restored.');
+      Alert.alert('Restored', 'Your SplitCue Pro access has been restored.');
       router.back();
     }
   };
 
-  // Already subscribed
   if (tier === 'pro') {
     return (
       <View style={styles.container}>
@@ -121,7 +117,7 @@ export default function PaywallScreen() {
           <Ionicons name="checkmark-circle" size={48} color={Colors.primary} />
           <Text style={styles.activeTitle}>You're on SplitCue Pro</Text>
           <Text style={styles.activeSubtitle}>
-            Unlimited AI training plans and all premium features.
+            More control over every run.
           </Text>
           <TouchableOpacity
             style={styles.doneButton}
@@ -134,6 +130,15 @@ export default function PaywallScreen() {
       </View>
     );
   }
+
+  const hasPlans = showMonthly || showAnnual || showLifetime;
+
+  const ctaLabel =
+    selectedPlan === 'lifetime'
+      ? 'Unlock forever'
+      : selectedPlan === 'annual'
+        ? 'Subscribe annually'
+        : 'Subscribe monthly';
 
   return (
     <ScrollView
@@ -154,77 +159,37 @@ export default function PaywallScreen() {
 
       {/* Header */}
       <Text style={styles.header}>SplitCue Pro</Text>
-      <Text style={styles.headerSub}>AI training plans that adapt to you</Text>
+      <Text style={styles.headerSub}>Your workout. Your pace. Your way.</Text>
 
       {/* Plan selector */}
-      {!offeringsLoading && (showMonthly || showAnnual) && (
+      {!offeringsLoading && hasPlans && (
         <View style={styles.planSelector}>
           {showAnnual && (
-            <TouchableOpacity
-              style={[
-                styles.planCard,
-                selectedPlan === 'annual' && styles.planCardSelected,
-              ]}
+            <PlanCard
+              label="Annual"
+              price={`${showAnnual.priceString}/yr`}
+              detail={`${(showAnnual.price / 12).toFixed(2)}/mo`}
+              badge="Best value"
+              selected={selectedPlan === 'annual'}
               onPress={() => setSelectedPlan('annual')}
-              activeOpacity={0.8}
-            >
-              <View style={styles.planBadge}>
-                <Text style={styles.planBadgeText}>Best Value</Text>
-              </View>
-              <Text
-                style={[
-                  styles.planLabel,
-                  selectedPlan === 'annual' && styles.planLabelSelected,
-                ]}
-              >
-                Annual
-              </Text>
-              <Text
-                style={[
-                  styles.planPrice,
-                  selectedPlan === 'annual' && styles.planPriceSelected,
-                ]}
-              >
-                {showAnnual.priceString}/yr
-              </Text>
-              {showMonthly && (
-                <Text
-                  style={[
-                    styles.planSavings,
-                    selectedPlan === 'annual' && styles.planSavingsSelected,
-                  ]}
-                >
-                  {`$${(showAnnual.price / 12).toFixed(2)}/mo`}
-                </Text>
-              )}
-            </TouchableOpacity>
+            />
           )}
           {showMonthly && (
-            <TouchableOpacity
-              style={[
-                styles.planCard,
-                selectedPlan === 'monthly' && styles.planCardSelected,
-              ]}
+            <PlanCard
+              label="Monthly"
+              price={`${showMonthly.priceString}/mo`}
+              selected={selectedPlan === 'monthly'}
               onPress={() => setSelectedPlan('monthly')}
-              activeOpacity={0.8}
-            >
-              <Text
-                style={[
-                  styles.planLabel,
-                  selectedPlan === 'monthly' && styles.planLabelSelected,
-                ]}
-              >
-                Monthly
-              </Text>
-              <Text
-                style={[
-                  styles.planPrice,
-                  selectedPlan === 'monthly' && styles.planPriceSelected,
-                ]}
-              >
-                {showMonthly.priceString}/mo
-              </Text>
-            </TouchableOpacity>
+            />
+          )}
+          {showLifetime && (
+            <PlanCard
+              label="Lifetime"
+              price={showLifetime.priceString}
+              detail="One-time purchase"
+              selected={selectedPlan === 'lifetime'}
+              onPress={() => setSelectedPlan('lifetime')}
+            />
           )}
         </View>
       )}
@@ -235,72 +200,15 @@ export default function PaywallScreen() {
         />
       )}
 
-      {/* Usage context */}
-      {tier === 'free' && (
-        <View style={styles.usageCard}>
-          <Ionicons
-            name={planCount >= 1 ? 'checkmark-circle' : 'gift-outline'}
-            size={22}
-            color={Colors.primary}
-          />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.usageTitle}>
-              {planCount >= 1
-                ? "You've used your free AI training plan"
-                : 'Your first AI training plan is on us'}
-            </Text>
-            <Text style={styles.usageText}>
-              {planCount >= 1
-                ? 'Go Pro to build a plan for every goal ahead, each one shaped around your schedule and adapting as you train.'
-                : 'Build it free. Go Pro whenever you want plans for every goal ahead.'}
-            </Text>
+      {/* Pro features */}
+      <View style={styles.featuresCard}>
+        <Text style={styles.featuresTitle}>Everything in Pro</Text>
+        {PRO_FEATURES.map((f) => (
+          <View key={f} style={styles.featureRow}>
+            <Ionicons name="checkmark" size={16} color={Colors.primary} />
+            <Text style={styles.featureText}>{f}</Text>
           </View>
-        </View>
-      )}
-
-      {/* Feature comparison */}
-      <View style={styles.comparisonContainer}>
-        <View style={styles.tierColumn}>
-          <Text style={styles.tierLabel}>Free</Text>
-          {FEATURES_FREE.map((f) => (
-            <View key={f} style={styles.featureRow}>
-              <Ionicons
-                name="checkmark"
-                size={16}
-                color={Colors.textMuted}
-              />
-              <Text style={styles.featureText}>{f}</Text>
-            </View>
-          ))}
-        </View>
-
-        <View style={[styles.tierColumn, styles.tierColumnPro]}>
-          <Text style={styles.tierLabelPro}>Pro</Text>
-          {FEATURES_FREE.map((f) => (
-            <View key={f} style={styles.featureRow}>
-              <Ionicons
-                name="checkmark"
-                size={16}
-                color={Colors.primary}
-              />
-              <Text style={styles.featureTextPro}>
-                {f.replace('1 AI training plan', 'Unlimited AI plans')}
-              </Text>
-            </View>
-          ))}
-          {FEATURES_PRO.filter((f) => f !== 'Unlimited AI training plans').map(
-            (f) => (
-              <View key={f} style={styles.featureRow}>
-                <Ionicons
-                  name="checkmark"
-                  size={16}
-                  color={Colors.primary}
-                />
-                <Text style={styles.featureTextPro}>{f}</Text>
-              </View>
-            ),
-          )}
-        </View>
+        ))}
       </View>
 
       {/* Purchase button */}
@@ -316,7 +224,7 @@ export default function PaywallScreen() {
         {loading === 'purchase' ? (
           <ActivityIndicator color={Colors.black} />
         ) : (
-          <Text style={styles.purchaseButtonText}>Subscribe</Text>
+          <Text style={styles.purchaseButtonText}>{ctaLabel}</Text>
         )}
       </TouchableOpacity>
 
@@ -328,18 +236,20 @@ export default function PaywallScreen() {
           activeOpacity={0.6}
         >
           <Text style={styles.restoreText}>
-            {loading === 'restore' ? 'Restoring…' : 'Restore Purchases'}
+            {loading === 'restore' ? 'Restoring…' : 'Restore purchases'}
           </Text>
         </TouchableOpacity>
 
-        <Text style={styles.termsText}>
-          Payment will be charged to your Apple ID at confirmation of purchase.
-          Subscription automatically renews unless canceled at least 24 hours
-          before the end of the current period.
-        </Text>
+        {selectedPlan !== 'lifetime' && (
+          <Text style={styles.termsText}>
+            Payment will be charged to your {Platform.OS === 'ios' ? 'Apple ID' : 'Google account'} at
+            confirmation of purchase. Subscription automatically renews unless
+            canceled at least 24 hours before the end of the current period.
+          </Text>
+        )}
 
         <Text style={styles.legalText}>
-          By subscribing, you agree to our{' '}
+          By purchasing, you agree to our{' '}
           <Text
             style={styles.legalLink}
             onPress={() =>
@@ -361,6 +271,47 @@ export default function PaywallScreen() {
         </Text>
       </View>
     </ScrollView>
+  );
+}
+
+function PlanCard({
+  label,
+  price,
+  detail,
+  badge,
+  selected,
+  onPress,
+}: {
+  label: string;
+  price: string;
+  detail?: string;
+  badge?: string;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <TouchableOpacity
+      style={[styles.planCard, selected && styles.planCardSelected]}
+      onPress={onPress}
+      activeOpacity={0.8}
+    >
+      {badge && (
+        <View style={styles.planBadge}>
+          <Text style={styles.planBadgeText}>{badge}</Text>
+        </View>
+      )}
+      <Text style={[styles.planLabel, selected && styles.planLabelSelected]}>
+        {label}
+      </Text>
+      <Text style={[styles.planPrice, selected && styles.planPriceSelected]}>
+        {price}
+      </Text>
+      {detail && (
+        <Text style={[styles.planDetail, selected && styles.planDetailSelected]}>
+          {detail}
+        </Text>
+      )}
+    </TouchableOpacity>
   );
 }
 
@@ -451,62 +402,25 @@ const styles = StyleSheet.create({
   planPriceSelected: {
     color: Colors.primary,
   },
-  planSavings: {
+  planDetail: {
     fontSize: FontSize.xs,
     color: Colors.textMuted,
     marginTop: 2,
   },
-  planSavingsSelected: {
+  planDetailSelected: {
     color: Colors.textSecondary,
   },
-  usageCard: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: Spacing.sm,
+  featuresCard: {
     backgroundColor: Colors.surface,
     borderRadius: BorderRadius.md,
     padding: Spacing.md,
-    marginBottom: Spacing.lg,
+    marginBottom: Spacing.xl,
   },
-  usageTitle: {
+  featuresTitle: {
     fontSize: FontSize.md,
     fontWeight: '700',
     color: Colors.textPrimary,
-    marginBottom: 2,
-  },
-  usageText: {
-    fontSize: FontSize.sm,
-    color: Colors.textSecondary,
-    lineHeight: 20,
-  },
-  comparisonContainer: {
-    flexDirection: 'row',
-    gap: Spacing.sm,
-    marginBottom: Spacing.xl,
-  },
-  tierColumn: {
-    flex: 1,
-    backgroundColor: Colors.surface,
-    borderRadius: BorderRadius.md,
-    padding: Spacing.md,
-  },
-  tierColumnPro: {
-    borderWidth: 2,
-    borderColor: Colors.primary,
-  },
-  tierLabel: {
-    fontSize: FontSize.md,
-    fontWeight: '700',
-    color: Colors.textSecondary,
     marginBottom: Spacing.md,
-    textAlign: 'center',
-  },
-  tierLabelPro: {
-    fontSize: FontSize.md,
-    fontWeight: '700',
-    color: Colors.primary,
-    marginBottom: Spacing.md,
-    textAlign: 'center',
   },
   featureRow: {
     flexDirection: 'row',
@@ -515,13 +429,8 @@ const styles = StyleSheet.create({
     gap: Spacing.xs,
   },
   featureText: {
-    fontSize: FontSize.xs,
+    fontSize: FontSize.sm,
     color: Colors.textSecondary,
-    flex: 1,
-  },
-  featureTextPro: {
-    fontSize: FontSize.xs,
-    color: Colors.textPrimary,
     flex: 1,
   },
   purchaseButton: {
