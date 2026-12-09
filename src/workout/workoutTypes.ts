@@ -169,7 +169,12 @@ export interface RoutePoint {
   lng: number;
   alt: number | null;
   ts: number;
+  /** Cumulative distance in meters from the odometer at this fix. */
   dist: number;
+  /** OS-reported (Doppler) speed in m/s, if available. Added in 1.14.0. */
+  spd?: number | null;
+  /** Horizontal accuracy in meters reported by the OS. Added in 1.14.0. */
+  acc?: number | null;
 }
 
 export interface IntervalSplit {
@@ -271,6 +276,13 @@ export interface CompletedWorkout {
   weather?: RunWeather;
   /** Recorded when a heart rate monitor was connected. */
   heartRate?: WorkoutHeartRate;
+  /** Shadow odometer diagnostics (present when distanceAlgorithm was 'shadow'). Added in 1.14.0. */
+  shadowDiagnostics?: {
+    positionalMeters: number;
+    movingCount: number;
+    stationaryCount: number;
+    speedComparisons?: { ts: number; dopplerMps: number; positionalMps: number; bias: number }[];
+  };
 }
 
 // ── Settings ─────────────────────────────────────────────────────────
@@ -325,7 +337,19 @@ export interface AppSettings {
   distanceCalloutEnabled: boolean;
   /** Distance step for total-distance callouts. */
   distanceCalloutStep: CueDistancePreset;
+  /**
+   * Which distance algorithm drives cumulative distance, interval transitions,
+   * and saved workout distance.
+   * - 'speed': Production speed-integration-first odometer (default).
+   * - 'positional': Accuracy-aware positional Haversine odometer (candidate).
+   * - 'shadow': Production is authoritative; positional runs in parallel and
+   *   stores lightweight diagnostics for comparison.
+   * Added in 1.14.0.
+   */
+  distanceAlgorithm: DistanceAlgorithm;
 }
+
+export type DistanceAlgorithm = 'speed' | 'positional' | 'shadow';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   audioCueMode: 'both',
@@ -354,6 +378,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   hrAnnouncementFormat: 'long',
   distanceCalloutEnabled: false,
   distanceCalloutStep: 'full',
+  distanceAlgorithm: 'speed',
 };
 
 // ── Segment helpers ──────────────────────────────────────────────────

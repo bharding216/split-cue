@@ -26,6 +26,38 @@ export interface PaceState {
   totalDistanceMeters: number;
   /** Bookkeeping for how distance accumulates between fixes. */
   odometer: Odometer;
+  /** Shadow positional odometer diagnostics (populated in 'shadow' mode). */
+  shadow?: ShadowDiagnostics;
+}
+
+/**
+ * Lightweight diagnostics from the shadow (non-authoritative) odometer.
+ * Stored alongside the primary distance for post-workout comparison.
+ */
+export interface ShadowDiagnostics {
+  /** Cumulative distance from the positional odometer. */
+  positionalMeters: number;
+  /** Number of samples classified as moving by the positional odometer. */
+  movingCount: number;
+  /** Number of samples classified as stationary by the positional odometer. */
+  stationaryCount: number;
+  /**
+   * Rolling comparison of Doppler speed vs positional speed.
+   * Updated every 30 seconds of movement. Each entry records:
+   * - `dopplerMps`: mean Doppler speed over the window.
+   * - `positionalMps`: distance / time from positional displacement.
+   * - `bias`: (doppler - positional) / positional as a fraction.
+   * This detects persistent Doppler under-reporting that would cause
+   * the live pace display to show slower-than-actual pace.
+   */
+  speedComparisons?: SpeedComparison[];
+}
+
+export interface SpeedComparison {
+  ts: number;
+  dopplerMps: number;
+  positionalMps: number;
+  bias: number;
 }
 
 /** Distance bookkeeping across fixes; see `advanceOdometer`. */

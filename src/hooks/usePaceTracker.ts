@@ -20,7 +20,9 @@ import {
   PaceWindowSize,
   MAX_ACCURACY_METERS,
   createPaceState,
+  type ShadowDiagnostics,
 } from '../pace/paceTypes';
+import type { DistanceAlgorithm } from '../workout/workoutTypes';
 import type { GpsSampleCounts } from '../analytics/runContext';
 import {
   addSample,
@@ -29,6 +31,14 @@ import {
   resetPaceState,
   resumePaceState,
 } from '../pace/paceTracker';
+import {
+  createDistanceEngine,
+  advanceDistance,
+  pauseDistanceEngine,
+  restoreDistanceEngine,
+  getShadowDiagnostics,
+  type DistanceEngineState,
+} from '../pace/distanceEngine';
 import {
   addWorkoutSessionLocationListener,
   isWorkoutSessionSupported,
@@ -93,11 +103,14 @@ export interface PaceTrackerResult {
   reset: () => void;
   /** Pick up a workout restored after the app was closed. Starts paused; call `resume` to take fixes again. */
   restore: (totalDistanceMeters: number, segments: GpsSample[][]) => void;
+  /** Shadow diagnostics from the distance engine (available when algorithm is 'shadow'). */
+  getShadowDiagnostics: () => ShadowDiagnostics | undefined;
 }
 
 export function usePaceTracker(
   enabled: boolean,
   windowSeconds: PaceWindowSize,
+  distanceAlgorithm: DistanceAlgorithm = 'speed',
 ): PaceTrackerResult {
   const [paceState, setPaceState] = useState<PaceState>(createPaceState);
   const [isTracking, setIsTracking] = useState(false);
@@ -109,6 +122,8 @@ export function usePaceTracker(
   paceStateRef.current = paceState;
   const windowRef = useRef(windowSeconds);
   windowRef.current = windowSeconds;
+  const algorithmRef = useRef(distanceAlgorithm);
+  algorithmRef.current = distanceAlgorithm;
   const foregroundSubRef = useRef<Location.LocationSubscription | null>(null);
   const sessionLocationSubRef = useRef<{ remove(): void } | null>(null);
   const trackingRef = useRef(false);
@@ -124,11 +139,30 @@ export function usePaceTracker(
   const backgroundSampleCountRef = useRef(0);
   const gpsGapCountRef = useRef(0);
 
+  /**
+   * Distance engine: runs alongside (or in place of) the production odometer
+   * depending on the algorithm setting. In 'speed' mode it still runs the
+   * production odometer so the value is identical. In 'positional' mode
+   * it replaces production distance. In 'shadow' mode it runs both.
+   */
+  const distanceEngineRef = useRef<DistanceEngineState>(
+    createDistanceEngine(distanceAlgorithm),
+  );
+  /** Cumulative distance from the distance engine — the authoritative value. */
+  const engineDistanceRef = useRef(0);
+
   const commit = useCallback((next: PaceState) => {
-    if (next === paceStateRef.current) return;
-    if (next.currentPaceMps != null) hadPaceRef.current = true;
-    paceStateRef.current = next;
-    setPaceState(next);
+    // When the algorithm isn't 'speed', the distance engine is authoritative.
+    // Replace the pace tracker's internal distance with the engine's value.
+    const algorithm = algorithmRef.current;
+    let adjusted = next;
+    if (algorithm !== 'speed') {
+      adjusted = { ...next, totalDistanceMeters: engineDistanceRef.current };
+    }
+    if (adjusted === paceStateRef.current) return;
+    if (adjusted.currentPaceMps != null) hadPaceRef.current = true;
+    paceStateRef.current = adjusted;
+    setPaceState(adjusted);
   }, []);
 
   /** Threshold in ms: a gap longer than this between accepted samples is flagged. */
@@ -154,7 +188,17 @@ export function usePaceTracker(
         } else {
           foregroundSampleCountRef.current += 1;
         }
+        // Advance the production pace state (always runs — provides rolling pace
+        // and, in speed mode, the authoritative distance).
         state = addSample(state, sample, windowRef.current);
+        // In speed mode addSample already drives the production odometer and
+        // its totalDistanceMeters is authoritative, so the engine is a no-op.
+        // For positional/shadow the engine is the authoritative distance source.
+        if (algorithmRef.current !== 'speed') {
+          const result = advanceDistance(distanceEngineRef.current, sample);
+          distanceEngineRef.current = result.engine;
+          engineDistanceRef.current += result.meters;
+        }
       }
       commit(state);
     },
@@ -197,6 +241,9 @@ export function usePaceTracker(
     if (pausedRef.current) return;
     drainBackgroundBuffer();
     pausedRef.current = true;
+    if (algorithmRef.current !== 'speed') {
+      distanceEngineRef.current = pauseDistanceEngine(distanceEngineRef.current);
+    }
     commit(pausePaceState(paceStateRef.current));
   }, [drainBackgroundBuffer, commit]);
 
@@ -320,6 +367,8 @@ export function usePaceTracker(
     foregroundSampleCountRef.current = 0;
     backgroundSampleCountRef.current = 0;
     gpsGapCountRef.current = 0;
+    distanceEngineRef.current = createDistanceEngine(algorithmRef.current);
+    engineDistanceRef.current = 0;
   }, []);
 
   const restore = useCallback((totalDistanceMeters: number, segments: GpsSample[][]) => {
@@ -327,6 +376,8 @@ export function usePaceTracker(
     paceStateRef.current = restored;
     setPaceState(restored);
     backgroundSampleBuffer = [];
+    distanceEngineRef.current = restoreDistanceEngine(algorithmRef.current, totalDistanceMeters);
+    engineDistanceRef.current = totalDistanceMeters;
     trackSegmentsRef.current = segments.length > 0 ? segments.map((s) => [...s]) : [[]];
     lastSampleAtRef.current = 0;
     hadPaceRef.current = false;
@@ -362,6 +413,11 @@ export function usePaceTracker(
     };
   }, []);
 
+  const getShadowDiagnosticsCallback = useCallback(
+    () => getShadowDiagnostics(distanceEngineRef.current),
+    [],
+  );
+
   return {
     paceState,
     isTracking,
@@ -379,5 +435,6 @@ export function usePaceTracker(
     stop,
     reset,
     restore,
+    getShadowDiagnostics: getShadowDiagnosticsCallback,
   };
 }

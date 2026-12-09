@@ -4,7 +4,7 @@
  * tags and notes), achievements, and sharing (Strava, Challenge a Friend).
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -14,7 +14,11 @@ import {
   TouchableOpacity,
   TextInput,
   useWindowDimensions,
+  Share,
+  Platform,
 } from 'react-native';
+import { Paths, File as ExpoFile } from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
@@ -62,6 +66,9 @@ import { formatResultMark, resultOf } from '../../src/sharing/shareText';
 import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../src/constants/theme';
 import { useLargeText } from '../../src/hooks/useLargeText';
 import { useHeartRateSamples } from '../../src/hooks/useHeartRateSamples';
+import { isInternalBuild } from '../../src/diagnostics/internalFlags';
+import { replayRoute, formatComparison } from '../../src/pace/odometerReplay';
+import { exportTrackTestResult, formatTrackTestReport } from '../../src/pace/trackTest';
 
 function formatDateFull(epoch: number): string {
   return new Date(epoch).toLocaleDateString(undefined, {
@@ -126,6 +133,192 @@ function ReflectionSection({
       />
     </View>
   );
+}
+
+// ── Developer Diagnostics (dev only) ─────────────────────────
+
+function DiagnosticsSection({ run }: { run: CompletedWorkout }) {
+  const [trackRefMeters, setTrackRefMeters] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [replayText, setReplayText] = useState<string | null>(null);
+
+  const handleReplay = useCallback(() => {
+    if (!run.route || run.route.length < 2) return;
+    const result = replayRoute(run.route);
+    setReplayText(formatComparison(result));
+  }, [run.route]);
+
+  const handleExportDiagnostics = useCallback(async () => {
+    if (!run.route || exporting) return;
+    setExporting(true);
+    try {
+      const replay = replayRoute(run.route);
+      const refMeters = trackRefMeters ? parseFloat(trackRefMeters) : undefined;
+      const trackTest =
+        refMeters && refMeters > 0
+          ? exportTrackTestResult(run, refMeters)
+          : undefined;
+
+      const diagnostics = {
+        workoutId: run.id,
+        workoutName: run.workoutName,
+        completedAt: new Date(run.completedAt).toISOString(),
+        totalDurationMs: run.totalDurationMs,
+        totalDistanceMeters: run.totalDistanceMeters,
+        shadowDiagnostics: run.shadowDiagnostics ?? null,
+        algorithmComparison: {
+          production: replay.production,
+          positional: replay.positional,
+          rawHaversine: replay.rawHaversine,
+          pointCount: replay.meta.pointCount,
+        },
+        trackTest: trackTest ?? null,
+        route: run.route.map((p) => ({
+          lat: p.lat,
+          lng: p.lng,
+          alt: p.alt,
+          ts: p.ts,
+          dist: p.dist,
+          spd: p.spd ?? null,
+          acc: p.acc ?? null,
+        })),
+        accuracyStats: computeAccuracyStats(run.route),
+      };
+
+      const json = JSON.stringify(diagnostics, null, 2);
+      const fileName = `splitcue-diag-${run.id.slice(0, 8)}-${Date.now()}.json`;
+      const file = new ExpoFile(Paths.cache, fileName);
+      file.create();
+      file.write(json);
+
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(file.uri, {
+          mimeType: 'application/json',
+          dialogTitle: 'Export run diagnostics',
+        });
+      } else {
+        await Share.share({ message: json, title: fileName });
+      }
+    } catch (e) {
+      console.warn('Diagnostics export failed:', e);
+    } finally {
+      setExporting(false);
+    }
+  }, [run, trackRefMeters, exporting]);
+
+  const shadow = run.shadowDiagnostics;
+
+  return (
+    <View style={devStyles.container}>
+      <Text style={devStyles.title}>Diagnostics (dev)</Text>
+
+      {shadow && (
+        <View style={devStyles.card}>
+          <Text style={devStyles.cardTitle}>Shadow mode results</Text>
+          <View style={devStyles.row}>
+            <Text style={devStyles.label}>Speed (authoritative)</Text>
+            <Text style={devStyles.value}>
+              {run.totalDistanceMeters != null ? `${run.totalDistanceMeters.toFixed(1)} m` : '—'}
+            </Text>
+          </View>
+          <View style={devStyles.row}>
+            <Text style={devStyles.label}>Positional (shadow)</Text>
+            <Text style={devStyles.value}>{shadow.positionalMeters.toFixed(1)} m</Text>
+          </View>
+          {run.totalDistanceMeters != null && run.totalDistanceMeters > 0 && (
+            <View style={devStyles.row}>
+              <Text style={devStyles.label}>Difference</Text>
+              <Text style={devStyles.value}>
+                {(
+                  ((shadow.positionalMeters - run.totalDistanceMeters) /
+                    run.totalDistanceMeters) *
+                  100
+                ).toFixed(1)}
+                %
+              </Text>
+            </View>
+          )}
+          <View style={devStyles.row}>
+            <Text style={devStyles.label}>Moving / Stationary</Text>
+            <Text style={devStyles.value}>
+              {shadow.movingCount} / {shadow.stationaryCount}
+            </Text>
+          </View>
+          {shadow.speedComparisons && shadow.speedComparisons.length > 0 && (
+            <View style={devStyles.row}>
+              <Text style={devStyles.label}>Speed comparisons</Text>
+              <Text style={devStyles.value}>{shadow.speedComparisons.length} windows</Text>
+            </View>
+          )}
+        </View>
+      )}
+
+      {run.route && run.route.length >= 2 && (
+        <View style={devStyles.card}>
+          <Text style={devStyles.cardTitle}>Algorithm replay</Text>
+          <TouchableOpacity
+            style={devStyles.btn}
+            onPress={handleReplay}
+            activeOpacity={0.7}
+          >
+            <Ionicons name="play-outline" size={16} color="#FF6B35" />
+            <Text style={devStyles.btnText}>Replay all algorithms</Text>
+          </TouchableOpacity>
+          {replayText && <Text style={devStyles.mono}>{replayText}</Text>}
+        </View>
+      )}
+
+      {run.route && run.route.length >= 2 && (
+        <View style={devStyles.card}>
+          <Text style={devStyles.cardTitle}>Export diagnostics</Text>
+          <Text style={devStyles.hint}>
+            Optionally enter a known reference distance (e.g. 400 for a track lap) to include track test comparison.
+          </Text>
+          <TextInput
+            style={devStyles.input}
+            value={trackRefMeters}
+            onChangeText={setTrackRefMeters}
+            placeholder="Reference distance (meters)"
+            placeholderTextColor={Colors.textMuted}
+            keyboardType="numeric"
+          />
+          <TouchableOpacity
+            style={[devStyles.btn, exporting && devStyles.btnDisabled]}
+            onPress={handleExportDiagnostics}
+            activeOpacity={0.7}
+            disabled={exporting}
+          >
+            <Ionicons
+              name="download-outline"
+              size={16}
+              color={exporting ? Colors.textMuted : '#FF6B35'}
+            />
+            <Text style={[devStyles.btnText, exporting && devStyles.btnTextDisabled]}>
+              {exporting ? 'Exporting…' : 'Export full diagnostics JSON'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
+    </View>
+  );
+}
+
+function computeAccuracyStats(route: CompletedWorkout['route']) {
+  if (!route || route.length === 0) return null;
+  const accs = route
+    .map((p) => p.acc)
+    .filter((a): a is number => a != null && a > 0);
+  if (accs.length === 0) return { count: route.length, withAccuracy: 0 };
+  accs.sort((a, b) => a - b);
+  return {
+    count: route.length,
+    withAccuracy: accs.length,
+    withSpeed: route.filter((p) => p.spd != null && p.spd >= 0).length,
+    min: accs[0],
+    max: accs[accs.length - 1],
+    median: accs[Math.floor(accs.length / 2)],
+    mean: accs.reduce((s, v) => s + v, 0) / accs.length,
+  };
 }
 
 // ── Main Screen ──────────────────────────────────────────────
@@ -433,6 +626,8 @@ export default function RunDetailsScreen() {
           <Ionicons name="bookmark-outline" size={16} color={Colors.primary} />
           <Text style={styles.templateBtnText}>Save to My Workouts</Text>
         </TouchableOpacity>
+
+        {isInternalBuild && <DiagnosticsSection run={run} />}
       </ScrollView>
       {shareSheet}
     </>
@@ -622,5 +817,97 @@ const styles = StyleSheet.create({
   headerShareBtn: {
     padding: Spacing.xs,
     marginRight: -Spacing.xs,
+  },
+});
+
+const devStyles = StyleSheet.create({
+  container: {
+    marginTop: Spacing.xl,
+    borderTopWidth: 1,
+    borderTopColor: Colors.surfaceLight,
+    paddingTop: Spacing.md,
+  },
+  title: {
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: '#FF6B35',
+    textTransform: 'uppercase',
+    letterSpacing: 1,
+    marginBottom: Spacing.sm,
+  },
+  card: {
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.md,
+    padding: Spacing.md,
+    marginBottom: Spacing.sm,
+    borderWidth: 1,
+    borderColor: '#FF6B35' + '33',
+  },
+  cardTitle: {
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    marginBottom: Spacing.sm,
+  },
+  row: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 3,
+  },
+  label: {
+    fontSize: FontSize.xs,
+    color: Colors.textMuted,
+  },
+  value: {
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  btn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: Spacing.sm,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1.5,
+    borderColor: '#FF6B35' + '44',
+    gap: Spacing.xs,
+    marginTop: Spacing.xs,
+  },
+  btnDisabled: {
+    borderColor: Colors.surfaceLight,
+  },
+  btnText: {
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: '#FF6B35',
+  },
+  btnTextDisabled: {
+    color: Colors.textMuted,
+  },
+  mono: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 10,
+    color: Colors.textSecondary,
+    marginTop: Spacing.sm,
+    lineHeight: 15,
+  },
+  hint: {
+    fontSize: FontSize.xs,
+    color: Colors.textMuted,
+    marginBottom: Spacing.xs,
+    lineHeight: 16,
+  },
+  input: {
+    backgroundColor: Colors.background,
+    borderRadius: BorderRadius.md,
+    paddingVertical: Spacing.xs,
+    paddingHorizontal: Spacing.sm,
+    fontSize: FontSize.sm,
+    color: Colors.textPrimary,
+    borderWidth: 1,
+    borderColor: Colors.surfaceLight,
   },
 });

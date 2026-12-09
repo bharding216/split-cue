@@ -77,7 +77,12 @@ import {
 } from '../heartRate/hrStats';
 import type { HrConnection, WorkoutHeartRate } from '../heartRate/hrTypes';
 import { createOdometer, type GpsSample, type PaceState } from '../pace/paceTypes';
+import type { DistanceAlgorithm } from '../workout/workoutTypes';
 import { advanceOdometer } from '../pace/paceTracker';
+import {
+  createDistanceEngine,
+  advanceDistance,
+} from '../pace/distanceEngine';
 import {
   hapticIntervalChange,
   hapticWarning,
@@ -143,14 +148,26 @@ function buildVerboseCueContext(
  * Convert raw GPS track segments into compact RoutePoints with cumulative distance.
  * Distance is not counted across segment boundaries (pauses).
  */
-function samplesToRoute(segments: GpsSample[][]): RoutePoint[] {
+function samplesToRoute(
+  segments: GpsSample[][],
+  algorithm: DistanceAlgorithm = 'speed',
+): RoutePoint[] {
   let cumDist = 0;
   const route: RoutePoint[] = [];
+  // Use 'speed' or 'positional' for the route — in shadow mode the route
+  // records the authoritative (speed) distances so it matches totalDistanceMeters.
+  const routeAlgorithm: DistanceAlgorithm =
+    algorithm === 'shadow' ? 'speed' : algorithm;
+  let engine = createDistanceEngine(routeAlgorithm);
   for (const samples of segments) {
-    let odometer = createOdometer();
+    // Reset odometer state between segments (pause/resume gaps).
+    engine = {
+      ...createDistanceEngine(routeAlgorithm),
+      totalMeters: engine.totalMeters,
+    };
     for (const sample of samples) {
-      const step = advanceOdometer(odometer, sample);
-      odometer = step.odometer;
+      const step = advanceDistance(engine, sample);
+      engine = step.engine;
       cumDist += step.meters;
       route.push({
         lat: sample.latitude,
@@ -158,6 +175,8 @@ function samplesToRoute(segments: GpsSample[][]): RoutePoint[] {
         alt: sample.altitude,
         ts: sample.timestamp,
         dist: cumDist,
+        spd: sample.speed,
+        acc: sample.accuracy,
       });
     }
   }
@@ -241,6 +260,7 @@ export function useWorkoutRunner(
   const paceTracker = usePaceTracker(
     settings.paceMode !== 'off',
     settings.paceWindow,
+    settings.distanceAlgorithm,
   );
   const paceTrackerRef = useRef(paceTracker);
   paceTrackerRef.current = paceTracker;
@@ -514,6 +534,7 @@ export function useWorkoutRunner(
     const hrSamples = downsampleHeartRate(allHrSamples);
     const entryId = generateId();
     if (hrSummary) saveHeartRateSamples(entryId, hrSamples);
+    const shadow = paceTrackerRef.current.getShadowDiagnostics();
     const entry: CompletedWorkout = {
       id: entryId,
       workoutId: workout.id,
@@ -522,7 +543,7 @@ export function useWorkoutRunner(
       totalDurationMs: elapsedMs,
       splits: [...splitsRef.current],
       totalDistanceMeters: ps.totalDistanceMeters > 0 ? ps.totalDistanceMeters : undefined,
-      route: trackSegments.length > 0 ? samplesToRoute(trackSegments) : undefined,
+      route: trackSegments.length > 0 ? samplesToRoute(trackSegments, settingsRef.current.distanceAlgorithm) : undefined,
       configuration: workout,
       templateId: sessionMeta?.templateId,
       planWorkoutId: sessionMeta?.planWorkoutId,
@@ -535,6 +556,7 @@ export function useWorkoutRunner(
             sampleCount: hrSamples.length,
           }
         : undefined,
+      shadowDiagnostics: shadow,
     };
     setCompletedEntryId(entryId);
     setCompletedRoute(entry.route ?? null);

@@ -343,6 +343,7 @@ const AUDIO_CUE_MODES = new Set(['voice', 'beeps', 'both', 'silent']);
 const DATA_MODES = new Set(['off', 'record', 'announce']);
 const HR_ANNOUNCEMENT_FREQUENCIES = new Set([60, 120, 180, 300]);
 const HR_ANNOUNCEMENT_FORMATS = new Set(['short', 'long']);
+const DISTANCE_ALGORITHMS = new Set(['speed', 'positional', 'shadow']);
 
 /** Fill defaults and drop unknown cue-schedule values from older saves. */
 export function normalizeSettings(raw: Partial<AppSettings> | null | undefined): AppSettings {
@@ -388,6 +389,10 @@ export function normalizeSettings(raw: Partial<AppSettings> | null | undefined):
   }
   if (!CUE_DISTANCE_PRESETS.has(parsed.distanceCalloutStep) || parsed.distanceCalloutStep === 'off') {
     parsed.distanceCalloutStep = DEFAULT_SETTINGS.distanceCalloutStep;
+  }
+
+  if (!DISTANCE_ALGORITHMS.has(parsed.distanceAlgorithm)) {
+    parsed.distanceAlgorithm = DEFAULT_SETTINGS.distanceAlgorithm;
   }
 
   return parsed;

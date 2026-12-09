@@ -16,6 +16,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   AppSettings,
   DEFAULT_SETTINGS,
+  type DistanceAlgorithm,
 } from '../../../src/workout/workoutTypes';
 import type { PaceWindowSize, DataMode, PaceCueFrequency } from '../../../src/pace/paceTypes';
 import { loadSettings, saveSettings } from '../../../src/workout/workoutStorage';
@@ -27,6 +28,13 @@ import {
 } from '../../../src/constants/theme';
 import { hapticTap } from '../../../src/audio/haptics';
 import CollapsibleSection from '../../../src/components/CollapsibleSection';
+import { isInternalBuild } from '../../../src/diagnostics/internalFlags';
+
+const ALGORITHM_OPTIONS: { value: DistanceAlgorithm; label: string; desc: string }[] = [
+  { value: 'speed', label: 'Speed integration', desc: 'Production default — Doppler speed × time' },
+  { value: 'positional', label: 'Positional Haversine', desc: 'Point-to-point with stationary detection' },
+  { value: 'shadow', label: 'Shadow comparison', desc: 'Speed is authoritative, positional runs in parallel for diagnostics' },
+];
 
 const DATA_MODE_OPTIONS: { value: DataMode; label: string; desc: string }[] = [
   { value: 'off', label: 'Off', desc: 'No GPS tracking' },
@@ -196,6 +204,54 @@ export default function PaceSettingsScreen() {
           Pace tracking uses GPS and will increase battery usage.
         </Text>
       )}
+
+      {/* Internal-only: distance algorithm selection */}
+      {isInternalBuild && settings.paceMode !== 'off' && (
+        <View style={styles.devSection}>
+          <Text style={styles.devSectionTitle}>Distance algorithm (dev)</Text>
+          <Text style={styles.devSectionSub}>
+            Controls which odometer drives cumulative distance. Does not affect
+            live pace display, which always uses Doppler speed.
+          </Text>
+          {ALGORITHM_OPTIONS.map((opt) => {
+            const isActive = settings.distanceAlgorithm === opt.value;
+            return (
+              <TouchableOpacity
+                key={opt.value}
+                style={[
+                  styles.radioOption,
+                  isActive && styles.devRadioActive,
+                ]}
+                onPress={() => {
+                  hapticTap();
+                  update({ distanceAlgorithm: opt.value });
+                }}
+                activeOpacity={0.7}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: isActive }}
+              >
+                <View style={styles.radioHeader}>
+                  <View style={[styles.radio, isActive && styles.devDotBorder]}>
+                    {isActive && <View style={styles.devDot} />}
+                  </View>
+                  <Text style={[styles.radioLabel, isActive && styles.devLabelActive]}>
+                    {opt.label}
+                  </Text>
+                </View>
+                <Text style={styles.radioDesc}>{opt.desc}</Text>
+              </TouchableOpacity>
+            );
+          })}
+          {settings.distanceAlgorithm !== 'speed' && (
+            <View style={[styles.infoBox, { marginTop: Spacing.sm }]}>
+              <Ionicons name="warning-outline" size={16} color={Colors.warning} />
+              <Text style={styles.infoText}>
+                Non-default algorithm active. Production distance calculations will differ from normal behavior.
+              </Text>
+            </View>
+          )}
+        </View>
+      )}
     </ScrollView>
   );
 }
@@ -327,5 +383,41 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: Spacing.lg,
     lineHeight: 18,
+  },
+  devSection: {
+    marginTop: Spacing.xl,
+    borderTopWidth: 1,
+    borderTopColor: Colors.surfaceLight,
+    paddingTop: Spacing.md,
+  },
+  devSectionTitle: {
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: '#FF6B35',
+    textTransform: 'uppercase',
+    letterSpacing: 1,
+    marginBottom: Spacing.xs,
+  },
+  devSectionSub: {
+    fontSize: FontSize.xs,
+    color: Colors.textMuted,
+    marginBottom: Spacing.sm,
+    lineHeight: 18,
+  },
+  devRadioActive: {
+    borderColor: '#FF6B35',
+    backgroundColor: '#FF6B35' + '12',
+  },
+  devDotBorder: {
+    borderColor: '#FF6B35',
+  },
+  devDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#FF6B35',
+  },
+  devLabelActive: {
+    color: '#FF6B35',
   },
 });
