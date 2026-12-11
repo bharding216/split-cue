@@ -103,6 +103,7 @@ export interface WorkoutDefinitionData {
   blocks: WorkoutBlockData[];
   targetDistanceMeters?: number;
   category?: string;
+  /** Where this workout came from: 'chatgpt', 'ai_voice', 'imported', etc. */
   origin?: string;
   createdAt: number;
   updatedAt: number;
@@ -374,6 +375,34 @@ export async function verifyOtp(
     return null;
   }
   return { user: { id, email: userEmail } };
+}
+
+/** Insert a new workout definition for a user. */
+export async function insertWorkout(
+  env: Env,
+  userId: string,
+  workout: WorkoutDefinitionData,
+): Promise<void> {
+  const url = `${env.SUPABASE_URL}/rest/v1/cloud_workouts`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+      'Content-Type': 'application/json',
+      Prefer: 'resolution=merge-duplicates',
+    },
+    body: JSON.stringify({
+      user_id: userId,
+      workout_id: workout.id,
+      data: workout,
+      updated_at: new Date(workout.updatedAt).toISOString(),
+    }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Failed to insert workout: ${text}`);
+  }
 }
 
 /** Send an OTP to an email address. */

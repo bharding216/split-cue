@@ -66,34 +66,46 @@ curl https://mcp.splitcue.app/health
 2. Click the **+** button, then **Add custom MCP server**
 3. Enter:
    - **Name:** SplitCue
-   - **Description:** Read-only access to your SplitCue workout data
+   - **Description:** View your workouts and create new ones in SplitCue
    - **Server URL:** `https://mcp.splitcue.app/mcp`
 4. Under **Authentication**, select **OAuth**
-5. Review the risk warning and confirm
-6. Click **Create as a plugin**
+5. Under **Scopes**, enter: `workouts:read workouts:write`
+6. Review the risk warning and confirm
+7. Click **Create as a plugin**
 
 ## Step 8: Test the example prompts
 
 After connecting and authenticating, test these prompts:
 
+**Read tools:**
 1. "How did my run go this morning?"
 2. "Compare my last three interval workouts."
 3. "Am I getting faster over the past month?"
 4. "How consistently am I hitting my target pace?"
 5. "How has my heart rate changed at similar running paces?"
-6. "Based on my recent workouts, what should I run tomorrow?"
+
+**Write tools:**
+6. "Create a 30-minute tempo run with warmup and cooldown."
+7. "Build me a 6x800m interval workout with 400m recovery jogs."
+8. "Based on my recent workouts, build me something for tomorrow."
 
 ## Validation checklist
 
 - [ ] OAuth consent page renders with SplitCue branding
+- [ ] Consent page shows write permissions when `workouts:write` is in scope
 - [ ] OTP email is sent and verification works
 - [ ] Token exchange returns access + refresh tokens
 - [ ] `list_workouts` returns recent workouts
 - [ ] `get_workout` returns full detail with splits
 - [ ] `compare_workouts` shows trend analysis
 - [ ] `get_training_summary` aggregates a date range
+- [ ] `create_workout` saves a workout to cloud_workouts
+- [ ] Created workout syncs to the app on next foreground
+- [ ] `create_workout` is hidden when only `workouts:read` scope is granted
 - [ ] Empty history returns friendly message
 - [ ] Missing metrics show as null, not zero
 - [ ] Another user's data is never accessible
+- [ ] In-app ChatGPT card shows connection status
+- [ ] In-app disconnect revokes the connection
 - [ ] Revoking access stops tool calls
 - [ ] Expired tokens trigger re-auth

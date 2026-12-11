@@ -44,6 +44,10 @@ const COLORS = {
   slate: '#75817B',
 };
 
+function scopeIncludes(scope: string, target: string): boolean {
+  return scope.split(' ').includes(target);
+}
+
 function consentPage(params: AuthParams, step: 'email' | 'otp', email?: string, error?: string): string {
   const rawQuery = new URLSearchParams();
   rawQuery.set('client_id', params.client_id);
@@ -121,11 +125,15 @@ function consentPage(params: AuthParams, step: 'email' | 'otp', email?: string, 
 <body>
   <div class="card">
     <h1>Connect SplitCue to ChatGPT</h1>
-    <p>ChatGPT is requesting read-only access to your workout data.</p>
+    <p>ChatGPT is requesting access to your workout data.</p>
     <ul class="scope-list">
       <li>View your completed workouts</li>
       <li>Read workout details, pace, and heart rate</li>
+      ${scopeIncludes(params.scope, 'workouts:write') ? `
+      <li>Create new workouts in your library</li>
+      ` : `
       <li>No ability to create, modify, or delete data</li>
+      `}
     </ul>
     ${error ? `<div class="error">${escapeHtml(error)}</div>` : ''}
     ${step === 'email' ? `

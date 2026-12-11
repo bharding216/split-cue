@@ -29,6 +29,7 @@ import { getSyncStatus, onSyncStatusChange, SyncStatus } from '../../../src/sync
 import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../../src/constants/theme';
 import { hapticTap } from '../../../src/audio/haptics';
 import { useLargeText } from '../../../src/hooks/useLargeText';
+import { useChatGpt } from '../../../src/chatgpt/useChatGpt';
 
 export default function AccountScreen() {
   const router = useRouter();
@@ -38,6 +39,7 @@ export default function AccountScreen() {
   const { tier, manageSubscription } = useSubscription();
 
   const strava = useStrava();
+  const chatGpt = useChatGpt();
   const [autoUpload, setAutoUpload] = useState(false);
 
   useEffect(() => {
@@ -270,6 +272,74 @@ export default function AccountScreen() {
                 />
               </TouchableOpacity>
             ))}
+        </View>
+
+        {/* ChatGPT */}
+        <View style={styles.chatGptCard}>
+          <View style={[styles.stravaRow, large && styles.stravaRowLarge]}>
+            <View style={[styles.stravaInfo, large && styles.stravaInfoStacked]}>
+              <View style={styles.stravaBrand}>
+                <Ionicons name="chatbubbles-outline" size={22} color="#10A37F" />
+                <Text style={styles.stravaName}>ChatGPT</Text>
+              </View>
+              {chatGpt.isConnected ? (
+                <View>
+                  <Text style={styles.stravaStatus}>Connected</Text>
+                  <Text style={styles.chatGptScopes}>
+                    {chatGpt.connection?.scopes.includes('workouts:write')
+                      ? 'Can view workouts and create new ones'
+                      : 'Can view your completed workouts'}
+                  </Text>
+                </View>
+              ) : (
+                <Text style={styles.stravaStatus}>
+                  Let ChatGPT view your runs and build workouts
+                </Text>
+              )}
+            </View>
+            {chatGpt.isConnected && (
+              <TouchableOpacity
+                style={styles.stravaDisconnectBtn}
+                onPress={() => {
+                  hapticTap();
+                  Alert.alert(
+                    'Disconnect ChatGPT',
+                    'ChatGPT will no longer be able to access your SplitCue data. You can reconnect anytime from ChatGPT.',
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Disconnect',
+                        style: 'destructive',
+                        onPress: () => chatGpt.disconnect(),
+                      },
+                    ],
+                  );
+                }}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel="Disconnect ChatGPT"
+              >
+                <Text style={styles.stravaDisconnectText}>Disconnect</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+          {chatGpt.loading ? (
+            <ActivityIndicator color="#10A37F" style={styles.chatGptLoading} />
+          ) : !chatGpt.isConnected ? (
+            <TouchableOpacity
+              style={styles.chatGptConnectBtn}
+              onPress={() => {
+                hapticTap();
+                chatGpt.openSetupGuide();
+              }}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Learn how to connect ChatGPT"
+            >
+              <Text style={styles.chatGptConnectText}>How to connect</Text>
+              <Ionicons name="open-outline" size={16} color={Colors.white} />
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
 
@@ -568,5 +638,41 @@ const styles = StyleSheet.create({
     fontSize: FontSize.sm,
     fontWeight: '600',
     color: Colors.textMuted,
+  },
+  chatGptCard: {
+    backgroundColor: Colors.surface,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1.5,
+    borderColor: Colors.surfaceLight,
+    marginTop: Spacing.sm,
+  },
+  chatGptScopes: {
+    fontSize: FontSize.xs,
+    color: Colors.textMuted,
+    marginTop: 2,
+    marginLeft: 22 + Spacing.sm,
+    lineHeight: 16,
+  },
+  chatGptLoading: {
+    marginTop: Spacing.md,
+    height: 44,
+  },
+  chatGptConnectBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    backgroundColor: '#10A37F',
+    paddingVertical: Spacing.sm + 2,
+    paddingHorizontal: Spacing.lg,
+    borderRadius: BorderRadius.md,
+    alignSelf: 'center',
+    marginTop: Spacing.md,
+  },
+  chatGptConnectText: {
+    color: Colors.white,
+    fontSize: FontSize.sm,
+    fontWeight: '600',
   },
 });
