@@ -1,0 +1,29 @@
+name: GPS distance regression
+
+on:
+  push:
+    paths:
+      - 'src/pace/**'
+      - 'src/strava/**'
+      - 'src/analytics/runContext.*'
+  pull_request:
+    paths:
+      - 'src/pace/**'
+      - 'src/strava/**'
+      - 'src/analytics/runContext.*'
+
+jobs:
+  gps-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - run: npm ci
+
+      - name: Run GPS distance, TCX, and analytics tests
+        run: node --import tsx --test "src/pace/**/*.test.ts" "src/strava/**/*.test.ts" "src/analytics/runContext.test.ts"

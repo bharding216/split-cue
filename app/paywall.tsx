@@ -303,11 +303,19 @@ function PlanCard({
       <Text style={[styles.planLabel, selected && styles.planLabelSelected]}>
         {label}
       </Text>
-      <Text style={[styles.planPrice, selected && styles.planPriceSelected]}>
+      <Text
+        style={[styles.planPrice, selected && styles.planPriceSelected]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+      >
         {price}
       </Text>
       {detail && (
-        <Text style={[styles.planDetail, selected && styles.planDetailSelected]}>
+        <Text
+          style={[styles.planDetail, selected && styles.planDetailSelected]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+        >
           {detail}
         </Text>
       )}
@@ -388,6 +396,7 @@ const styles = StyleSheet.create({
     fontSize: FontSize.sm,
     fontWeight: '600',
     color: Colors.textSecondary,
+    textAlign: 'center',
     marginTop: Spacing.xs,
   },
   planLabelSelected: {
@@ -397,6 +406,7 @@ const styles = StyleSheet.create({
     fontSize: FontSize.lg,
     fontWeight: '700',
     color: Colors.textSecondary,
+    textAlign: 'center',
     marginTop: Spacing.xs,
   },
   planPriceSelected: {
@@ -405,6 +415,7 @@ const styles = StyleSheet.create({
   planDetail: {
     fontSize: FontSize.xs,
     color: Colors.textMuted,
+    textAlign: 'center',
     marginTop: 2,
   },
   planDetailSelected: {

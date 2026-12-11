@@ -1,10 +1,16 @@
 /**
  * Strava integration service.
  *
- * Handles OAuth connection, disconnection, status checks, GPX generation,
+ * Handles OAuth connection, disconnection, status checks, TCX generation,
  * and workout upload. All Strava API calls go through Supabase Edge
  * Functions (strava-auth, strava-push) so the client secret stays
  * server-side.
+ *
+ * Route-based workouts upload as TCX with per-trackpoint cumulative
+ * distance from the production odometer (Strava respects this, unlike GPX
+ * where it recalculates distance from coordinates). Indoor/no-GPS workouts
+ * with HR data upload as TCX with time + HR trackpoints. Workouts with
+ * neither route nor HR create a manual activity.
  */
 
 import * as WebBrowser from 'expo-web-browser';
@@ -12,10 +18,11 @@ import Constants from 'expo-constants';
 import { supabase } from '../analytics/supabaseClient';
 import { track } from '../analytics/track';
 import { updateHistoryEntry, loadSettings, saveSettings } from '../workout/workoutStorage';
-import type { CompletedWorkout, RoutePoint } from '../workout/workoutTypes';
-import type { HrSample } from '../heartRate/hrTypes';
-import { heartRateAtTime } from '../heartRate/hrStats';
+import type { CompletedWorkout } from '../workout/workoutTypes';
 import { loadHeartRateSamples } from '../heartRate/hrSampleStore';
+import { buildTcx, buildTcxFromHeartRate } from './tcxBuilder';
+
+export { buildTcx, buildTcxFromHeartRate } from './tcxBuilder';
 
 // ── Redirect URI ─────────────────────────────────────────────
 // Strava's callback domain field only accepts a bare domain, so we
@@ -248,72 +255,8 @@ export async function disconnectStrava(): Promise<{ error?: string }> {
   }
 }
 
-// ── GPX builder ──────────────────────────────────────────────
-
-/** A track point only gets a heart rate from a reading this close in time. */
-const GPX_HR_TOLERANCE_MS = 5000;
-
-/**
- * Build a GPX 1.1 XML string from SplitCue route points.
- *
- * The RoutePoint type already stores lat, lng, alt (nullable), and ts
- * (epoch ms), which maps perfectly to GPX <trkpt> elements. Heart rate,
- * when recorded, goes in Garmin's TrackPointExtension, which Strava reads.
- */
-export function buildGpx(
-  route: RoutePoint[],
-  name: string,
-  startTime: number,
-  heartRate?: HrSample[],
-): string {
-  const lines: string[] = [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<gpx xmlns="http://www.topografix.com/GPX/1/1"',
-    '     xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1"',
-    '     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"',
-    '     xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd"',
-    '     version="1.1"',
-    '     creator="SplitCue">',
-    '  <metadata>',
-    `    <name>${escapeXml(name)}</name>`,
-    `    <time>${new Date(startTime).toISOString()}</time>`,
-    '  </metadata>',
-    '  <trk>',
-    `    <name>${escapeXml(name)}</name>`,
-    '    <type>running</type>',
-    '    <trkseg>',
-  ];
-
-  for (const pt of route) {
-    lines.push(`      <trkpt lat="${pt.lat}" lon="${pt.lng}">`);
-    if (pt.alt != null) {
-      lines.push(`        <ele>${pt.alt.toFixed(1)}</ele>`);
-    }
-    lines.push(`        <time>${new Date(pt.ts).toISOString()}</time>`);
-    const bpm = heartRate ? heartRateAtTime(heartRate, pt.ts, GPX_HR_TOLERANCE_MS) : null;
-    if (bpm != null) {
-      lines.push(
-        `        <extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>${bpm}</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions>`,
-      );
-    }
-    lines.push('      </trkpt>');
-  }
-
-  lines.push('    </trkseg>');
-  lines.push('  </trk>');
-  lines.push('</gpx>');
-
-  return lines.join('\n');
-}
-
-function escapeXml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
+// TCX building is in tcxBuilder.ts (re-exported above) to keep
+// serialization testable without React Native dependencies.
 
 // ── Auto-upload setting ──────────────────────────────────────
 
@@ -381,10 +324,11 @@ export function stravaActivityUrl(activityId: number): string {
 /**
  * Push a completed workout to the user's Strava account.
  *
- * Builds a GPX from the route (if available), then sends everything
- * to the strava-push Edge Function which handles the Strava API call.
- * Concurrent calls for the same entry share one upload, and the Strava
- * activity ID is saved on the history entry once known.
+ * Builds a TCX from the route (if available) or from HR samples for
+ * indoor workouts, then sends it to the strava-push Edge Function which
+ * handles the Strava API call. Concurrent calls for the same entry share
+ * one upload, and the Strava activity ID is saved on the history entry
+ * once known.
  */
 export function pushWorkoutToStrava(
   completed: CompletedWorkout,
@@ -431,14 +375,36 @@ async function uploadWorkout(
   trigger: PushTrigger,
 ): Promise<PushResult> {
   try {
-    let gpx: string | undefined;
+    let tcx: string | undefined;
     let hasHr = false;
 
+    // Load HR samples independently of route check so indoor workouts
+    // with heart rate monitors still export HR to Strava.
+    const hrSamples = completed.heartRate ? loadHeartRateSamples(completed.id) : null;
+    hasHr = !!hrSamples;
+
+    const startTime = completed.completedAt - completed.totalDurationMs;
+
     if (completed.route && completed.route.length >= 2) {
-      const startTime = completed.completedAt - completed.totalDurationMs;
-      const hrSamples = completed.heartRate ? loadHeartRateSamples(completed.id) : null;
-      gpx = buildGpx(completed.route, completed.workoutName, startTime, hrSamples ?? undefined);
-      hasHr = !!hrSamples;
+      // Route-based workout: TCX with GPS coordinates, cumulative distance
+      // from the production odometer, and heart rate when available.
+      tcx = buildTcx(
+        completed.route,
+        completed.workoutName,
+        startTime,
+        completed.totalDurationMs,
+        completed.totalDistanceMeters,
+        hrSamples ?? undefined,
+      );
+    } else if (hrSamples && hrSamples.length > 0) {
+      // No GPS route but we have HR — TCX with time + HR trackpoints.
+      tcx = buildTcxFromHeartRate(
+        hrSamples,
+        completed.workoutName,
+        startTime,
+        completed.totalDurationMs,
+        completed.totalDistanceMeters,
+      );
     }
 
     const { data, error } = await supabase.functions.invoke('strava-push', {
@@ -447,7 +413,7 @@ async function uploadWorkout(
         completedAt: completed.completedAt,
         totalDurationMs: completed.totalDurationMs,
         totalDistanceMeters: completed.totalDistanceMeters,
-        gpx,
+        tcx,
         tags: completed.tags,
         notes: completed.notes,
       },
@@ -483,7 +449,7 @@ async function uploadWorkout(
 
     track('strava_workout_pushed', {
       workout_id: completed.workoutId,
-      has_gpx: !!gpx,
+      has_tcx: !!tcx,
       has_hr: hasHr,
       activity_id: activityId,
       trigger,

@@ -84,6 +84,8 @@ import { HeartRateBadge } from '../../../src/components/HeartRateBadge';
 import { PreRunHeartRateCard } from '../../../src/components/PreRunHeartRateCard';
 import { PreRunLocationCard, BackgroundLocationCard } from '../../../src/components/LocationPermissionCards';
 import { useLocationAccess } from '../../../src/hooks/useLocationAccess';
+import { useGpsReadiness } from '../../../src/hooks/useGpsReadiness';
+import { GpsReadinessIndicator } from '../../../src/components/GpsReadinessIndicator';
 
 import { PrimaryAchievement } from '../../../src/components/PersonalBests';
 import { StravaPushButton } from '../../../src/strava/StravaPushButton';
@@ -282,6 +284,14 @@ function ActiveWorkoutInner({
     hasDistanceFeature(workout) ||
     distanceProgressCuesNeedGps(settings);
 
+  // Pre-warm GPS while the user is on the setup screen, before pressing Start.
+  // Stops automatically when the workout starts or the screen unmounts.
+  const gpsReadiness = useGpsReadiness(
+    needsGps && locationAccess === 'granted' && state.phase === 'idle',
+  );
+  /** Snapshot of GPS readiness at the moment the user pressed Start. */
+  const gpsPrewarmRef = useRef<Record<string, unknown> | null>(null);
+
   const handleAllowLocation = useCallback(() => {
     locationAsked.current = true;
     requestLocation().catch(() => {});
@@ -325,6 +335,19 @@ function ActiveWorkoutInner({
       locationAsked.current = true;
       await requestLocation().catch(() => {});
     }
+    // Stop the pre-warming subscription so it doesn't compete with
+    // the pace tracker's high-accuracy watcher.
+    if (needsGps) {
+      gpsPrewarmRef.current = {
+        workout_id: workout!.id,
+        status: gpsReadiness.status,
+        accuracy_m: gpsReadiness.accuracy != null ? Math.round(gpsReadiness.accuracy) : null,
+        has_speed: gpsReadiness.hasSpeed,
+        acquisition_duration_ms: gpsReadiness.acquireDurationMs(),
+      };
+      track('gps_prewarm_at_start', gpsPrewarmRef.current);
+    }
+    gpsReadiness.stop();
     runner.start();
   };
 
@@ -739,6 +762,13 @@ function ActiveWorkoutInner({
         )}
         {needsGps && locationAccess === 'granted' && (
           <BackgroundLocationCard placement="preRun" />
+        )}
+        {needsGps && locationAccess === 'granted' && gpsReadiness.status !== 'off' && (
+          <GpsReadinessIndicator
+            status={gpsReadiness.status}
+            accuracy={gpsReadiness.accuracy}
+            hasSpeed={gpsReadiness.hasSpeed}
+          />
         )}
         <PreRunHeartRateCard />
         <PreRunSettings

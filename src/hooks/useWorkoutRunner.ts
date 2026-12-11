@@ -104,7 +104,7 @@ import {
 import { onlyCooldownRemains } from '../review/reviewSchedule';
 import { track } from '../analytics/track';
 import { getPowerSnapshot } from '../analytics/deviceInfo';
-import { gpsQuality } from '../analytics/runContext';
+import { gpsQuality, gpsInitialQuality, gpsGapCount5s } from '../analytics/runContext';
 import {
   buildWorkoutContext,
   getRunHistoryContext,
@@ -395,7 +395,12 @@ export function useWorkoutRunner(
           engineRef.current.totalElapsedMs,
           paceTrackerRef.current.getSampleCounts(),
         ),
+        ...gpsInitialQuality(
+          paceTrackerRef.current.getFullTrack(),
+          engineRef.current.startedAt,
+        ),
         gps_gap_count: paceTrackerRef.current.getGapCount(),
+        gps_gap_count_5s: gpsGapCount5s(paceTrackerRef.current.getFullTrack()),
         run_has_hr: heartRateRef.current.getSamples().length > 0,
       };
       const batteryStart = batteryAtStartRef.current;
