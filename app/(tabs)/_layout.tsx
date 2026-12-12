@@ -1,7 +1,22 @@
-import { Tabs } from 'expo-router';
+import { Tabs, useRouter } from 'expo-router';
+import { TouchableOpacity } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Colors } from '../../src/constants/theme';
-import { FeedbackHeaderButton } from '../../src/components/FeedbackHeaderButton';
+
+function ProfileButton() {
+  const router = useRouter();
+  return (
+    <TouchableOpacity
+      onPress={() => router.push('/(tabs)/settings' as any)}
+      style={{ marginRight: 16 }}
+      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+      accessibilityRole="button"
+      accessibilityLabel="Settings"
+    >
+      <Ionicons name="person-circle-outline" size={28} color={Colors.textSecondary} />
+    </TouchableOpacity>
+  );
+}
 
 export default function TabLayout() {
   return (
@@ -29,11 +44,11 @@ export default function TabLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Run',
-          headerRight: () => <FeedbackHeaderButton screen="home" />,
+          title: 'Home',
+          headerRight: () => <ProfileButton />,
           tabBarIcon: ({ color, focused }) => (
             <Ionicons
-              name={focused ? 'play-circle' : 'play-circle-outline'}
+              name={focused ? 'home' : 'home-outline'}
               size={22}
               color={color}
             />
@@ -43,11 +58,37 @@ export default function TabLayout() {
       <Tabs.Screen
         name="training"
         options={{
-          title: 'Calendar',
+          title: 'Workouts',
           headerShown: false,
           tabBarIcon: ({ color, focused }) => (
             <Ionicons
-              name={focused ? 'calendar' : 'calendar-outline'}
+              name={focused ? 'barbell' : 'barbell-outline'}
+              size={22}
+              color={color}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="history"
+        options={{
+          title: 'History',
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons
+              name={focused ? 'time' : 'time-outline'}
+              size={22}
+              color={color}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="stats"
+        options={{
+          title: 'Stats',
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons
+              name={focused ? 'stats-chart' : 'stats-chart-outline'}
               size={22}
               color={color}
             />
@@ -57,15 +98,8 @@ export default function TabLayout() {
       <Tabs.Screen
         name="settings"
         options={{
-          title: 'Settings',
+          href: null,
           headerShown: false,
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons
-              name={focused ? 'settings' : 'settings-outline'}
-              size={22}
-              color={color}
-            />
-          ),
         }}
       />
     </Tabs>

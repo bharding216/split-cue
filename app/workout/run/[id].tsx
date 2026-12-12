@@ -521,7 +521,7 @@ function ActiveWorkoutInner({
     track('post_workout_done', { selected_feel: selectedFeel });
     leaveFinishedScreen();
     requestCalendarDate(localDateKey(0), undefined, 'workout_complete', runner.completedEntryId ?? undefined);
-    router.navigate('/(tabs)/training' as any);
+    router.navigate('/(tabs)/training/calendar' as any);
   }, [leaveFinishedScreen, router, selectedFeel, runner.completedEntryId]);
 
   const handleViewDetails = useCallback(() => {
@@ -657,7 +657,7 @@ function ActiveWorkoutInner({
       await refreshPlans().catch(() => {});
       leaveFinishedScreen();
       requestCalendarDate(nextRun.dateKey, added.id, 'suggestion');
-      router.navigate('/(tabs)/training' as any);
+      router.navigate('/(tabs)/training/calendar' as any);
       track('calendar_opened_from_suggestion', { suggested_date: nextRun.dateKey });
     } catch (e) {
       console.warn('Failed to add suggested run to calendar:', e);
@@ -672,7 +672,7 @@ function ActiveWorkoutInner({
       track('next_run_plan_suggestion_tapped', { suggested_date: nextRun.dateKey, plan_workout_id: nextRun.planWorkoutId });
       leaveFinishedScreen();
       requestCalendarDate(nextRun.dateKey, nextRun.planWorkoutId, 'plan_suggestion');
-      router.navigate('/(tabs)/training' as any);
+      router.navigate('/(tabs)/training/calendar' as any);
       return;
     }
     if (user) {
