@@ -452,6 +452,14 @@ function RootLayoutInner() {
           }}
         />
         <Stack.Screen
+          name="settings"
+          options={{
+            title: 'Settings',
+            presentation: 'modal',
+            headerShown: false,
+          }}
+        />
+        <Stack.Screen
           name="login"
           options={{
             title: 'Sign In',

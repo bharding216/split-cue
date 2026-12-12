@@ -17,19 +17,19 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useAuth } from '../../../src/contexts/AuthContext';
-import { useSubscription } from '../../../src/contexts/SubscriptionContext';
-import { useStrava } from '../../../src/strava/useStrava';
+import { useAuth } from '../../src/contexts/AuthContext';
+import { useSubscription } from '../../src/contexts/SubscriptionContext';
+import { useStrava } from '../../src/strava/useStrava';
 import {
   setStravaAutoUpload,
   STRAVA_AT_CAPACITY_MESSAGE,
-} from '../../../src/strava/stravaService';
-import { loadSettings, onSettingsSaved } from '../../../src/workout/workoutStorage';
-import { getSyncStatus, onSyncStatusChange, SyncStatus } from '../../../src/sync/cloudSync';
-import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../../src/constants/theme';
-import { hapticTap } from '../../../src/audio/haptics';
-import { useLargeText } from '../../../src/hooks/useLargeText';
-import { useChatGpt } from '../../../src/chatgpt/useChatGpt';
+} from '../../src/strava/stravaService';
+import { loadSettings, onSettingsSaved } from '../../src/workout/workoutStorage';
+import { getSyncStatus, onSyncStatusChange, SyncStatus } from '../../src/sync/cloudSync';
+import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../src/constants/theme';
+import { hapticTap } from '../../src/audio/haptics';
+import { useLargeText } from '../../src/hooks/useLargeText';
+import { useChatGpt } from '../../src/chatgpt/useChatGpt';
 
 export default function AccountScreen() {
   const router = useRouter();
@@ -267,7 +267,7 @@ export default function AccountScreen() {
                 accessibilityLabel="Connect with Strava"
               >
                 <Image
-                  source={require('../../../assets/strava/connect-with-strava.png')}
+                  source={require('../../assets/strava/connect-with-strava.png')}
                   style={styles.stravaConnectImage}
                 />
               </TouchableOpacity>

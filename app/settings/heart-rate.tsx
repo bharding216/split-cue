@@ -18,41 +18,41 @@ import {
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Colors, Spacing, FontSize, BorderRadius } from '../../../src/constants/theme';
-import { hapticTap } from '../../../src/audio/haptics';
-import { track } from '../../../src/analytics/track';
-import { AppSettings, DEFAULT_SETTINGS } from '../../../src/workout/workoutTypes';
-import type { HrAnnouncementFrequency, HrAnnouncementFormat } from '../../../src/pace/paceTypes';
-import { loadSettings, saveSettings } from '../../../src/workout/workoutStorage';
+import { Colors, Spacing, FontSize, BorderRadius } from '../../src/constants/theme';
+import { hapticTap } from '../../src/audio/haptics';
+import { track } from '../../src/analytics/track';
+import { AppSettings, DEFAULT_SETTINGS } from '../../src/workout/workoutTypes';
+import type { HrAnnouncementFrequency, HrAnnouncementFormat } from '../../src/pace/paceTypes';
+import { loadSettings, saveSettings } from '../../src/workout/workoutStorage';
 import {
   requestBluetoothAccess,
   retryHeartRateConnection,
   scanForHeartRateMonitors,
   setPairedHrDevice,
   type BluetoothStatus,
-} from '../../../src/heartRate/hrMonitor';
+} from '../../src/heartRate/hrMonitor';
 import {
   DEVICE_GUIDES,
   NOT_FOUND_TIPS,
   NOT_FOUND_TIPS_BY_KIND,
   NO_READINGS_TIP,
   type DeviceGuide,
-} from '../../../src/heartRate/deviceGuides';
-import { openHeartRateHelp } from '../../../src/heartRate/openHeartRateHelp';
-import type { DiscoveredHrDevice } from '../../../src/heartRate/hrTypes';
-import { useHeartRateMonitor } from '../../../src/hooks/useHeartRateMonitor';
-import { hrConnectionLabel } from '../../../src/components/HeartRateBadge';
-import { openSupportEmail } from '../../../src/support/supportEmail';
-import { trackHr } from '../../../src/analytics/hrEvents';
-import { useAuth } from '../../../src/contexts/AuthContext';
+} from '../../src/heartRate/deviceGuides';
+import { openHeartRateHelp } from '../../src/heartRate/openHeartRateHelp';
+import type { DiscoveredHrDevice } from '../../src/heartRate/hrTypes';
+import { useHeartRateMonitor } from '../../src/hooks/useHeartRateMonitor';
+import { hrConnectionLabel } from '../../src/components/HeartRateBadge';
+import { openSupportEmail } from '../../src/support/supportEmail';
+import { trackHr } from '../../src/analytics/hrEvents';
+import { useAuth } from '../../src/contexts/AuthContext';
 import {
   PRIVACY_POLICY_URL,
   revokeHrCloudConsent,
   setHrCloudConsent,
   useHrCloudConsent,
-} from '../../../src/heartRate/hrConsent';
-import { HrCloudConsentCard } from '../../../src/components/HrCloudConsentCard';
-import { syncAll } from '../../../src/sync/cloudSync';
+} from '../../src/heartRate/hrConsent';
+import { HrCloudConsentCard } from '../../src/components/HrCloudConsentCard';
+import { syncAll } from '../../src/sync/cloudSync';
 
 const SCAN_DURATION_MS = 15_000;
 

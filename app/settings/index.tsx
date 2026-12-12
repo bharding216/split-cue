@@ -17,17 +17,17 @@ import {
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Constants from 'expo-constants';
-import { Colors, Spacing, FontSize, BorderRadius } from '../../../src/constants/theme';
-import { hapticTap } from '../../../src/audio/haptics';
-import { useSubscription } from '../../../src/contexts/SubscriptionContext';
-import { useUnits } from '../../../src/hooks/useUnits';
-import { loadSettings, saveSettings } from '../../../src/workout/workoutStorage';
-import { AppSettings, DEFAULT_SETTINGS } from '../../../src/workout/workoutTypes';
-import type { PaceUnit } from '../../../src/pace/paceTypes';
-import { useFeedbackButton } from '../../../src/components/FeedbackHeaderButton';
-import { useHeartRateMonitor } from '../../../src/hooks/useHeartRateMonitor';
-import { shareSplitCue } from '../../../src/sharing/shareApp';
-import { PREMIUM_VOICES } from '../../../src/audio/voiceCatalog';
+import { Colors, Spacing, FontSize, BorderRadius } from '../../src/constants/theme';
+import { hapticTap } from '../../src/audio/haptics';
+import { useSubscription } from '../../src/contexts/SubscriptionContext';
+import { useUnits } from '../../src/hooks/useUnits';
+import { loadSettings, saveSettings } from '../../src/workout/workoutStorage';
+import { AppSettings, DEFAULT_SETTINGS } from '../../src/workout/workoutTypes';
+import type { PaceUnit } from '../../src/pace/paceTypes';
+import { useFeedbackButton } from '../../src/components/FeedbackHeaderButton';
+import { useHeartRateMonitor } from '../../src/hooks/useHeartRateMonitor';
+import { shareSplitCue } from '../../src/sharing/shareApp';
+import { PREMIUM_VOICES } from '../../src/audio/voiceCatalog';
 
 const APP_STORE_URL =
   'https://apps.apple.com/us/app/pacecue-interval-timer/id6809834816';
@@ -144,7 +144,7 @@ export default function SettingsHubScreen() {
           icon: 'person-outline',
           title: 'Account',
           description: 'Profile, subscription, cloud sync',
-          route: '/(tabs)/settings/account',
+          route: '/settings/account',
         },
       ],
     },
@@ -155,25 +155,25 @@ export default function SettingsHubScreen() {
           icon: 'volume-high-outline',
           title: 'Audio & Cues',
           description: () => audioDescription(settings),
-          route: '/(tabs)/settings/audio',
+          route: '/settings/audio',
         },
         {
           icon: 'speedometer-outline',
           title: 'Pace & Distance',
           description: () => paceDescription(settings),
-          route: '/(tabs)/settings/pace',
+          route: '/settings/pace',
         },
         {
           icon: 'heart-outline',
           title: 'Heart Rate',
           description: () => hrDescription(settings, device?.name ?? null),
-          route: '/(tabs)/settings/heart-rate',
+          route: '/settings/heart-rate',
         },
         {
           icon: 'options-outline',
           title: 'Workout Preferences',
           description: () => workoutPrefsDescription(settings),
-          route: '/(tabs)/settings/workout-preferences',
+          route: '/settings/workout-preferences',
         },
       ],
     },
@@ -184,13 +184,13 @@ export default function SettingsHubScreen() {
         {
           icon: 'notifications-outline',
           title: 'Notifications',
-          route: '/(tabs)/settings/notifications',
+          route: '/settings/notifications',
           description: 'Feature updates',
         },
         {
           icon: 'cloud-outline',
           title: 'Data & Backup',
-          route: '/(tabs)/settings/data-backup',
+          route: '/settings/data-backup',
           description: 'Export and restore workouts',
         },
       ],
@@ -202,7 +202,7 @@ export default function SettingsHubScreen() {
           icon: 'chatbubble-ellipses-outline',
           title: 'Help & Feedback',
           description: 'Send feedback, get help',
-          route: '/(tabs)/settings/about',
+          route: '/settings/about',
         },
         { icon: 'star-outline', title: 'Rate SplitCue', onPress: handleRate },
         { icon: 'share-outline', title: 'Share SplitCue', onPress: handleShare },

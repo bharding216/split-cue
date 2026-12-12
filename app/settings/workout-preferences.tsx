@@ -11,10 +11,10 @@ import {
   ScrollView,
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
-import { AppSettings, DEFAULT_SETTINGS } from '../../../src/workout/workoutTypes';
-import { loadSettings, saveSettings } from '../../../src/workout/workoutStorage';
-import { Colors, Spacing, FontSize, BorderRadius } from '../../../src/constants/theme';
-import { hapticTap } from '../../../src/audio/haptics';
+import { AppSettings, DEFAULT_SETTINGS } from '../../src/workout/workoutTypes';
+import { loadSettings, saveSettings } from '../../src/workout/workoutStorage';
+import { Colors, Spacing, FontSize, BorderRadius } from '../../src/constants/theme';
+import { hapticTap } from '../../src/audio/haptics';
 
 export default function WorkoutPreferencesScreen() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);

@@ -7,7 +7,7 @@ function ProfileButton() {
   const router = useRouter();
   return (
     <TouchableOpacity
-      onPress={() => router.push('/(tabs)/settings' as any)}
+      onPress={() => router.push('/settings' as any)}
       style={{ marginRight: 16 }}
       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
       accessibilityRole="button"
@@ -93,13 +93,6 @@ export default function TabLayout() {
               color={color}
             />
           ),
-        }}
-      />
-      <Tabs.Screen
-        name="settings"
-        options={{
-          href: null,
-          headerShown: false,
         }}
       />
     </Tabs>

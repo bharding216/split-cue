@@ -54,7 +54,7 @@ export function PreRunHeartRateCard() {
   const connect = async () => {
     hapticTap();
     if ((await requestBluetoothAccess()) === 'ready') retryHeartRateConnection();
-    else router.push('/(tabs)/settings/heart-rate');
+    else router.push('/settings/heart-rate');
   };
 
   return (

@@ -23,23 +23,23 @@ import {
   AudioCueMode,
   TimeRemainingInterval,
   DEFAULT_SETTINGS,
-} from '../../../src/workout/workoutTypes';
+} from '../../src/workout/workoutTypes';
 import type {
   PaceCueFrequency,
   CueDistancePreset,
   HrAnnouncementFrequency,
   HrAnnouncementFormat,
-} from '../../../src/pace/paceTypes';
-import { loadSettings, saveSettings } from '../../../src/workout/workoutStorage';
-import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../../src/constants/theme';
-import { hapticTap } from '../../../src/audio/haptics';
+} from '../../src/pace/paceTypes';
+import { loadSettings, saveSettings } from '../../src/workout/workoutStorage';
+import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../src/constants/theme';
+import { hapticTap } from '../../src/audio/haptics';
 import {
   CueBasisToggle,
   CueDistanceChips,
   PROGRESS_CUE_BASES,
   AUTO_TIME_STEP_LABEL,
   AUTO_DISTANCE_STEP_LABEL,
-} from '../../../src/components/CueScheduleControls';
+} from '../../src/components/CueScheduleControls';
 import {
   configureAudio,
   getAvailableVoices,
@@ -48,12 +48,12 @@ import {
   setDuckingEnabled,
   speak,
   speakCuePhrases,
-} from '../../../src/audio/audioManager';
-import { paceCue, VOICE_PREVIEW_TEXT } from '../../../src/audio/cuePhrases';
-import { cueDistanceLabel, paceCuesEnabled } from '../../../src/audio/cueSchedule';
-import { PREMIUM_VOICES } from '../../../src/audio/voiceCatalog';
-import VoicePickerSheet from '../../../src/components/VoicePickerSheet';
-import CollapsibleSection from '../../../src/components/CollapsibleSection';
+} from '../../src/audio/audioManager';
+import { paceCue, VOICE_PREVIEW_TEXT } from '../../src/audio/cuePhrases';
+import { cueDistanceLabel, paceCuesEnabled } from '../../src/audio/cueSchedule';
+import { PREMIUM_VOICES } from '../../src/audio/voiceCatalog';
+import VoicePickerSheet from '../../src/components/VoicePickerSheet';
+import CollapsibleSection from '../../src/components/CollapsibleSection';
 
 /* ── Constants ── */
 

@@ -13,9 +13,9 @@ import {
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Constants from 'expo-constants';
-import { Colors, Spacing, FontSize, BorderRadius } from '../../../src/constants/theme';
-import { hapticTap } from '../../../src/audio/haptics';
-import { FeedbackSheet } from '../../../src/components/FeedbackSheet';
+import { Colors, Spacing, FontSize, BorderRadius } from '../../src/constants/theme';
+import { hapticTap } from '../../src/audio/haptics';
+import { FeedbackSheet } from '../../src/components/FeedbackSheet';
 
 export default function AboutSettingsScreen() {
   const [feedbackVisible, setFeedbackVisible] = useState(false);

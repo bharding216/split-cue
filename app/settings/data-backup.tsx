@@ -13,9 +13,9 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Colors, Spacing, FontSize, BorderRadius } from '../../../src/constants/theme';
-import { hapticTap } from '../../../src/audio/haptics';
-import { exportData, importData } from '../../../src/workout/backupManager';
+import { Colors, Spacing, FontSize, BorderRadius } from '../../src/constants/theme';
+import { hapticTap } from '../../src/audio/haptics';
+import { exportData, importData } from '../../src/workout/backupManager';
 
 export default function DataBackupScreen() {
   const [exporting, setExporting] = useState(false);

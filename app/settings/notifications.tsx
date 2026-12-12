@@ -14,13 +14,13 @@ import {
   Linking,
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
-import { Colors, Spacing, FontSize, BorderRadius } from '../../../src/constants/theme';
-import { hapticTap } from '../../../src/audio/haptics';
+import { Colors, Spacing, FontSize, BorderRadius } from '../../src/constants/theme';
+import { hapticTap } from '../../src/audio/haptics';
 import {
   disablePushNotifications,
   enablePushNotifications,
   getPushToggleState,
-} from '../../../src/notifications/pushRegistration';
+} from '../../src/notifications/pushRegistration';
 
 export default function NotificationsScreen() {
   const [pushEnabled, setPushEnabled] = useState(false);
