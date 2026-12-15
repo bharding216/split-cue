@@ -9,6 +9,7 @@
 
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import {
+  Alert,
   View,
   Text,
   TouchableOpacity,
@@ -37,8 +38,8 @@ import { MoveWorkoutModal } from '../../../src/components/MoveWorkoutModal';
 import { DayDetail } from '../../../src/components/DayDetail';
 import { NewlyPlannedHint } from '../../../src/components/NewlyPlannedHint';
 import { resolvePhases } from '../../../src/components/TrainingPhases';
-import { WorkoutDefinition, generateId } from '../../../src/workout/workoutTypes';
-import { loadHistory, loadSettings } from '../../../src/workout/workoutStorage';
+import { WorkoutDefinition, generateId, flattenWorkout } from '../../../src/workout/workoutTypes';
+import { loadHistory, loadSettings, migrateToBlockModel } from '../../../src/workout/workoutStorage';
 import { setTempWorkout } from '../../../src/workout/tempWorkoutCache';
 import { planWorkoutSource } from '../../../src/analytics/workoutContext';
 import { track } from '../../../src/analytics/track';
@@ -252,11 +253,30 @@ export default function TrainingScreen() {
 
 
   const handleStartWorkout = useCallback((workoutData: WorkoutDefinition, planWorkoutId?: string) => {
+    // Plan workout data from Supabase may be in an older format; ensure it uses
+    // the current block model so the engine can flatten it into intervals.
+    const migrated = migrateToBlockModel(workoutData);
     const workout: WorkoutDefinition = {
-      ...workoutData,
-      id: workoutData.id || generateId(),
+      ...migrated,
+      id: migrated.id || generateId(),
       updatedAt: Date.now(),
     };
+
+    // Guard: if the workout has no runnable intervals, tell the user instead of
+    // silently doing nothing on the pre-run screen.
+    if (flattenWorkout(workout).length === 0) {
+      Alert.alert(
+        'Workout has no intervals',
+        'This workout doesn\'t have any intervals to run. Try editing it first.',
+      );
+      track('training_workout_start_empty', {
+        workout_id: workout.id,
+        workout_name: workout.name,
+        plan_workout_id: planWorkoutId ?? null,
+      });
+      return;
+    }
+
     const pw = planWorkoutId ? planWorkouts.find((w) => w.id === planWorkoutId) : undefined;
     const ownerPlan = pw ? plans.find((p) => p.id === pw.plan_id) : undefined;
     const fromReminder = !!planWorkoutId && highlight?.id === planWorkoutId && highlight.from === 'reminder';
@@ -288,9 +308,10 @@ export default function TrainingScreen() {
   }, [moveTarget, moveWorkout]);
 
   const handleEditWorkout = useCallback((workoutData: WorkoutDefinition, planWorkoutId?: string) => {
+    const migrated = migrateToBlockModel(workoutData);
     const workout: WorkoutDefinition = {
-      ...workoutData,
-      id: workoutData.id || generateId(),
+      ...migrated,
+      id: migrated.id || generateId(),
       updatedAt: Date.now(),
     };
     track('training_workout_edited', {
@@ -373,9 +394,21 @@ export default function TrainingScreen() {
   }, [aiContext, user]);
 
   const handleAddWorkout = useCallback((date: string) => {
-    track('training_add_workout_tapped', { date });
+    track('training_add_workout_tapped', { date, signed_in: !!user });
+    if (!user) {
+      Alert.alert(
+        'Sign in to schedule workouts',
+        'Create a free account to add workouts to your training calendar.',
+        [
+          { text: 'Not now', style: 'cancel' },
+          { text: 'Sign in', onPress: () => router.push('/login' as any) },
+        ],
+      );
+      track('training_add_workout_signin_required', { source: 'schedule_button' });
+      return;
+    }
     setPickerDate(date);
-  }, []);
+  }, [user, router]);
 
   const handleOpenVoiceBuilder = useCallback(() => {
     const date = pickerDate ?? selectedDate;
@@ -392,7 +425,20 @@ export default function TrainingScreen() {
   }, [voiceDate]);
 
   const handleVoiceWorkoutAccepted = useCallback(async (workout: WorkoutDefinition) => {
-    if (!user || !voiceDate) return;
+    if (!voiceDate) return;
+    if (!user) {
+      setVoiceDate(null);
+      Alert.alert(
+        'Sign in to schedule workouts',
+        'Create a free account to add workouts to your training calendar.',
+        [
+          { text: 'Not now', style: 'cancel' },
+          { text: 'Sign in', onPress: () => router.push('/login' as any) },
+        ],
+      );
+      track('training_add_workout_signin_required', { source: 'voice_builder' });
+      return;
+    }
     const date = voiceDate;
     setVoiceDate(null);
     const activePlan = await ensurePlan();
@@ -404,17 +450,43 @@ export default function TrainingScreen() {
       source: 'voice_builder',
     });
     await refresh();
-  }, [user, voiceDate, ensurePlan, refresh]);
+  }, [user, voiceDate, ensurePlan, refresh, router]);
 
   const handleCreateNewForPlan = useCallback(() => {
+    if (!user) {
+      setPickerDate(null);
+      Alert.alert(
+        'Sign in to schedule workouts',
+        'Create a free account to add workouts to your training calendar.',
+        [
+          { text: 'Not now', style: 'cancel' },
+          { text: 'Sign in', onPress: () => router.push('/login' as any) },
+        ],
+      );
+      track('training_add_workout_signin_required', { source: 'create_new' });
+      return;
+    }
     track('training_create_new_tapped', { date: pickerDate });
     const date = pickerDate;
     setPickerDate(null);
     router.push(`/workout/new?addToDate=${date}` as any);
-  }, [pickerDate, router]);
+  }, [pickerDate, router, user]);
 
   const handleWorkoutPicked = useCallback(async (workout: WorkoutDefinition) => {
-    if (!user || !pickerDate) return;
+    if (!pickerDate) return;
+    if (!user) {
+      setPickerDate(null);
+      Alert.alert(
+        'Sign in to schedule workouts',
+        'Create a free account to add workouts to your training calendar.',
+        [
+          { text: 'Not now', style: 'cancel' },
+          { text: 'Sign in', onPress: () => router.push('/login' as any) },
+        ],
+      );
+      track('training_add_workout_signin_required', { source: 'picker' });
+      return;
+    }
     const date = pickerDate;
     setPickerDate(null);
     const activePlan = await ensurePlan();
@@ -426,7 +498,7 @@ export default function TrainingScreen() {
       source: 'picker',
     });
     await refresh();
-  }, [user, pickerDate, ensurePlan, refresh]);
+  }, [user, pickerDate, ensurePlan, refresh, router]);
 
   if (loading) {
     return (

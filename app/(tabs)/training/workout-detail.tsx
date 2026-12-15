@@ -20,7 +20,8 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTrainingPlan } from '../../../src/contexts/TrainingPlanContext';
 import { WorkoutStructure } from '../../../src/components/WorkoutStructure';
 import { MoveWorkoutModal } from '../../../src/components/MoveWorkoutModal';
-import { WorkoutDefinition, generateId, totalWorkoutSeconds, workRepCount } from '../../../src/workout/workoutTypes';
+import { WorkoutDefinition, generateId, totalWorkoutSeconds, workRepCount, flattenWorkout } from '../../../src/workout/workoutTypes';
+import { migrateToBlockModel } from '../../../src/workout/workoutStorage';
 import { setTempWorkout } from '../../../src/workout/tempWorkoutCache';
 import { planWorkoutSource } from '../../../src/analytics/workoutContext';
 import { generateWorkoutDetails, loadCoachContext } from '../../../src/ai/planService';
@@ -92,20 +93,29 @@ export default function WorkoutDetailScreen() {
 
   const handleStart = useCallback(() => {
     if (!workoutData || !planWorkout) return;
+    const migrated = migrateToBlockModel(workoutData);
     const workout: WorkoutDefinition = {
-      ...workoutData,
-      id: workoutData.id || generateId(),
+      ...migrated,
+      id: migrated.id || generateId(),
       updatedAt: Date.now(),
     };
+    if (flattenWorkout(workout).length === 0) {
+      Alert.alert(
+        'Workout has no intervals',
+        'This workout doesn\'t have any intervals to run. Try editing it first.',
+      );
+      return;
+    }
     setTempWorkout(workout, { source: planWorkoutSource(ownerPlan), planWorkoutId: planWorkout.id });
     router.push(`/workout/run/${workout.id}`);
   }, [workoutData, planWorkout, ownerPlan, router]);
 
   const handleEdit = useCallback(() => {
     if (!workoutData || !planWorkout) return;
+    const migrated = migrateToBlockModel(workoutData);
     const workout: WorkoutDefinition = {
-      ...workoutData,
-      id: workoutData.id || generateId(),
+      ...migrated,
+      id: migrated.id || generateId(),
       updatedAt: Date.now(),
     };
     setTempWorkout(workout, { planWorkoutId: planWorkout.id });
