@@ -84,6 +84,8 @@ export function intervalColor(type: string): string {
       return Colors.hard;
     case 'rest':
       return Colors.textMuted;
+    case 'walk':
+      return Colors.accent;
     default:
       return Colors.textSecondary;
   }

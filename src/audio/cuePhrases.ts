@@ -92,7 +92,7 @@ const SHARED_MAX_BLOCK_NUMBER = 10;
 const SHARED_WARNING_SECONDS = [5, 10, 15, 30];
 /** Remainders of the 15-second-multiple progress steps settings offer. */
 const SHARED_PROGRESS_SECONDS = [15, 30, 45];
-const SEGMENT_TYPES: SegmentType[] = ['warmup', 'run', 'recovery', 'rest', 'cooldown'];
+const SEGMENT_TYPES: SegmentType[] = ['warmup', 'run', 'recovery', 'rest', 'cooldown', 'walk'];
 /** Intensities a block summary names; easy segments go unqualified. */
 const SUMMARY_INTENSITIES: Intensity[] = ['recovery', 'moderate', 'tempo', 'hard', 'sprint'];
 

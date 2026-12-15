@@ -11,7 +11,7 @@
  *   - quickStart: QuickStartType — when present, produces a factory draft
  */
 
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -20,7 +20,8 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { Stack, useGlobalSearchParams, useRouter } from 'expo-router';
+import { Stack, useGlobalSearchParams, useRouter, useNavigation } from 'expo-router';
+import { usePreventRemove } from 'expo-router/react-navigation';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   WorkoutDefinition,
@@ -38,6 +39,7 @@ import { useConfigureSession } from '../../../src/workout/configureSession';
 
 export default function ConfigureWorkoutScreen() {
   const router = useRouter();
+  const navigation = useNavigation();
   const search = useGlobalSearchParams<{ id?: string; quickStart?: string }>();
   const {
     workout,
@@ -53,6 +55,35 @@ export default function ConfigureWorkoutScreen() {
     setWorkout,
   } = useConfigureSession();
   const [startBtnHeight, setStartBtnHeight] = useState<number>();
+
+  // Snapshot the workout when it first loads so we can detect unsaved edits.
+  const initialSnapshot = useRef<string | null>(null);
+  useEffect(() => {
+    if (workout && initialSnapshot.current === null) {
+      initialSnapshot.current = JSON.stringify(stripMeta(workout));
+    }
+  }, [workout]);
+
+  const hasUnsavedEdits = useMemo(() => {
+    if (!workout || initialSnapshot.current === null) return false;
+    return JSON.stringify(stripMeta(workout)) !== initialSnapshot.current;
+  }, [workout]);
+
+  // Warn before discarding unsaved edits on back-swipe / hardware back.
+  usePreventRemove(hasUnsavedEdits, ({ data }) => {
+    Alert.alert(
+      'Discard changes?',
+      'Your edits to this workout haven\u2019t been saved.',
+      [
+        { text: 'Keep editing', style: 'cancel' },
+        {
+          text: 'Discard',
+          style: 'destructive',
+          onPress: () => navigation.dispatch(data.action),
+        },
+      ],
+    );
+  });
 
   const handleChange = useCallback((updated: WorkoutDefinition) => {
     setWorkout(updated);

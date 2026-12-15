@@ -12,43 +12,20 @@ import {
   ScrollView,
   Alert,
   ActivityIndicator,
-  Image,
-  Switch,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useAuth } from '../../../src/contexts/AuthContext';
 import { useSubscription } from '../../../src/contexts/SubscriptionContext';
-import { useStrava } from '../../../src/strava/useStrava';
-import {
-  setStravaAutoUpload,
-  STRAVA_AT_CAPACITY_MESSAGE,
-} from '../../../src/strava/stravaService';
-import { loadSettings, onSettingsSaved } from '../../../src/workout/workoutStorage';
 import { getSyncStatus, onSyncStatusChange, SyncStatus } from '../../../src/sync/cloudSync';
 import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../../src/constants/theme';
 import { hapticTap } from '../../../src/audio/haptics';
-import { useLargeText } from '../../../src/hooks/useLargeText';
-import { useChatGpt } from '../../../src/chatgpt/useChatGpt';
 
 export default function AccountScreen() {
   const router = useRouter();
-  const large = useLargeText();
   const { user, signOut, deleteAccount } = useAuth();
   const [deleting, setDeleting] = useState(false);
   const { tier, manageSubscription } = useSubscription();
-
-  const strava = useStrava();
-  const chatGpt = useChatGpt();
-  const [autoUpload, setAutoUpload] = useState(false);
-
-  useEffect(() => {
-    const refresh = () => {
-      loadSettings().then((s) => setAutoUpload(s.stravaAutoUpload)).catch(() => {});
-    };
-    refresh();
-    return onSettingsSaved(refresh);
-  }, []);
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(getSyncStatus());
 
@@ -191,156 +168,6 @@ export default function AccountScreen() {
           Your workouts and settings are backed up to the cloud so they stay
           safe and available if you switch devices.
         </Text>
-      </View>
-
-      {/* Connected Apps */}
-      <View style={styles.connectedAppsSection}>
-        <Text style={styles.connectedAppsTitle}>Connected Apps</Text>
-        <View style={styles.stravaCard}>
-          <View style={[styles.stravaRow, large && styles.stravaRowLarge]}>
-            <View style={[styles.stravaInfo, large && styles.stravaInfoStacked]}>
-              <View style={styles.stravaBrand}>
-                <Ionicons name="fitness-outline" size={22} color="#FC5200" />
-                <Text style={styles.stravaName}>Strava</Text>
-              </View>
-              {strava.isConnected ? (
-                <Text style={styles.stravaStatus}>
-                  Connected{strava.athleteName ? ` as ${strava.athleteName}` : ''}
-                </Text>
-              ) : (
-                <Text style={styles.stravaStatus}>
-                  Upload completed workouts to Strava
-                </Text>
-              )}
-            </View>
-            {strava.isConnected && (
-              <TouchableOpacity
-                style={styles.stravaDisconnectBtn}
-                onPress={() => {
-                  hapticTap();
-                  strava.disconnect();
-                }}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel="Disconnect Strava"
-              >
-                <Text style={styles.stravaDisconnectText}>Disconnect</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-          {strava.isConnected && (
-            <View style={styles.stravaAutoRow}>
-              <View style={styles.stravaInfo}>
-                <Text style={styles.stravaAutoLabel}>Automatically upload workouts</Text>
-                <Text style={styles.stravaAutoHint}>
-                  {autoUpload
-                    ? 'Every finished run goes to Strava.'
-                    : 'Upload runs one at a time when you want to.'}
-                </Text>
-              </View>
-              <Switch
-                value={autoUpload}
-                onValueChange={(v) => {
-                  setAutoUpload(v);
-                  setStravaAutoUpload(v, 'settings').catch(() => {});
-                }}
-                trackColor={{ false: Colors.surfaceLight, true: Colors.primaryDim }}
-                thumbColor={Colors.white}
-                accessibilityLabel="Automatically upload workouts to Strava"
-              />
-            </View>
-          )}
-          {!strava.isConnected &&
-            (strava.connecting ? (
-              <ActivityIndicator color="#FC5200" style={styles.stravaConnecting} />
-            ) : strava.atCapacity ? (
-              <Text style={styles.stravaCapacityNote}>{STRAVA_AT_CAPACITY_MESSAGE}</Text>
-            ) : (
-              <TouchableOpacity
-                style={styles.stravaConnectBtn}
-                onPress={() => {
-                  hapticTap();
-                  strava.connect();
-                }}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel="Connect with Strava"
-              >
-                <Image
-                  source={require('../../../assets/strava/connect-with-strava.png')}
-                  style={styles.stravaConnectImage}
-                />
-              </TouchableOpacity>
-            ))}
-        </View>
-
-        {/* ChatGPT */}
-        <View style={styles.chatGptCard}>
-          <View style={[styles.stravaRow, large && styles.stravaRowLarge]}>
-            <View style={[styles.stravaInfo, large && styles.stravaInfoStacked]}>
-              <View style={styles.stravaBrand}>
-                <Ionicons name="chatbubbles-outline" size={22} color="#10A37F" />
-                <Text style={styles.stravaName}>ChatGPT</Text>
-              </View>
-              {chatGpt.isConnected ? (
-                <View>
-                  <Text style={styles.stravaStatus}>Connected</Text>
-                  <Text style={styles.chatGptScopes}>
-                    {chatGpt.connection?.scopes.includes('workouts:write')
-                      ? 'Can view workouts and create new ones'
-                      : 'Can view your completed workouts'}
-                  </Text>
-                </View>
-              ) : (
-                <Text style={styles.stravaStatus}>
-                  Let ChatGPT view your runs and build workouts
-                </Text>
-              )}
-            </View>
-            {chatGpt.isConnected && (
-              <TouchableOpacity
-                style={styles.stravaDisconnectBtn}
-                onPress={() => {
-                  hapticTap();
-                  Alert.alert(
-                    'Disconnect ChatGPT',
-                    'ChatGPT will no longer be able to access your SplitCue data. You can reconnect anytime from ChatGPT.',
-                    [
-                      { text: 'Cancel', style: 'cancel' },
-                      {
-                        text: 'Disconnect',
-                        style: 'destructive',
-                        onPress: () => chatGpt.disconnect(),
-                      },
-                    ],
-                  );
-                }}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel="Disconnect ChatGPT"
-              >
-                <Text style={styles.stravaDisconnectText}>Disconnect</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-          {chatGpt.loading ? (
-            <ActivityIndicator color="#10A37F" style={styles.chatGptLoading} />
-          ) : !chatGpt.isConnected ? (
-            <TouchableOpacity
-              style={styles.chatGptConnectBtn}
-              onPress={() => {
-                hapticTap();
-                chatGpt.openSetupGuide();
-              }}
-              activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityLabel="Learn how to connect ChatGPT"
-            >
-              <Text style={styles.chatGptConnectText}>How to connect</Text>
-              <Ionicons name="open-outline" size={16} color={Colors.white} />
-            </TouchableOpacity>
-          ) : null}
-        </View>
       </View>
 
       {/* Upgrade to Pro */}
@@ -543,136 +370,5 @@ const styles = StyleSheet.create({
     color: Colors.textMuted,
     marginTop: Spacing.xs,
     marginLeft: Spacing.sm,
-  },
-  connectedAppsSection: {
-    marginTop: Spacing.lg,
-  },
-  connectedAppsTitle: {
-    fontSize: FontSize.lg,
-    fontWeight: '700',
-    color: Colors.textPrimary,
-    marginBottom: Spacing.sm,
-  },
-  stravaCard: {
-    backgroundColor: Colors.surface,
-    padding: Spacing.md,
-    borderRadius: BorderRadius.md,
-    borderWidth: 1.5,
-    borderColor: Colors.surfaceLight,
-  },
-  stravaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  stravaRowLarge: {
-    flexDirection: 'column',
-    alignItems: 'flex-start',
-  },
-  stravaInfoStacked: {
-    flex: 0,
-    alignSelf: 'stretch',
-  },
-  stravaInfo: {
-    flex: 1,
-  },
-  stravaBrand: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-  },
-  stravaName: {
-    fontSize: FontSize.md,
-    fontWeight: '700',
-    color: Colors.textPrimary,
-  },
-  stravaStatus: {
-    fontSize: FontSize.xs,
-    color: Colors.textMuted,
-    marginTop: 2,
-    marginLeft: 22 + Spacing.sm,
-  },
-  stravaAutoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.md,
-    marginTop: Spacing.md,
-    paddingTop: Spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: Colors.surfaceLight,
-  },
-  stravaAutoLabel: {
-    fontSize: FontSize.sm,
-    fontWeight: '600',
-    color: Colors.textPrimary,
-  },
-  stravaAutoHint: {
-    fontSize: FontSize.xs,
-    color: Colors.textMuted,
-    marginTop: 2,
-  },
-  stravaConnectBtn: {
-    alignSelf: 'center',
-    marginTop: Spacing.md,
-  },
-  stravaConnectImage: {
-    width: 237,
-    height: 48,
-  },
-  stravaConnecting: {
-    marginTop: Spacing.md,
-    height: 48,
-  },
-  stravaCapacityNote: {
-    marginTop: Spacing.md,
-    paddingTop: Spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: Colors.surfaceLight,
-    fontSize: FontSize.sm,
-    color: Colors.textSecondary,
-  },
-  stravaDisconnectBtn: {
-    paddingVertical: Spacing.sm,
-    paddingHorizontal: Spacing.md,
-  },
-  stravaDisconnectText: {
-    fontSize: FontSize.sm,
-    fontWeight: '600',
-    color: Colors.textMuted,
-  },
-  chatGptCard: {
-    backgroundColor: Colors.surface,
-    padding: Spacing.md,
-    borderRadius: BorderRadius.md,
-    borderWidth: 1.5,
-    borderColor: Colors.surfaceLight,
-    marginTop: Spacing.sm,
-  },
-  chatGptScopes: {
-    fontSize: FontSize.xs,
-    color: Colors.textMuted,
-    marginTop: 2,
-    marginLeft: 22 + Spacing.sm,
-    lineHeight: 16,
-  },
-  chatGptLoading: {
-    marginTop: Spacing.md,
-    height: 44,
-  },
-  chatGptConnectBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.sm,
-    backgroundColor: '#10A37F',
-    paddingVertical: Spacing.sm + 2,
-    paddingHorizontal: Spacing.lg,
-    borderRadius: BorderRadius.md,
-    alignSelf: 'center',
-    marginTop: Spacing.md,
-  },
-  chatGptConnectText: {
-    color: Colors.white,
-    fontSize: FontSize.sm,
-    fontWeight: '600',
   },
 });

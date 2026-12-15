@@ -3,10 +3,11 @@
  * Slides in from the right over the configure sheet.
  */
 
-import React, { useCallback, useEffect, useRef } from 'react';
-import { View, ActivityIndicator, StyleSheet } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { View, ActivityIndicator, StyleSheet, TouchableOpacity, Text } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter, useGlobalSearchParams } from 'expo-router';
 import { ScrollView } from 'react-native-gesture-handler';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   Segment,
   defaultSegmentLabel,
@@ -16,15 +17,13 @@ import {
   SegmentEditor,
 } from '../../../../../src/components/WorkoutEditorForm';
 import {
-  BlockEditorToolbar,
-  BlockEditorToolbarButton,
   ConfigureBlockEditorScroll,
 } from '../../../../../src/components/ConfigureBlockEditor';
 import {
   findConfigureBlock,
   useConfigureSession,
 } from '../../../../../src/workout/configureSession';
-import { Colors } from '../../../../../src/constants/theme';
+import { Colors, Spacing, FontSize, BorderRadius } from '../../../../../src/constants/theme';
 import { hapticTap } from '../../../../../src/audio/haptics';
 
 function firstParam(value: string | string[] | undefined): string | undefined {
@@ -48,6 +47,7 @@ export default function ConfigureBlockScreen() {
     heading,
   } = useConfigureSession();
   const scrollRef = useRef<ScrollView>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const liveWorkout = latestRef.current ?? workout;
   const block = findConfigureBlock(liveWorkout, blockId);
 
@@ -107,6 +107,18 @@ export default function ConfigureBlockScreen() {
         ? `Repeat ${block.repetitions}×`
         : 'Edit block';
 
+  const headerRight = () => (
+    <View>
+      <TouchableOpacity
+        onPress={() => { hapticTap(); setMenuOpen((o) => !o); }}
+        hitSlop={8}
+        style={styles.overflowBtn}
+      >
+        <Ionicons name="ellipsis-horizontal" size={22} color={Colors.textPrimary} />
+      </TouchableOpacity>
+    </View>
+  );
+
   if (!liveWorkout || !block) {
     return (
       <>
@@ -120,7 +132,31 @@ export default function ConfigureBlockScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title, headerBackTitle: heading }} />
+      <Stack.Screen options={{ title, headerBackTitle: heading, headerRight }} />
+
+      {menuOpen && (
+        <View style={styles.menuOverlay}>
+          <TouchableOpacity style={styles.menuBackdrop} activeOpacity={1} onPress={() => setMenuOpen(false)} />
+          <View style={styles.menu}>
+            {block.blockType === 'segment' ? (
+              <TouchableOpacity style={styles.menuItem} onPress={() => { setMenuOpen(false); handleConvert(); }}>
+                <Ionicons name="repeat-outline" size={18} color={Colors.textPrimary} />
+                <Text style={styles.menuItemText}>Make repeat group</Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity style={styles.menuItem} onPress={() => { setMenuOpen(false); handleUngroup(); }}>
+                <Ionicons name="git-merge-outline" size={18} color={Colors.textPrimary} />
+                <Text style={styles.menuItemText}>Ungroup</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity style={styles.menuItem} onPress={() => { setMenuOpen(false); handleDelete(); }}>
+              <Ionicons name="trash-outline" size={18} color={Colors.danger} />
+              <Text style={[styles.menuItemText, { color: Colors.danger }]}>Delete</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
       <ConfigureBlockEditorScroll scrollRef={scrollRef}>
         {block.blockType === 'segment' ? (
           <SegmentEditor
@@ -175,27 +211,6 @@ export default function ConfigureBlockScreen() {
             }
           />
         )}
-
-        <BlockEditorToolbar>
-          {block.blockType === 'segment' ? (
-            <BlockEditorToolbarButton
-              icon="repeat-outline"
-              label="Repeat"
-              onPress={handleConvert}
-            />
-          ) : (
-            <BlockEditorToolbarButton
-              icon="git-merge-outline"
-              label="Ungroup"
-              onPress={handleUngroup}
-            />
-          )}
-          <BlockEditorToolbarButton
-            icon="trash-outline"
-            label="Delete"
-            onPress={handleDelete}
-          />
-        </BlockEditorToolbar>
       </ConfigureBlockEditorScroll>
     </>
   );
@@ -207,5 +222,47 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: Colors.background,
+  },
+  overflowBtn: {
+    padding: Spacing.xs,
+  },
+  menuOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 100,
+  },
+  menuBackdrop: {
+    ...StyleSheet.absoluteFill,
+  },
+  menu: {
+    position: 'absolute',
+    top: Spacing.xs,
+    right: Spacing.md,
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    borderColor: Colors.surfaceLight,
+    minWidth: 180,
+    paddingVertical: Spacing.xs,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+  },
+  menuItemText: {
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Colors.textPrimary,
   },
 });

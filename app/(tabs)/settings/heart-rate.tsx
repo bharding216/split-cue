@@ -16,7 +16,7 @@ import {
   Switch,
   Alert,
 } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Colors, Spacing, FontSize, BorderRadius } from '../../../src/constants/theme';
 import { hapticTap } from '../../../src/audio/haptics';
@@ -75,6 +75,7 @@ const ACCESS_MESSAGES: Record<Exclude<BluetoothStatus, 'ready'>, string> = {
 };
 
 export default function HeartRateSettingsScreen() {
+  const router = useRouter();
   const { device, connection, bpm, noReadings } = useHeartRateMonitor();
   const { user } = useAuth();
   const consent = useHrCloudConsent();
@@ -489,6 +490,21 @@ export default function HeartRateSettingsScreen() {
           </Text>
         </View>
       )}
+
+      {/* Heart rate zones */}
+      <TouchableOpacity
+        style={styles.zonesCard}
+        onPress={() => { hapticTap(); router.push('/settings/heart-rate-zones' as any); }}
+        activeOpacity={0.7}
+        accessibilityRole="button"
+      >
+        <Ionicons name="pulse-outline" size={22} color={Colors.textSecondary} />
+        <View style={styles.zonesBody}>
+          <Text style={styles.settingLabel}>Heart rate zones</Text>
+          <Text style={styles.settingHint}>Configure training zones for workout targets</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />
+      </TouchableOpacity>
 
       {/* ─── Collapsible setup help ─── */}
       <TouchableOpacity
@@ -951,4 +967,14 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     lineHeight: 20,
   },
+  zonesCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    backgroundColor: Colors.surface,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.md,
+    marginTop: Spacing.md,
+  },
+  zonesBody: { flex: 1 },
 });

@@ -246,6 +246,7 @@ export default function HomeScreen() {
           <TouchableOpacity
             onPress={() => router.push('/workout-types' as any)}
             activeOpacity={0.7}
+            hitSlop={{ top: 16, bottom: 16, left: 24, right: 24 }}
             style={styles.typesLink}
           >
             <Text style={styles.typesLinkText}>What's the difference, anyway?</Text>

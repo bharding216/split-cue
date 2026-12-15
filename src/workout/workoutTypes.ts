@@ -13,7 +13,7 @@ import type { WorkoutHeartRate } from '../heartRate/hrTypes';
 // ── Segment model ────────────────────────────────────────────────────
 
 /** The purpose of a segment within a workout. */
-export type SegmentType = 'warmup' | 'run' | 'recovery' | 'rest' | 'cooldown';
+export type SegmentType = 'warmup' | 'run' | 'recovery' | 'rest' | 'cooldown' | 'walk';
 
 /** How a segment ends. */
 export type TargetType = 'time' | 'distance' | 'manual';
@@ -38,7 +38,11 @@ export interface Segment {
   intensity?: Intensity;
   effort?: number; // 1-10 numeric intensity
   targetPace?: number; // min/mile target pace
-  targetHeartRate?: number; // bpm heart rate target
+  paceVariationSeconds?: number; // ±N seconds allowed around targetPace
+  targetHeartRate?: number; // bpm heart rate target (ceiling for 'below', lower bound for 'range')
+  hrTargetMode?: 'below' | 'range' | 'zone'; // how the HR target is interpreted
+  hrTargetMax?: number; // upper bound bpm for 'range' mode
+  hrTargetZone?: number; // zone id (1-5) for 'zone' mode
 }
 
 /** A group of blocks repeated a number of times. */
@@ -108,6 +112,7 @@ export const SEGMENT_LABEL_OPTIONS: Record<SegmentType, readonly string[]> = {
   recovery: ['Walk', 'Jog', 'Recovery', 'Easy Run', 'Rest', 'Reset', 'Float'],
   rest: ['Rest', 'Stop'],
   cooldown: ['Cool Down', 'Easy Jog', 'Walk'],
+  walk: ['Walk', 'Power Walk', 'Easy Walk'],
 } as const;
 
 
@@ -391,6 +396,7 @@ export function defaultSegmentLabel(st: SegmentType): string {
     case 'recovery': return 'Recovery';
     case 'rest': return 'Rest';
     case 'cooldown': return 'Cool Down';
+    case 'walk': return 'Walk';
   }
 }
 
@@ -400,7 +406,8 @@ export function segmentToIntervalType(st: SegmentType, intensity?: Intensity): I
     case 'warmup': return 'warmup';
     case 'cooldown': return 'cooldown';
     case 'rest':
-    case 'recovery': return 'easy';
+    case 'recovery':
+    case 'walk': return 'easy';
     case 'run':
       if (!intensity) return 'hard';
       return (intensity === 'recovery' || intensity === 'easy') ? 'easy' : 'hard';
@@ -877,6 +884,7 @@ export const SEGMENT_DEFAULTS: Record<SegmentType, { durationSeconds: number; in
   recovery: { durationSeconds: 120, intensity: 'recovery' },
   rest: { durationSeconds: 60, intensity: 'recovery' },
   cooldown: { durationSeconds: 300, intensity: 'easy' },
+  walk: { durationSeconds: 300, intensity: 'easy' },
 };
 
 /** Create a new Segment using the per-type smart defaults. */

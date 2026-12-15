@@ -146,6 +146,12 @@ export default function SettingsHubScreen() {
           description: 'Profile, subscription, cloud sync',
           route: '/settings/account',
         },
+        {
+          icon: 'link-outline',
+          title: 'Connected apps',
+          description: 'Strava, ChatGPT',
+          route: '/settings/connected-apps',
+        },
       ],
     },
     {
@@ -165,7 +171,7 @@ export default function SettingsHubScreen() {
         },
         {
           icon: 'heart-outline',
-          title: 'Heart Rate',
+          title: 'Heart Rate and Zones',
           description: () => hrDescription(settings, device?.name ?? null),
           route: '/settings/heart-rate',
         },

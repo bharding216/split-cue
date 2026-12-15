@@ -20,7 +20,7 @@ export default function ConfigureLayout() {
           presentation: 'card',
         }}
       >
-        <Stack.Screen name="index" options={{ title: 'Configure Run' }} />
+        <Stack.Screen name="index" options={{ title: 'Configure Run', headerBackButtonMenuEnabled: false }} />
         <Stack.Screen name="block/[blockId]/index" options={{ title: 'Edit block' }} />
         <Stack.Screen
           name="block/[blockId]/segment/[segmentId]"

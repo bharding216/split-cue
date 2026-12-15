@@ -2,15 +2,14 @@
  * Full-page editor for a segment inside a Quick Start repeat group.
  */
 
-import React, { useEffect, useRef } from 'react';
-import { View, ActivityIndicator, StyleSheet } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, ActivityIndicator, StyleSheet, TouchableOpacity, Text } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { ScrollView } from 'react-native-gesture-handler';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { defaultSegmentLabel } from '../../../../../../src/workout/workoutTypes';
 import { SegmentEditor } from '../../../../../../src/components/WorkoutEditorForm';
 import {
-  BlockEditorToolbar,
-  BlockEditorToolbarButton,
   ConfigureBlockEditorScroll,
 } from '../../../../../../src/components/ConfigureBlockEditor';
 import {
@@ -18,7 +17,7 @@ import {
   findInnerSegment,
   useConfigureSession,
 } from '../../../../../../src/workout/configureSession';
-import { Colors } from '../../../../../../src/constants/theme';
+import { Colors, Spacing, FontSize, BorderRadius } from '../../../../../../src/constants/theme';
 import { hapticTap } from '../../../../../../src/audio/haptics';
 
 function firstParam(value: string | string[] | undefined): string | undefined {
@@ -36,6 +35,7 @@ export default function ConfigureInnerSegmentScreen() {
   const segmentId = firstParam(params.segmentId);
   const { workout, latestRef, paceUnit, updateBlock } = useConfigureSession();
   const scrollRef = useRef<ScrollView>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const liveWorkout = latestRef.current ?? workout;
   const group = findConfigureBlock(liveWorkout, blockId);
   const inner = group?.blockType === 'repeat' ? findInnerSegment(group, segmentId) : undefined;
@@ -70,6 +70,21 @@ export default function ConfigureInnerSegmentScreen() {
   const backTitle =
     group?.blockType === 'repeat' ? `Repeat ${group.repetitions}×` : 'Edit block';
 
+  const canDelete = group?.blockType === 'repeat' && group.blocks.length > 1;
+
+  const headerRight = () => (
+    <View>
+      <TouchableOpacity
+        onPress={() => { hapticTap(); setMenuOpen((o) => !o); }}
+        hitSlop={8}
+        style={styles.overflowBtn}
+        disabled={!canDelete}
+      >
+        <Ionicons name="ellipsis-horizontal" size={22} color={canDelete ? Colors.textPrimary : Colors.surfaceLight} />
+      </TouchableOpacity>
+    </View>
+  );
+
   if (!liveWorkout || !inner || group?.blockType !== 'repeat') {
     return (
       <>
@@ -81,11 +96,22 @@ export default function ConfigureInnerSegmentScreen() {
     );
   }
 
-  const canDelete = group.blocks.length > 1;
-
   return (
     <>
-      <Stack.Screen options={{ title, headerBackTitle: backTitle }} />
+      <Stack.Screen options={{ title, headerBackTitle: backTitle, headerRight }} />
+
+      {menuOpen && canDelete && (
+        <View style={styles.menuOverlay}>
+          <TouchableOpacity style={styles.menuBackdrop} activeOpacity={1} onPress={() => setMenuOpen(false)} />
+          <View style={styles.menu}>
+            <TouchableOpacity style={styles.menuItem} onPress={() => { setMenuOpen(false); handleDelete(); }}>
+              <Ionicons name="trash-outline" size={18} color={Colors.danger} />
+              <Text style={[styles.menuItemText, { color: Colors.danger }]}>Delete segment</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
       <ConfigureBlockEditorScroll scrollRef={scrollRef}>
         <SegmentEditor
           segment={inner.segment}
@@ -99,14 +125,6 @@ export default function ConfigureInnerSegmentScreen() {
             })
           }
         />
-        <BlockEditorToolbar>
-          <BlockEditorToolbarButton
-            icon="trash-outline"
-            label="Delete"
-            onPress={handleDelete}
-            disabled={!canDelete}
-          />
-        </BlockEditorToolbar>
       </ConfigureBlockEditorScroll>
     </>
   );
@@ -118,5 +136,47 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: Colors.background,
+  },
+  overflowBtn: {
+    padding: Spacing.xs,
+  },
+  menuOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 100,
+  },
+  menuBackdrop: {
+    ...StyleSheet.absoluteFill,
+  },
+  menu: {
+    position: 'absolute',
+    top: Spacing.xs,
+    right: Spacing.md,
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    borderColor: Colors.surfaceLight,
+    minWidth: 180,
+    paddingVertical: Spacing.xs,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+  },
+  menuItemText: {
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Colors.textPrimary,
   },
 });
