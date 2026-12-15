@@ -70,11 +70,13 @@ interface Props {
   onAiEdit?: () => void;
   sessionMode?: boolean;
   onSessionChange?: (workout: WorkoutDefinition) => void;
+  /** Quick Start uses the workout type as the heading, so the name field stays hidden. */
+  hideName?: boolean;
 }
 
 const EDIT_HINT_KEY = '@pacecue/edit_hint_shown';
 
-export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, autoSave, isPlanWorkout, onAiEdit, sessionMode, onSessionChange }: Props) {
+export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, autoSave, isPlanWorkout, onAiEdit, sessionMode, onSessionChange, hideName }: Props) {
   const [name, setName] = useState(initial.name);
   const [blocks, setBlocks] = useState<WorkoutBlock[]>(initial.blocks);
   const [targetDistance, setTargetDistance] = useState(initial.targetDistanceMeters ?? 0);
@@ -397,19 +399,23 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
       )}
 
       <ScrollView ref={scrollRef} style={styles.scrollView} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        {/* Name */}
-        <Text style={styles.label}>Workout Name</Text>
-        <TextInput
-          style={styles.input}
-          value={name}
-          onChangeText={setName}
-          placeholder="e.g. 5K Speed"
-          placeholderTextColor={Colors.textMuted}
-        />
+        {!hideName && (
+          <>
+            <Text style={styles.label}>Workout name</Text>
+            <TextInput
+              style={styles.input}
+              value={name}
+              onChangeText={setName}
+              placeholder="e.g. 5K Speed"
+              placeholderTextColor={Colors.textMuted}
+              accessibilityLabel="Workout name"
+            />
+          </>
+        )}
 
         {/* Blocks */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Workout Blocks</Text>
+        <View style={[styles.sectionHeader, hideName && styles.sectionHeaderFirst]}>
+          <Text style={styles.sectionTitle}>{hideName ? 'Workout' : 'Workout Blocks'}</Text>
           {blocks.length > 1 && (
             <View style={styles.reorderHint}>
               <Ionicons name="reorder-three" size={16} color={Colors.textMuted} />
@@ -1784,6 +1790,7 @@ const styles = StyleSheet.create({
   label: { fontSize: FontSize.sm, color: Colors.textSecondary, fontWeight: '600', marginBottom: Spacing.xs, textTransform: 'uppercase', letterSpacing: 1 },
   input: { backgroundColor: Colors.surface, color: Colors.textPrimary, fontSize: FontSize.lg, padding: Spacing.md, borderRadius: BorderRadius.md, marginBottom: Spacing.lg, borderWidth: 1, borderColor: Colors.surfaceLight },
   sectionHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.xs, marginTop: Spacing.md, marginBottom: Spacing.sm },
+  sectionHeaderFirst: { marginTop: 0 },
   sectionTitle: { fontSize: FontSize.lg, fontWeight: '700', color: Colors.textPrimary },
   reorderHint: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   reorderHintText: { fontSize: FontSize.xs, color: Colors.textMuted, fontWeight: '600' },

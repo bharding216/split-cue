@@ -16,8 +16,7 @@ import Animated, {
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Colors } from '../constants/theme';
 import { hapticCountdown, hapticTap } from '../audio/haptics';
-
-type ItemLayout = { y: number; h: number };
+import { dropTargetIndex, type ItemLayout } from './draggableDropIndex';
 
 /** Hold time before a drag starts, so scrolls that begin on a handle still scroll. */
 const LONG_PRESS_MS = 250;
@@ -157,19 +156,7 @@ function DraggableItem({
       .onUpdate((e) => {
         if (activeIndex.value !== index) return;
         dragY.value = e.translationY;
-        const keys = order.value;
-        const all = layouts.value;
-        const me = all[keys[index]];
-        if (!me) return;
-        const center = me.y + me.h / 2 + e.translationY;
-        let t = index;
-        for (let i = 0; i < keys.length; i++) {
-          const l = all[keys[i]];
-          if (!l || i === index) continue;
-          const mid = l.y + l.h / 2;
-          if (i < index && center < mid && t === index) t = i;
-          if (i > index && center > mid) t = i;
-        }
+        const t = dropTargetIndex(order.value, layouts.value, index, e.translationY);
         if (t !== targetIndex.value) {
           targetIndex.value = t;
           runOnJS(hapticTap)();

@@ -452,11 +452,17 @@ function RootLayoutInner() {
           }}
         />
         <Stack.Screen
-          name="settings"
+          name="recent-runs"
           options={{
-            title: 'Settings',
+            title: 'Recent workouts',
             presentation: 'modal',
-            headerShown: false,
+          }}
+        />
+        <Stack.Screen
+          name="workout-types"
+          options={{
+            title: '',
+            presentation: 'modal',
           }}
         />
         <Stack.Screen

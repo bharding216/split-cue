@@ -31,7 +31,7 @@ import { hapticTap } from '../../src/audio/haptics';
 import { useAuth } from '../../src/contexts/AuthContext';
 import { useTrainingPlan } from '../../src/contexts/TrainingPlanContext';
 import { LapsedSurveySheet } from '../../src/components/LapsedSurveySheet';
-import { RecentRunsSheet, formatRelativeDate } from '../../src/components/RecentRunsSheet';
+import { formatRelativeDate } from '../../src/components/RecentRunsSheet';
 import { onSyncStatusChange } from '../../src/sync/cloudSync';
 import { track } from '../../src/analytics/track';
 import { requestCalendarDate } from '../../src/navigation/calendarFocus';
@@ -50,9 +50,9 @@ const WORKOUT_TEMPLATES: {
   icon: React.ComponentProps<typeof Ionicons>['name'];
   color: string;
 }[] = [
-  { type: 'easy_run', label: 'Easy run', subtitle: 'Build endurance', icon: 'leaf-outline', color: Colors.easy },
-  { type: 'tempo', label: 'Tempo run', subtitle: 'Sustained effort', icon: 'speedometer-outline', color: Colors.warning },
-  { type: 'intervals', label: 'Intervals', subtitle: 'Speed & recovery', icon: 'repeat', color: Colors.danger },
+  { type: 'easy_run', label: 'Easy run', subtitle: 'Build endurance', icon: 'footsteps-outline', color: Colors.easy },
+  { type: 'tempo', label: 'Tempo run', subtitle: 'Sustained effort', icon: 'flash-outline', color: Colors.warning },
+  { type: 'intervals', label: 'Intervals', subtitle: 'Speed & recovery', icon: 'timer-outline', color: Colors.danger },
   { type: 'custom', label: 'Custom', subtitle: 'Build your own', icon: 'options-outline', color: Colors.textSecondary },
 ];
 
@@ -138,7 +138,6 @@ export default function HomeScreen() {
   const { user } = useAuth();
   const { dayEntries, planWorkouts } = useTrainingPlan();
   const [recentRuns, setRecentRuns] = useState<CompletedWorkout[]>([]);
-  const [showRecentSheet, setShowRecentSheet] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const reload = useCallback(async () => {
@@ -225,16 +224,7 @@ export default function HomeScreen() {
       >
         {/* ── Workout templates ── */}
         <View style={styles.section}>
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>Workout templates</Text>
-            <TouchableOpacity
-              onPress={() => router.push('/(tabs)/training' as any)}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.viewAllText}>View all</Text>
-            </TouchableOpacity>
-          </View>
+          <Text style={styles.sectionTitle}>Workout templates</Text>
 
           <View style={styles.templateGrid}>
             {WORKOUT_TEMPLATES.map((t) => (
@@ -246,11 +236,20 @@ export default function HomeScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={`${t.label}: ${t.subtitle}`}
               >
+                <Ionicons name={t.icon} size={24} color={t.color} style={styles.templateIcon} />
                 <Text style={styles.templateLabel}>{t.label}</Text>
                 <Text style={styles.templateSubtitle}>{t.subtitle}</Text>
               </TouchableOpacity>
             ))}
           </View>
+
+          <TouchableOpacity
+            onPress={() => router.push('/workout-types' as any)}
+            activeOpacity={0.7}
+            style={styles.typesLink}
+          >
+            <Text style={styles.typesLinkText}>What's the difference, anyway?</Text>
+          </TouchableOpacity>
         </View>
 
         {/* ── Upcoming workout ── */}
@@ -282,7 +281,7 @@ export default function HomeScreen() {
               <Text style={styles.sectionTitle}>Recent workouts</Text>
               {recentRuns.length > RECENT_INLINE_LIMIT && (
                 <TouchableOpacity
-                  onPress={() => setShowRecentSheet(true)}
+                  onPress={() => router.push('/recent-runs' as any)}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                   activeOpacity={0.7}
                 >
@@ -327,20 +326,6 @@ export default function HomeScreen() {
       </ScrollView>
 
       <LapsedSurveySheet />
-
-      <RecentRunsSheet
-        visible={showRecentSheet}
-        runs={recentRuns}
-        onOpen={(run) => {
-          setShowRecentSheet(false);
-          openRecentRun(run);
-        }}
-        onRepeat={(run) => {
-          setShowRecentSheet(false);
-          repeatRecentRun(run);
-        }}
-        onClose={() => setShowRecentSheet(false)}
-      />
     </View>
   );
 }
@@ -377,8 +362,18 @@ const styles = StyleSheet.create({
     fontSize: FontSize.lg,
     fontWeight: '800',
     color: Colors.textPrimary,
+    marginBottom: Spacing.md,
   },
   viewAllText: {
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  typesLink: {
+    marginTop: Spacing.md,
+    alignSelf: 'center',
+  },
+  typesLinkText: {
     fontSize: FontSize.sm,
     fontWeight: '600',
     color: Colors.primary,
@@ -398,6 +393,9 @@ const styles = StyleSheet.create({
     padding: Spacing.lg,
     borderWidth: 1,
     borderColor: Colors.surfaceLight,
+  },
+  templateIcon: {
+    marginBottom: Spacing.sm,
   },
   templateLabel: {
     fontSize: FontSize.md,

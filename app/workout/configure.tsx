@@ -38,7 +38,7 @@ import {
 } from '../../src/workout/tempWorkoutCache';
 import type { TempWorkoutMeta } from '../../src/workout/tempWorkoutCache';
 import { WorkoutEditorForm } from '../../src/components/WorkoutEditorForm';
-import { quickStartFactory, loadQuickStartDefault, saveQuickStartDefault } from '../../src/workout/quickStartDefaults';
+import { quickStartFactory, loadQuickStartDefault, saveQuickStartDefault, fallbackQuickStartName, quickStartLabel } from '../../src/workout/quickStartDefaults';
 import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../src/constants/theme';
 import { track } from '../../src/analytics/track';
 import { prepareWorkoutAudio } from '../../src/audio/prepareVoice';
@@ -112,11 +112,15 @@ export default function ConfigureWorkoutScreen() {
   const handleStartWorkout = useCallback(() => {
     const w = latestRef.current ?? workout;
     if (!w) return;
-    setTempWorkout(w, meta);
+    const named =
+      !w.name.trim() && meta.quickStartType
+        ? { ...w, name: fallbackQuickStartName(meta.quickStartType) }
+        : w;
+    setTempWorkout(named, meta);
     if (meta.quickStartType) {
       saveQuickStartDefault(meta.quickStartType, w).catch(() => {});
     }
-    router.push(`/workout/run/${w.id}`);
+    router.push(`/workout/run/${named.id}`);
   }, [workout, meta, router]);
 
   const saveAsNew = useCallback(async (w: WorkoutDefinition, isCopy: boolean) => {
@@ -157,8 +161,12 @@ export default function ConfigureWorkoutScreen() {
   }, [handleStartWorkout]);
 
   const handleSaveChanges = useCallback(() => {
-    const w = latestRef.current ?? workout;
-    if (!w) return;
+    const raw = latestRef.current ?? workout;
+    if (!raw) return;
+    const w =
+      !raw.name.trim() && meta.quickStartType
+        ? { ...raw, name: fallbackQuickStartName(meta.quickStartType) }
+        : raw;
     if (!w.name.trim()) {
       hapticWarning();
       Alert.alert('Name Required', 'Give your workout a name before saving.');
@@ -208,11 +216,21 @@ export default function ConfigureWorkoutScreen() {
 
   const isSaved = !!meta.templateId && !!original && !isModified;
 
+  const heading = quickStart ? quickStartLabel(quickStart) : 'Configure Run';
+
   if (!workout) {
     return (
-      <View style={styles.centered}>
-        <ActivityIndicator color={Colors.primary} size="large" />
-      </View>
+      <>
+        <Stack.Screen
+          options={{
+            title: heading,
+            headerRight: quickStart ? () => null : undefined,
+          }}
+        />
+        <View style={styles.centered}>
+          <ActivityIndicator color={Colors.primary} size="large" />
+        </View>
+      </>
     );
   }
 
@@ -220,16 +238,18 @@ export default function ConfigureWorkoutScreen() {
     <>
       <Stack.Screen
         options={{
-          title: quickStart ? 'Quick Start' : 'Configure Run',
-          headerRight: () => (
-            <TouchableOpacity
-              onPress={() => router.back()}
-              activeOpacity={0.8}
-              style={styles.doneButton}
-            >
-              <Text style={styles.doneButtonText}>Done</Text>
-            </TouchableOpacity>
-          ),
+          title: heading,
+          headerRight: quickStart
+            ? () => null
+            : () => (
+                <TouchableOpacity
+                  onPress={() => router.back()}
+                  activeOpacity={0.8}
+                  style={styles.doneButton}
+                >
+                  <Text style={styles.doneButtonText}>Done</Text>
+                </TouchableOpacity>
+              ),
         }}
       />
       <View style={styles.container}>
@@ -241,6 +261,7 @@ export default function ConfigureWorkoutScreen() {
           onCancel={() => router.back()}
           sessionMode
           onSessionChange={handleChange}
+          hideName={!!quickStart}
         />
 
         {/* Sticky bottom actions */}

@@ -17,17 +17,17 @@ import {
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Constants from 'expo-constants';
-import { Colors, Spacing, FontSize, BorderRadius } from '../../src/constants/theme';
-import { hapticTap } from '../../src/audio/haptics';
-import { useSubscription } from '../../src/contexts/SubscriptionContext';
-import { useUnits } from '../../src/hooks/useUnits';
-import { loadSettings, saveSettings } from '../../src/workout/workoutStorage';
-import { AppSettings, DEFAULT_SETTINGS } from '../../src/workout/workoutTypes';
-import type { PaceUnit } from '../../src/pace/paceTypes';
-import { useFeedbackButton } from '../../src/components/FeedbackHeaderButton';
-import { useHeartRateMonitor } from '../../src/hooks/useHeartRateMonitor';
-import { shareSplitCue } from '../../src/sharing/shareApp';
-import { PREMIUM_VOICES } from '../../src/audio/voiceCatalog';
+import { Colors, Spacing, FontSize, BorderRadius } from '../../../src/constants/theme';
+import { hapticTap } from '../../../src/audio/haptics';
+import { useSubscription } from '../../../src/contexts/SubscriptionContext';
+import { useUnits } from '../../../src/hooks/useUnits';
+import { loadSettings, saveSettings } from '../../../src/workout/workoutStorage';
+import { AppSettings, DEFAULT_SETTINGS } from '../../../src/workout/workoutTypes';
+import type { PaceUnit } from '../../../src/pace/paceTypes';
+import { useFeedbackButton } from '../../../src/components/FeedbackHeaderButton';
+import { useHeartRateMonitor } from '../../../src/hooks/useHeartRateMonitor';
+import { shareSplitCue } from '../../../src/sharing/shareApp';
+import { PREMIUM_VOICES } from '../../../src/audio/voiceCatalog';
 
 const APP_STORE_URL =
   'https://apps.apple.com/us/app/pacecue-interval-timer/id6809834816';
