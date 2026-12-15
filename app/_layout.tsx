@@ -437,7 +437,7 @@ function RootLayoutInner() {
         />
         <Stack.Screen
           name="workout/configure"
-          options={{ title: 'Configure Run', presentation: 'modal' }}
+          options={{ title: 'Configure Run', presentation: 'modal', headerShown: false }}
         />
         <Stack.Screen
           name="workout/new"

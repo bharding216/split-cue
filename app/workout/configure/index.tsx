@@ -11,103 +11,63 @@
  *   - quickStart: QuickStartType — when present, produces a factory draft
  */
 
-import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
-  ScrollView,
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useGlobalSearchParams, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   WorkoutDefinition,
   generateId,
   withResolvedCategory,
-  QuickStartType,
-} from '../../src/workout/workoutTypes';
-import { loadWorkouts, saveWorkout } from '../../src/workout/workoutStorage';
-import {
-  getTempWorkout,
-  getTempWorkoutMeta,
-  clearTempWorkout,
-  setTempWorkout,
-} from '../../src/workout/tempWorkoutCache';
-import type { TempWorkoutMeta } from '../../src/workout/tempWorkoutCache';
-import { WorkoutEditorForm } from '../../src/components/WorkoutEditorForm';
-import { quickStartFactory, loadQuickStartDefault, saveQuickStartDefault, fallbackQuickStartName, quickStartLabel } from '../../src/workout/quickStartDefaults';
-import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../src/constants/theme';
-import { track } from '../../src/analytics/track';
-import { prepareWorkoutAudio } from '../../src/audio/prepareVoice';
-import { hapticSuccess, hapticTap, hapticWarning } from '../../src/audio/haptics';
-import { getRunHistoryContext } from '../../src/analytics/workoutContext';
+} from '../../../src/workout/workoutTypes';
+import { saveWorkout } from '../../../src/workout/workoutStorage';
+import { setTempWorkout } from '../../../src/workout/tempWorkoutCache';
+import { WorkoutEditorForm } from '../../../src/components/WorkoutEditorForm';
+import { saveQuickStartDefault, fallbackQuickStartName } from '../../../src/workout/quickStartDefaults';
+import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../../src/constants/theme';
+import { track } from '../../../src/analytics/track';
+import { hapticSuccess, hapticTap, hapticWarning } from '../../../src/audio/haptics';
+import { useConfigureSession } from '../../../src/workout/configureSession';
 
 export default function ConfigureWorkoutScreen() {
-  const { id, quickStart } = useLocalSearchParams<{
-    id?: string;
-    quickStart?: QuickStartType;
-  }>();
   const router = useRouter();
-  const [workout, setWorkout] = useState<WorkoutDefinition | null>(null);
-  const [meta, setMeta] = useState<TempWorkoutMeta>({});
-  const [original, setOriginal] = useState<WorkoutDefinition | null>(null);
-  const latestRef = useRef<WorkoutDefinition | null>(null);
-  const newRunnerRef = useRef(false);
-
-  useEffect(() => {
-    getRunHistoryContext().then((h) => {
-      newRunnerRef.current = h.is_first_run;
-    });
-  }, []);
-
-  useEffect(() => {
-    if (quickStart) {
-      // Try last-used defaults first, then fall back to factory
-      Promise.all([loadQuickStartDefault(quickStart), getRunHistoryContext()]).then(([saved, history]) => {
-        setWorkout(saved ?? quickStartFactory(quickStart, { newRunner: history.is_first_run }));
-      });
-      setOriginal(null);
-      setMeta({ source: 'quick_start', quickStartType: quickStart });
-      return;
-    }
-
-    if (!id) return;
-
-    const cached = getTempWorkout(id);
-    if (cached) {
-      const cachedMeta = getTempWorkoutMeta(id) ?? {};
-      clearTempWorkout(id);
-      setWorkout(cached);
-      setOriginal(cached);
-      setMeta(cachedMeta);
-    } else {
-      loadWorkouts().then((all) => {
-        const found = all.find((w) => w.id === id);
-        if (found) {
-          setWorkout(found);
-          setOriginal(found);
-          setMeta({ source: 'saved_template', templateId: found.id });
-        }
-      });
-    }
-  }, [id, quickStart]);
-
-  // Prepare voice clips for the workout as loaded; the run screen
-  // prepares again with any edits made here.
-  const preparedRef = useRef(false);
-  useEffect(() => {
-    if (!workout || preparedRef.current) return;
-    preparedRef.current = true;
-    prepareWorkoutAudio(workout);
-  }, [workout]);
+  const search = useGlobalSearchParams<{ id?: string; quickStart?: string }>();
+  const {
+    workout,
+    original,
+    meta,
+    setMeta,
+    setOriginal,
+    latestRef,
+    newRunnerRef,
+    quickStart,
+    heading,
+    compactActions,
+    setWorkout,
+  } = useConfigureSession();
+  const [startBtnHeight, setStartBtnHeight] = useState<number>();
 
   const handleChange = useCallback((updated: WorkoutDefinition) => {
     setWorkout(updated);
-    latestRef.current = updated;
-  }, []);
+  }, [setWorkout]);
+
+  const openBlock = useCallback((blockId: string) => {
+    router.push({
+      pathname: '/workout/configure/block/[blockId]',
+      params: {
+        blockId,
+        ...(search.id ? { id: search.id } : {}),
+        ...(search.quickStart ? { quickStart: search.quickStart } : {}),
+      },
+    } as any);
+  }, [router, search.id, search.quickStart]);
 
   const handleStartWorkout = useCallback(() => {
     const w = latestRef.current ?? workout;
@@ -121,7 +81,7 @@ export default function ConfigureWorkoutScreen() {
       saveQuickStartDefault(meta.quickStartType, w).catch(() => {});
     }
     router.push(`/workout/run/${named.id}`);
-  }, [workout, meta, router]);
+  }, [workout, meta, router, latestRef]);
 
   const saveAsNew = useCallback(async (w: WorkoutDefinition, isCopy: boolean) => {
     const newId = generateId();
@@ -130,7 +90,7 @@ export default function ConfigureWorkoutScreen() {
     track('workout_saved', { workout_id: newId, is_copy: isCopy });
     setMeta((prev) => ({ ...prev, templateId: newId }));
     setOriginal({ ...w, id: newId });
-  }, []);
+  }, [setMeta, setOriginal]);
 
   const runSave = useCallback(async (save: () => Promise<void>) => {
     try {
@@ -158,7 +118,7 @@ export default function ConfigureWorkoutScreen() {
         },
       },
     ]);
-  }, [handleStartWorkout]);
+  }, [handleStartWorkout, newRunnerRef]);
 
   const handleSaveChanges = useCallback(() => {
     const raw = latestRef.current ?? workout;
@@ -199,24 +159,21 @@ export default function ConfigureWorkoutScreen() {
       // Quick Start or plan workout without a library original — save as new
       runSave(() => saveAsNew(w, false));
     }
-  }, [workout, meta, original, runSave, saveAsNew]);
+  }, [workout, meta, original, runSave, saveAsNew, latestRef, setOriginal]);
 
   const handleResetToSaved = useCallback(() => {
     if (original) {
       setWorkout({ ...original });
-      latestRef.current = original;
     }
-  }, [original]);
+  }, [original, setWorkout]);
 
   const isModified = useMemo(() => {
     if (!original || !workout) return false;
     const w = latestRef.current ?? workout;
     return JSON.stringify(stripMeta(w)) !== JSON.stringify(stripMeta(original));
-  }, [workout, original]);
+  }, [workout, original, latestRef]);
 
   const isSaved = !!meta.templateId && !!original && !isModified;
-
-  const heading = quickStart ? quickStartLabel(quickStart) : 'Configure Run';
 
   if (!workout) {
     return (
@@ -262,6 +219,10 @@ export default function ConfigureWorkoutScreen() {
           sessionMode
           onSessionChange={handleChange}
           hideName={!!quickStart}
+          showSummary={!!quickStart}
+          pushBlockEditor={!!quickStart}
+          onOpenBlock={quickStart ? openBlock : undefined}
+          syncInitial={!!quickStart}
         />
 
         {/* Sticky bottom actions */}
@@ -275,6 +236,14 @@ export default function ConfigureWorkoutScreen() {
               style={[styles.actionBtn, styles.startBtn]}
               onPress={handleStartWorkout}
               activeOpacity={0.8}
+              onLayout={
+                compactActions
+                  ? (e) => {
+                      const next = Math.round(e.nativeEvent.layout.height);
+                      setStartBtnHeight((prev) => (prev === next ? prev : next));
+                    }
+                  : undefined
+              }
             >
               <Ionicons name="play" size={18} color={Colors.black} />
               <Text
@@ -289,23 +258,36 @@ export default function ConfigureWorkoutScreen() {
 
             {isSaved ? (
               <View
-                style={[styles.actionBtn, styles.saveBtn, styles.saveBtnSaved]}
+                style={[
+                  styles.actionBtn,
+                  styles.saveBtn,
+                  styles.saveBtnSaved,
+                  compactActions && styles.saveBtnCompact,
+                  compactActions && startBtnHeight != null && { width: startBtnHeight },
+                ]}
                 accessible
                 accessibilityLabel="Saved in My Workouts"
               >
                 <Ionicons name="checkmark-circle" size={18} color={Colors.primary} />
-                <Text
-                  style={[styles.actionBtnText, styles.saveBtnText]}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  maxFontSizeMultiplier={MaxFontScale.display}
-                >
-                  Saved
-                </Text>
+                {!compactActions && (
+                  <Text
+                    style={[styles.actionBtnText, styles.saveBtnText]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    maxFontSizeMultiplier={MaxFontScale.display}
+                  >
+                    Saved
+                  </Text>
+                )}
               </View>
             ) : (
               <TouchableOpacity
-                style={[styles.actionBtn, styles.saveBtn]}
+                style={[
+                  styles.actionBtn,
+                  styles.saveBtn,
+                  compactActions && styles.saveBtnCompact,
+                  compactActions && startBtnHeight != null && { width: startBtnHeight },
+                ]}
                 onPress={handleSaveChanges}
                 activeOpacity={0.8}
                 accessibilityRole="button"
@@ -314,14 +296,16 @@ export default function ConfigureWorkoutScreen() {
                 }
               >
                 <Ionicons name="bookmark" size={18} color={Colors.primary} />
-                <Text
-                  style={[styles.actionBtnText, styles.saveBtnText]}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  maxFontSizeMultiplier={MaxFontScale.display}
-                >
-                  {original ? 'Save Changes' : 'Save Workout'}
-                </Text>
+                {!compactActions && (
+                  <Text
+                    style={[styles.actionBtnText, styles.saveBtnText]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    maxFontSizeMultiplier={MaxFontScale.display}
+                  >
+                    {original ? 'Save Changes' : 'Save Workout'}
+                  </Text>
+                )}
               </TouchableOpacity>
             )}
           </View>
@@ -414,6 +398,12 @@ const styles = StyleSheet.create({
   },
   saveBtn: {
     borderColor: Colors.primary,
+  },
+  saveBtnCompact: {
+    flex: 0,
+    flexGrow: 0,
+    width: 52,
+    paddingHorizontal: 0,
   },
   saveBtnSaved: {
     borderColor: Colors.surfaceLight,

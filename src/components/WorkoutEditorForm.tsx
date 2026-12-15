@@ -58,6 +58,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { hapticTap } from '../audio/haptics';
 import { useLargeText, useScaledSize } from '../hooks/useLargeText';
 import { DraggableList } from './DraggableList';
+import { WorkoutSummary } from './WorkoutSummary';
 
 interface Props {
   initial: WorkoutDefinition;
@@ -72,11 +73,18 @@ interface Props {
   onSessionChange?: (workout: WorkoutDefinition) => void;
   /** Quick Start uses the workout type as the heading, so the name field stays hidden. */
   hideName?: boolean;
+  /** Quick Start shows a duration/structure summary at the top instead of totals at the bottom. */
+  showSummary?: boolean;
+  /** Quick Start opens a block on its own page instead of expanding it in place. */
+  pushBlockEditor?: boolean;
+  onOpenBlock?: (blockId: string) => void;
+  /** Keep local fields in sync when the parent workout changes, such as after a block page edit. */
+  syncInitial?: boolean;
 }
 
 const EDIT_HINT_KEY = '@pacecue/edit_hint_shown';
 
-export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, autoSave, isPlanWorkout, onAiEdit, sessionMode, onSessionChange, hideName }: Props) {
+export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, autoSave, isPlanWorkout, onAiEdit, sessionMode, onSessionChange, hideName, showSummary, pushBlockEditor, onOpenBlock, syncInitial }: Props) {
   const [name, setName] = useState(initial.name);
   const [blocks, setBlocks] = useState<WorkoutBlock[]>(initial.blocks);
   const [targetDistance, setTargetDistance] = useState(initial.targetDistanceMeters ?? 0);
@@ -121,6 +129,14 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
   }), [initial, name, blocks, targetDistance, category]);
 
   const current = buildCurrent();
+
+  useEffect(() => {
+    if (!syncInitial) return;
+    setName(initial.name);
+    setBlocks(initial.blocks);
+    setTargetDistance(initial.targetDistanceMeters ?? 0);
+    setCategory(initial.category);
+  }, [syncInitial, initial.name, initial.blocks, initial.targetDistanceMeters, initial.category]);
 
   // Auto-save with debounce
   useEffect(() => {
@@ -239,6 +255,10 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
 
   const toggleExpanded = (id: string) => {
     hapticTap();
+    if (pushBlockEditor && onOpenBlock) {
+      onOpenBlock(id);
+      return;
+    }
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setExpandedId((prev) => (prev === id ? null : id));
   };
@@ -247,18 +267,30 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
     hapticTap();
     const seg = createDefaultSegment(type);
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setBlocks((prev) => [...prev, seg]);
-    setExpandedId(seg.id);
+    const nextBlocks = [...blocks, seg];
+    setBlocks(nextBlocks);
     setAddPickerOpen(false);
+    if (pushBlockEditor && onOpenBlock) {
+      onSessionChange?.({ ...buildCurrent(), blocks: nextBlocks });
+      onOpenBlock(seg.id);
+      return;
+    }
+    setExpandedId(seg.id);
   };
 
   const addRepeatGroup = () => {
     hapticTap();
     const rg = createRepeatGroup();
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setBlocks((prev) => [...prev, rg]);
-    setExpandedId(rg.id);
+    const nextBlocks = [...blocks, rg];
+    setBlocks(nextBlocks);
     setAddPickerOpen(false);
+    if (pushBlockEditor && onOpenBlock) {
+      onSessionChange?.({ ...buildCurrent(), blocks: nextBlocks });
+      onOpenBlock(rg.id);
+      return;
+    }
+    setExpandedId(rg.id);
   };
 
   const convertToRepeatGroup = (index: number) => {
@@ -399,6 +431,7 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
       )}
 
       <ScrollView ref={scrollRef} style={styles.scrollView} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        {showSummary && <WorkoutSummary workout={current} />}
         {!hideName && (
           <>
             <Text style={styles.label}>Workout name</Text>
@@ -414,7 +447,7 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
         )}
 
         {/* Blocks */}
-        <View style={[styles.sectionHeader, hideName && styles.sectionHeaderFirst]}>
+        <View style={[styles.sectionHeader, hideName && !showSummary && styles.sectionHeaderFirst]}>
           <Text style={styles.sectionTitle}>{hideName ? 'Workout' : 'Workout Blocks'}</Text>
           {blocks.length > 1 && (
             <View style={styles.reorderHint}>
@@ -432,7 +465,7 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
           scrollRef={scrollRef}
           itemLabel={(b) => (b.blockType === 'segment' ? b.label || defaultSegmentLabel(b.segmentType) : `Repeat ${b.repetitions}×`)}
           renderItem={(block, bi, handle) => {
-            const isOpen = expandedId === block.id;
+            const isOpen = !pushBlockEditor && expandedId === block.id;
             return (
               <View style={[styles.blockCard, isOpen && styles.blockCardOpen]}>
                 {block.blockType === 'segment' ? (
@@ -536,8 +569,8 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
           paceUnit={paceUnit}
         />
 
-        {/* Total */}
-        {(category ?? categorizeWorkout(current)) === 'race' ? (
+        {/* Total — Quick Start keeps this in the top summary instead. */}
+        {!showSummary && ((category ?? categorizeWorkout(current)) === 'race' ? (
           totalWorkoutDistanceMeters(current) != null && (
             <View style={styles.totalRow}>
               <Text style={styles.totalLabel}>Target Distance</Text>
@@ -563,7 +596,7 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
               </View>
             )}
           </>
-        )}
+        ))}
 
         {/* Actions — new workout */}
         {!autoSave && !isPlanWorkout && !sessionMode && (
@@ -858,7 +891,7 @@ function HeartRateTargetPicker({
   );
 }
 
-function SegmentEditor({
+export function SegmentEditor({
   segment,
   onChange,
   paceUnit,
@@ -1152,7 +1185,7 @@ function TargetEditor({
 
 // ── Repeat Group Editor ──────────────────────────────────────────────
 
-function RepeatGroupEditor({
+export function RepeatGroupEditor({
   group,
   onChangeReps,
   onUpdateInner,
@@ -1161,6 +1194,7 @@ function RepeatGroupEditor({
   onMoveInner,
   paceUnit,
   scrollRef,
+  onOpenInner,
 }: {
   group: RepeatGroup;
   onChangeReps: (n: number) => void;
@@ -1170,12 +1204,18 @@ function RepeatGroupEditor({
   onMoveInner: (from: number, to: number) => void;
   paceUnit: PaceUnit;
   scrollRef: React.RefObject<any>;
+  /** When set, tapping an inner segment opens it instead of expanding in place. */
+  onOpenInner?: (segmentId: string) => void;
 }) {
   const [expandedInnerId, setExpandedInnerId] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const toggleInner = (id: string) => {
     hapticTap();
+    if (onOpenInner) {
+      onOpenInner(id);
+      return;
+    }
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setExpandedInnerId((prev) => (prev === id ? null : id));
   };
@@ -1183,8 +1223,12 @@ function RepeatGroupEditor({
   const addInner = (type: SegmentType) => {
     const seg = createDefaultSegment(type);
     onAddInner(seg);
-    setExpandedInnerId(seg.id);
     setPickerOpen(false);
+    if (onOpenInner) {
+      onOpenInner(seg.id);
+      return;
+    }
+    setExpandedInnerId(seg.id);
   };
 
   return (
@@ -1231,7 +1275,7 @@ function RepeatGroupEditor({
               </View>
             );
           }
-          const isOpen = expandedInnerId === inner.id;
+          const isOpen = !onOpenInner && expandedInnerId === inner.id;
           return (
             <View style={rgStyles.innerBlock}>
               <SegmentSummaryRow
