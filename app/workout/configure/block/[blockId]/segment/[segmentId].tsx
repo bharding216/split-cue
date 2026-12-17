@@ -2,7 +2,7 @@
  * Full-page editor for a segment inside a Quick Start repeat group.
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, ActivityIndicator, StyleSheet, TouchableOpacity, Text } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { ScrollView } from 'react-native-gesture-handler';
@@ -36,9 +36,18 @@ export default function ConfigureInnerSegmentScreen() {
   const { workout, latestRef, paceUnit, updateBlock } = useConfigureSession();
   const scrollRef = useRef<ScrollView>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  // Delete pops this screen. The effect below also pops once the segment is
+  // gone, and a second back leaves the block editor as well.
+  const leavingRef = useRef(false);
   const liveWorkout = latestRef.current ?? workout;
   const group = findConfigureBlock(liveWorkout, blockId);
   const inner = group?.blockType === 'repeat' ? findInnerSegment(group, segmentId) : undefined;
+
+  const closeEditor = useCallback(() => {
+    if (leavingRef.current) return;
+    leavingRef.current = true;
+    router.back();
+  }, [router]);
 
   useEffect(() => {
     const current = latestRef.current ?? workout;
@@ -47,9 +56,9 @@ export default function ConfigureInnerSegmentScreen() {
     const currentInner =
       currentGroup?.blockType === 'repeat' ? findInnerSegment(currentGroup, segmentId) : undefined;
     if (!currentGroup || currentGroup.blockType !== 'repeat' || !currentInner) {
-      router.back();
+      closeEditor();
     }
-  }, [workout, blockId, segmentId, latestRef, router]);
+  }, [workout, blockId, segmentId, latestRef, closeEditor]);
 
   const handleDelete = () => {
     if (!blockId || inner == null || group?.blockType !== 'repeat') return;
@@ -61,7 +70,7 @@ export default function ConfigureInnerSegmentScreen() {
       if (blocks.length === 0) return current;
       return { ...current, blocks };
     });
-    router.back();
+    closeEditor();
   };
 
   const title = inner

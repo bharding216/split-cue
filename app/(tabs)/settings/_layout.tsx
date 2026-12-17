@@ -14,7 +14,7 @@ export default function SettingsLayout() {
       }}
     >
       <Stack.Screen name="index" options={{ title: 'Settings' }} />
-      <Stack.Screen name="audio" options={{ title: 'Audio & Cues' }} />
+      <Stack.Screen name="audio" options={{ title: 'Audio Guidance' }} />
       <Stack.Screen name="pace" options={{ title: 'Pace & Distance' }} />
       <Stack.Screen name="heart-rate" options={{ title: 'Heart Rate' }} />
       <Stack.Screen name="heart-rate-zones" options={{ title: 'Heart rate zones' }} />

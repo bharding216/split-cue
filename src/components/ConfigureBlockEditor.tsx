@@ -21,6 +21,8 @@ export function ConfigureBlockEditorScroll({
       style={styles.scroll}
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive"
+      automaticallyAdjustKeyboardInsets
     >
       {children}
     </ScrollView>

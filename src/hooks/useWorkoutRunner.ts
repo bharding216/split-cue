@@ -59,6 +59,7 @@ import {
   intervalProgressCue,
   distanceProgressPhrase,
   distanceSplitCue,
+  timeSplitCue,
   paceCue,
   heartRateCue,
   GPS_OFF_CUE_TEXT,
@@ -319,6 +320,8 @@ export function useWorkoutRunner(
   const lastHrAnnounceMark = useRef(0);
   /** Last announced step for total-distance callouts (meters). */
   const lastDistanceCalloutMark = useRef(0);
+  /** Last announced step for total-time callouts (seconds). */
+  const lastTimeCalloutMark = useRef(0);
   /** Running time in the current interval, excluding pauses. Used when the interval has no duration. */
   const intervalElapsedMsRef = useRef(resumeFrom?.intervalElapsedMs ?? 0);
   const lastRunningTickAtRef = useRef(0);
@@ -336,6 +339,8 @@ export function useWorkoutRunner(
     settings.hrAnnouncementFrequency,
     settings.distanceCalloutEnabled,
     settings.distanceCalloutStep,
+    settings.timeCalloutEnabled,
+    settings.timeCalloutStep,
   ].join(':');
   const cueScheduleKeyRef = useRef(cueScheduleKey);
   if (cueScheduleKeyRef.current !== cueScheduleKey) {
@@ -882,6 +887,21 @@ export function useWorkoutRunner(
                 lastDistanceCalloutMark.current = distMark;
                 const workoutSec = Math.floor(workoutElapsedAt(nowMs) / 1000);
                 phrases.push(distanceSplitCue(distMark * calloutStep, workoutSec, settingsNow.paceUnit));
+              }
+            }
+          }
+
+          // Total-elapsed-time callouts (workout-level, skip during timed intervals with active progress cues)
+          if (settingsNow.timeCalloutEnabled) {
+            const workoutSec = Math.floor(workoutElapsedAt(nowMs) / 1000);
+            const timeStep = settingsNow.timeCalloutStep;
+            const skipForTimedInterval =
+              !isDistanceInterval(ci) && settingsNow.progressCueBasis !== 'distance';
+            if (!skipForTimedInterval) {
+              const timeMark = nextCueMark(workoutSec, timeStep, lastTimeCalloutMark.current);
+              if (timeMark != null) {
+                lastTimeCalloutMark.current = timeMark;
+                phrases.push(timeSplitCue(timeMark * timeStep));
               }
             }
           }

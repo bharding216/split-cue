@@ -78,19 +78,16 @@ function audioDescription(s: AppSettings): string {
 }
 
 function paceDescription(s: AppSettings): string {
-  if (s.paceMode === 'off') return 'GPS off';
-  const window = `${s.paceWindow}s smoothing`;
-  return `GPS ${s.paceMode === 'announce' ? 'announce' : 'record'} \u00b7 ${window}`;
+  if (!s.paceTrackingEnabled) return 'GPS off';
+  return `GPS tracking \u00b7 ${s.paceWindow}s smoothing`;
 }
 
 function hrDescription(s: AppSettings, deviceName: string | null): string {
   const parts: string[] = [];
   if (deviceName) parts.push(deviceName);
-  if (s.hrMode === 'off') {
-    parts.push('Off');
-  } else {
-    parts.push(s.hrMode === 'announce' ? 'Record + Announce' : 'Record only');
-  }
+  else parts.push('No monitor');
+  if (s.hrRecordEnabled) parts.push('Recording');
+  else parts.push('Off');
   return parts.join(' \u00b7 ');
 }
 
@@ -159,8 +156,8 @@ export default function SettingsHubScreen() {
       items: [
         {
           icon: 'volume-high-outline',
-          title: 'Audio & Cues',
-          description: () => audioDescription(settings),
+          title: 'Audio Guidance',
+          description: 'Announcements, alerts, voice & sounds',
           route: '/settings/audio',
         },
         {
@@ -171,7 +168,7 @@ export default function SettingsHubScreen() {
         },
         {
           icon: 'heart-outline',
-          title: 'Heart Rate and Zones',
+          title: 'Heart Rate & Zones',
           description: () => hrDescription(settings, device?.name ?? null),
           route: '/settings/heart-rate',
         },

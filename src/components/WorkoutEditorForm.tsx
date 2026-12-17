@@ -550,28 +550,26 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
               <Ionicons name="add-outline" size={16} color={Colors.accent} />
               <Text style={styles.addBtnText}>Add Block</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.addBtn} onPress={addRepeatGroup}>
-              <Ionicons name="repeat-outline" size={16} color={Colors.accent} />
-              <Text style={styles.addBtnText}>Add Repeat Group</Text>
-            </TouchableOpacity>
           </View>
         )}
 
-        {/* Workout options — target distance + category */}
-        <WorkoutOptions
-          open={optionsOpen}
-          onToggle={() => {
-            hapticTap();
-            LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-            setOptionsOpen((o) => !o);
-          }}
-          targetDistance={targetDistance}
-          onChangeTargetDistance={setTargetDistance}
-          inferredCategory={categorizeWorkout({ ...current, category: undefined })}
-          category={category}
-          onChangeCategory={setCategory}
-          paceUnit={paceUnit}
-        />
+        {/* Workout options — target distance + category (hidden in session/Quick Start mode) */}
+        {!sessionMode && (
+          <WorkoutOptions
+            open={optionsOpen}
+            onToggle={() => {
+              hapticTap();
+              LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+              setOptionsOpen((o) => !o);
+            }}
+            targetDistance={targetDistance}
+            onChangeTargetDistance={setTargetDistance}
+            inferredCategory={categorizeWorkout({ ...current, category: undefined })}
+            category={category}
+            onChangeCategory={setCategory}
+            paceUnit={paceUnit}
+          />
+        )}
 
         {/* Total — Quick Start keeps this in the top summary instead. */}
         {!showSummary && ((category ?? categorizeWorkout(current)) === 'race' ? (

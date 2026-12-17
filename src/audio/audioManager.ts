@@ -27,25 +27,32 @@ import { playClipSequence, stopClips } from './clipPlayer';
 
 let isAudioConfigured = false;
 
-// ── Per-cue ducking ──────────────────────────────────────────────────
-// Instead of keeping duckOthers active for the entire workout, we flip
-// into duckOthers mode right before a cue and flip back to mixWithOthers
-// once the cue finishes.  A debounced timer handles the "unduck" so that
-// rapid-fire cues (e.g. countdown 3-2-1 → interval start) stay ducked
-// without a gap.
+// ── Per-cue audio interruption ───────────────────────────────────────
+// Before each cue we switch the audio session to either 'duckOthers'
+// (lower volume) or 'doNotMix' (pause competing audio), then switch
+// back to 'mixWithOthers' once the cue finishes. A debounced timer
+// handles the restore so rapid-fire cues (e.g. countdown 3-2-1 →
+// interval start) stay interrupted without a gap.
 
-let duckingEnabled = false;
-let unduckTimer: ReturnType<typeof setTimeout> | null = null;
+import type { AudioInterruptionMode } from '../workout/workoutTypes';
 
-/** Store whether the user wants other audio ducked during cues. */
-export function setDuckingEnabled(enabled: boolean): void {
-  duckingEnabled = enabled;
-  if (!enabled) {
-    if (unduckTimer) {
-      clearTimeout(unduckTimer);
-      unduckTimer = null;
+/** Current user preference for how cues interact with other audio. */
+let interruptionPref: AudioInterruptionMode = 'duck';
+let restoreTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Set how SplitCue handles competing audio during cues.
+ * - 'mix': No interference.
+ * - 'duck': Lower volume during cues.
+ * - 'pause': Pause other audio during cues, resume after.
+ */
+export function setAudioInterruptionMode(mode: AudioInterruptionMode): void {
+  interruptionPref = mode;
+  if (mode === 'mix') {
+    if (restoreTimer) {
+      clearTimeout(restoreTimer);
+      restoreTimer = null;
     }
-    // Immediately restore mix mode when the user disables the setting
     setAudioModeAsync({
       playsInSilentMode: true,
       shouldPlayInBackground: true,
@@ -54,35 +61,40 @@ export function setDuckingEnabled(enabled: boolean): void {
   }
 }
 
-/** Temporarily switch to duckOthers mode before playing a cue. */
-async function activateDucking(): Promise<void> {
-  if (!duckingEnabled) return;
-  // Cancel any pending unduck — a new cue is about to play
-  if (unduckTimer) {
-    clearTimeout(unduckTimer);
-    unduckTimer = null;
+/** @deprecated Use setAudioInterruptionMode instead. */
+export function setDuckingEnabled(enabled: boolean): void {
+  setAudioInterruptionMode(enabled ? 'duck' : 'mix');
+}
+
+/** Temporarily interrupt other audio before playing a cue. */
+async function activateInterruption(): Promise<void> {
+  if (interruptionPref === 'mix') return;
+  if (restoreTimer) {
+    clearTimeout(restoreTimer);
+    restoreTimer = null;
   }
+  const mode = interruptionPref === 'pause' ? 'doNotMix' : 'duckOthers';
   try {
     await setAudioModeAsync({
       playsInSilentMode: true,
       shouldPlayInBackground: true,
-      interruptionMode: 'duckOthers',
+      interruptionMode: mode,
     });
   } catch (e) {
-    console.warn('Failed to activate ducking:', e);
+    console.warn('Failed to activate audio interruption:', e);
   }
 }
 
 /**
  * Schedule a return to mixWithOthers after a cue finishes.
  * The delay gives a brief buffer so back-to-back cues don't cause
- * rapid duck/unduck flicker.
+ * rapid interrupt/restore flicker.
  */
-function scheduleUnduck(delayMs = 500): void {
-  if (!duckingEnabled) return;
-  if (unduckTimer) clearTimeout(unduckTimer);
-  unduckTimer = setTimeout(async () => {
-    unduckTimer = null;
+function scheduleRestore(delayMs = 500): void {
+  if (interruptionPref === 'mix') return;
+  if (restoreTimer) clearTimeout(restoreTimer);
+  restoreTimer = setTimeout(async () => {
+    restoreTimer = null;
     try {
       await setAudioModeAsync({
         playsInSilentMode: true,
@@ -90,7 +102,7 @@ function scheduleUnduck(delayMs = 500): void {
         interruptionMode: 'mixWithOthers',
       });
     } catch (e) {
-      console.warn('Failed to deactivate ducking:', e);
+      console.warn('Failed to restore audio mode:', e);
     }
   }, delayMs);
 }
@@ -315,7 +327,7 @@ function stopActiveUtterance(): void {
 function startUtterance(u: Utterance): void {
   stopActiveUtterance();
   if (u.priority === 'routine' && Date.now() - u.requestedAt > STALE_ROUTINE_MS) {
-    scheduleUnduck();
+    scheduleRestore();
     return;
   }
 
@@ -328,12 +340,12 @@ function startUtterance(u: Utterance): void {
     const next = pendingUtterance;
     pendingUtterance = null;
     if (next) startUtterance(next);
-    else scheduleUnduck();
+    else scheduleRestore();
   };
 
-  // Activate ducking right before speaking — cancels any pending unduck
-  // so rapid-fire announcements stay ducked without gaps.
-  activateDucking();
+  // Activate interruption right before speaking — cancels any pending
+  // restore so rapid-fire announcements stay interrupted without gaps.
+  activateInterruption();
 
   if (premiumVoiceId) {
     const sources = u.clips.map((clip) => getClipSource(premiumVoiceId!, clip));
@@ -429,8 +441,8 @@ export async function playCue(
 ): Promise<void> {
   if (mode === 'silent') return;
 
-  // Activate ducking before any audio plays
-  await activateDucking();
+  // Activate interruption before any audio plays
+  await activateInterruption();
 
   // Beeps
   if (mode === 'beeps' || mode === 'both') {
@@ -461,10 +473,10 @@ export async function playCue(
     }, 300);
   }
 
-  // Schedule a fallback unduck.  If announceInterval or the beeps-only
+  // Schedule a fallback restore.  If announceInterval or the beeps-only
   // warning above calls speak(), speak() will cancel this timer and
-  // schedule its own tighter unduck via onDone/onStopped/onError.
+  // schedule its own tighter restore via onDone/onStopped/onError.
   // The fallback covers pure-beep cues and edge-cases where no speech
   // fires (e.g. countdown).
-  scheduleUnduck(willSpeak || (mode === 'beeps' && cue === 'warning') ? 2000 : 500);
+  scheduleRestore(willSpeak || (mode === 'beeps' && cue === 'warning') ? 2000 : 500);
 }

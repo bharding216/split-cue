@@ -48,15 +48,24 @@ export default function ConfigureBlockScreen() {
   } = useConfigureSession();
   const scrollRef = useRef<ScrollView>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  // Delete and ungroup both pop this screen. The effect below also pops once
+  // the block is gone, and a second back dismisses the Quick Start sheet.
+  const leavingRef = useRef(false);
   const liveWorkout = latestRef.current ?? workout;
   const block = findConfigureBlock(liveWorkout, blockId);
+
+  const closeEditor = useCallback(() => {
+    if (leavingRef.current) return;
+    leavingRef.current = true;
+    router.back();
+  }, [router]);
 
   useEffect(() => {
     const current = latestRef.current ?? workout;
     if (current && blockId && !findConfigureBlock(current, blockId)) {
-      router.back();
+      closeEditor();
     }
-  }, [workout, blockId, latestRef, router]);
+  }, [workout, blockId, latestRef, closeEditor]);
 
   const openInner = useCallback((segmentId: string) => {
     if (!blockId) return;
@@ -75,7 +84,7 @@ export default function ConfigureBlockScreen() {
     if (!blockId) return;
     hapticTap();
     removeBlock(blockId);
-    router.back();
+    closeEditor();
   };
 
   const handleConvert = () => {
@@ -97,7 +106,7 @@ export default function ConfigureBlockScreen() {
     if (!blockId) return;
     hapticTap();
     ungroupRepeat(blockId);
-    router.back();
+    closeEditor();
   };
 
   const title =

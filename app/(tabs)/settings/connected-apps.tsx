@@ -134,8 +134,8 @@ export default function ConnectedAppsScreen() {
                 <Text style={styles.status}>Connected</Text>
                 <Text style={styles.scopes}>
                   {chatGpt.connection?.scopes.includes('workouts:write')
-                    ? 'Can view workouts and create new ones'
-                    : 'Can view your completed workouts and create new ones'}
+                    ? 'Let ChatGPT view, analyze, and create new workouts'
+                    : 'Can view, analyze, and create new workouts'}
                 </Text>
               </View>
             ) : (

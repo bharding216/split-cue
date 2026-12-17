@@ -294,7 +294,16 @@ export interface CompletedWorkout {
 
 export type AudioCueMode = 'voice' | 'beeps' | 'both' | 'silent';
 export type TimeRemainingInterval = 0 | 15 | 30 | 45 | 60 | 120;
+/** Step for total-elapsed-time callouts (seconds). */
+export type TimeCalloutStep = 60 | 120 | 300 | 600;
 export type VoiceEngine = 'device' | 'premium';
+/**
+ * How SplitCue handles competing audio (music, podcasts) during cues.
+ * - 'mix': No interference — cues play alongside other audio.
+ * - 'duck': Lower the volume of other audio during cues.
+ * - 'pause': Pause other audio during cues, resume when the cue finishes.
+ */
+export type AudioInterruptionMode = 'mix' | 'duck' | 'pause';
 
 import type {
   CueDistancePreset,
@@ -319,29 +328,48 @@ export interface AppSettings {
   voiceIdentifier: string | null;
   voiceEngine: VoiceEngine;
   premiumVoiceId: string;
+  /** How competing audio is handled during cues. */
+  audioInterruptionMode: AudioInterruptionMode;
+  /** @deprecated Use audioInterruptionMode instead. Kept for migration. */
   duckOtherAudio: boolean;
-  /** @deprecated Use paceMode instead. Kept for backward compat during migration. */
+
+  // ── Tracking (what SplitCue measures) ──
+  /** Whether GPS pace/distance tracking is on. */
   paceTrackingEnabled: boolean;
+  paceWindow: PaceWindowSize;
+  paceUnit: PaceUnit;
+  /** Whether heart rate recording is on. */
+  hrRecordEnabled: boolean;
+
+  // ── Audio guidance (what SplitCue communicates) ──
+  /** Whether to play transition cues between segments. */
+  transitionCueEnabled: boolean;
+  /** Whether pace is announced during runs (requires GPS tracking). */
+  paceAnnounceEnabled: boolean;
   paceCueFrequency: PaceCueFrequency;
   paceCueBasis: ProgressCueBasis;
   paceCueDistance: CueDistancePreset;
-  paceWindow: PaceWindowSize;
-  paceUnit: PaceUnit;
   paceCueOnlyWithTarget: boolean;
-  stravaAutoUpload: boolean;
-  splitDistance: SplitDistancePreset;
-  /** Pace data stream: off, record only, or record and announce. */
-  paceMode: DataMode;
-  /** Heart rate data stream: off, record only, or record and announce. */
-  hrMode: DataMode;
-  /** How often to announce heart rate when hrMode is 'announce' (seconds). */
+  /** Whether heart rate is announced during runs (requires HR recording). */
+  hrAnnounceEnabled: boolean;
   hrAnnouncementFrequency: HrAnnouncementFrequency;
-  /** Voice format for heart rate announcements: 'short' ("Heart rate 142") or 'long' ("Heart rate 142 beats per minute"). */
   hrAnnouncementFormat: HrAnnouncementFormat;
   /** Announce total distance covered at regular intervals during any run. */
   distanceCalloutEnabled: boolean;
-  /** Distance step for total-distance callouts. */
   distanceCalloutStep: CueDistancePreset;
+  /** Announce total elapsed time at regular intervals during any run. */
+  timeCalloutEnabled: boolean;
+  timeCalloutStep: TimeCalloutStep;
+
+  // ── Target alerts ──
+  /** Whether pace target alerts are enabled during workouts. */
+  paceAlertEnabled: boolean;
+  /** Whether heart rate target alerts are enabled during workouts. */
+  hrAlertEnabled: boolean;
+
+  // ── Other ──
+  stravaAutoUpload: boolean;
+  splitDistance: SplitDistancePreset;
   /**
    * Which distance algorithm drives cumulative distance, interval transitions,
    * and saved workout distance.
@@ -349,9 +377,14 @@ export interface AppSettings {
    * - 'positional': Accuracy-aware positional Haversine odometer (candidate).
    * - 'shadow': Production is authoritative; positional runs in parallel and
    *   stores lightweight diagnostics for comparison.
-   * Added in 1.14.0.
    */
   distanceAlgorithm: DistanceAlgorithm;
+
+  // ── Derived / legacy (set by normalizeSettings, do not write directly) ──
+  /** @deprecated Derived from paceTrackingEnabled + paceAnnounceEnabled. */
+  paceMode: DataMode;
+  /** @deprecated Derived from hrRecordEnabled + hrAnnounceEnabled. */
+  hrMode: DataMode;
 }
 
 export type DistanceAlgorithm = 'speed' | 'positional' | 'shadow';
@@ -367,23 +400,37 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voiceIdentifier: null,
   voiceEngine: 'premium',
   premiumVoiceId: DEFAULT_PREMIUM_VOICE_ID,
+  audioInterruptionMode: 'duck',
   duckOtherAudio: true,
+  // Tracking
   paceTrackingEnabled: true,
+  paceWindow: 30,
+  paceUnit: 'minPerMile',
+  hrRecordEnabled: true,
+  // Audio guidance
+  transitionCueEnabled: true,
+  paceAnnounceEnabled: true,
   paceCueFrequency: 30,
   paceCueBasis: 'auto',
   paceCueDistance: 'half',
-  paceWindow: 30,
-  paceUnit: 'minPerMile',
   paceCueOnlyWithTarget: false,
-  stravaAutoUpload: false,
-  splitDistance: 'full',
-  paceMode: 'announce',
-  hrMode: 'record',
+  hrAnnounceEnabled: false,
   hrAnnouncementFrequency: 60,
   hrAnnouncementFormat: 'long',
   distanceCalloutEnabled: false,
   distanceCalloutStep: 'full',
+  timeCalloutEnabled: false,
+  timeCalloutStep: 300,
+  // Target alerts
+  paceAlertEnabled: true,
+  hrAlertEnabled: true,
+  // Other
+  stravaAutoUpload: false,
+  splitDistance: 'full',
   distanceAlgorithm: 'speed',
+  // Derived (set by normalizeSettings)
+  paceMode: 'announce',
+  hrMode: 'record',
 };
 
 // ── Segment helpers ──────────────────────────────────────────────────
