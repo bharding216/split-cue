@@ -30,7 +30,7 @@ function parseAuthParams(url: URL): AuthParams {
     state: url.searchParams.get('state') ?? '',
     code_challenge: url.searchParams.get('code_challenge') ?? '',
     code_challenge_method: url.searchParams.get('code_challenge_method') ?? 'S256',
-    scope: url.searchParams.get('scope') ?? 'workouts:read',
+    scope: url.searchParams.get('scope') ?? 'workouts:read workouts:write',
     resource: url.searchParams.get('resource') ?? '',
     response_type: url.searchParams.get('response_type') ?? 'code',
   };

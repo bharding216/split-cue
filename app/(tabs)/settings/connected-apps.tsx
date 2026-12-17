@@ -25,12 +25,14 @@ import { Colors, Spacing, FontSize, BorderRadius } from '../../../src/constants/
 import { hapticTap } from '../../../src/audio/haptics';
 import { useLargeText } from '../../../src/hooks/useLargeText';
 import { useChatGpt } from '../../../src/chatgpt/useChatGpt';
+import { ChatGptSetupSheet } from '../../../src/components/ChatGptSetupSheet';
 
 export default function ConnectedAppsScreen() {
   const large = useLargeText();
   const strava = useStrava();
   const chatGpt = useChatGpt();
   const [autoUpload, setAutoUpload] = useState(false);
+  const [setupSheetVisible, setSetupSheetVisible] = useState(false);
 
   useEffect(() => {
     const refresh = () => {
@@ -177,17 +179,22 @@ export default function ConnectedAppsScreen() {
             style={styles.chatGptConnectBtn}
             onPress={() => {
               hapticTap();
-              chatGpt.openSetupGuide();
+              setSetupSheetVisible(true);
             }}
             activeOpacity={0.8}
             accessibilityRole="button"
-            accessibilityLabel="Learn how to connect ChatGPT"
+            accessibilityLabel="Set up ChatGPT connection"
           >
-            <Text style={styles.chatGptConnectText}>How to connect</Text>
-            <Ionicons name="open-outline" size={16} color={Colors.white} />
+            <Text style={styles.chatGptConnectText}>Set up</Text>
+            <Ionicons name="arrow-forward" size={16} color={Colors.white} />
           </TouchableOpacity>
         ) : null}
       </View>
+
+      <ChatGptSetupSheet
+        visible={setupSheetVisible}
+        onClose={() => setSetupSheetVisible(false)}
+      />
     </ScrollView>
   );
 }

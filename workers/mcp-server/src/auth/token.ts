@@ -114,7 +114,7 @@ async function handleAuthorizationCode(params: URLSearchParams, env: Env): Promi
   }
 
   // Issue tokens
-  const scopes = (codeData.scope || 'workouts:read').split(' ').filter(Boolean);
+  const scopes = (codeData.scope || 'workouts:read workouts:write').split(' ').filter(Boolean);
   const accessToken = await signAccessToken(codeData.user_id, env.MCP_ORIGIN, scopes, env.JWT_SIGNING_SECRET);
   const refreshToken = generateToken(48);
   const refreshHash = await sha256Hex(refreshToken);
