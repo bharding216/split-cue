@@ -111,7 +111,7 @@ export default function ConfigureWorkoutScreen() {
     if (meta.quickStartType) {
       saveQuickStartDefault(meta.quickStartType, w).catch(() => {});
     }
-    router.push(`/workout/run/${named.id}`);
+    router.replace(`/workout/run/${named.id}?autoStart=1`);
   }, [workout, meta, router, latestRef]);
 
   const saveAsNew = useCallback(async (w: WorkoutDefinition, isCopy: boolean) => {

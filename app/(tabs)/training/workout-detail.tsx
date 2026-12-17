@@ -98,7 +98,7 @@ export default function WorkoutDetailScreen() {
       updatedAt: Date.now(),
     };
     setTempWorkout(workout, { source: planWorkoutSource(ownerPlan), planWorkoutId: planWorkout.id });
-    router.push(`/workout/run/${workout.id}`);
+    router.push(`/workout/run/${workout.id}?autoStart=1`);
   }, [workoutData, planWorkout, ownerPlan, router]);
 
   const handleEdit = useCallback(() => {

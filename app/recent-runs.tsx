@@ -80,7 +80,7 @@ export default function RecentRunsScreen() {
     hapticTap();
     const draft = { ...run.configuration!, id: generateId(), updatedAt: Date.now() };
     setTempWorkout(draft, { source: 'recent_repeat', templateId: run.templateId });
-    router.push(`/workout/run/${draft.id}` as any);
+    router.push(`/workout/run/${draft.id}?autoStart=1` as any);
   };
 
   if (loading) {

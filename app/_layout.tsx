@@ -492,7 +492,7 @@ function RootLayoutInner() {
         onRun={async (workout) => {
           setIncomingShare(null);
           await saveImportedWorkout(workout, 'run_now');
-          router.push(`/workout/run/${workout.id}`);
+          router.push(`/workout/run/${workout.id}?autoStart=1`);
         }}
         onSave={async (workout) => {
           setIncomingShare(null);

@@ -145,9 +145,9 @@ export default function HistoryScreen() {
     if (item.configuration) {
       const draft = { ...item.configuration, id: generateId(), updatedAt: Date.now() };
       setTempWorkout(draft, { source: 'history_repeat', templateId: item.templateId });
-      router.push(`/workout/run/${draft.id}`);
+      router.push(`/workout/run/${draft.id}?autoStart=1`);
     } else {
-      router.push(`/workout/run/${item.workoutId}`);
+      router.push(`/workout/run/${item.workoutId}?autoStart=1`);
     }
   }, [router]);
 

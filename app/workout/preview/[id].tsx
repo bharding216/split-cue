@@ -157,7 +157,7 @@ export default function WorkoutPreviewScreen() {
     if (!workout) return;
     track('workout_started', { workout_id: workout.id, source: 'preview' });
     markWorkoutUsed(workout.id);
-    router.push(`/workout/run/${workout.id}`);
+    router.push(`/workout/run/${workout.id}?autoStart=1`);
   }, [workout, router]);
 
   const handleEdit = useCallback(() => {

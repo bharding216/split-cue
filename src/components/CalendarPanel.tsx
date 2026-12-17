@@ -227,7 +227,7 @@ export function CalendarPanel({ isActive }: CalendarPanelProps) {
     });
     setTempWorkout(workout, { source: fromReminder ? 'reminder' : planWorkoutSource(ownerPlan), planWorkoutId });
     if (planWorkoutId && highlight?.id === planWorkoutId) setHighlight(null);
-    router.push(`/workout/run/${workout.id}`);
+    router.push(`/workout/run/${workout.id}?autoStart=1`);
   }, [router, planWorkouts, plans, highlight, selectedDate]);
 
   const handleRemoveWorkout = useCallback(async (workoutId: string) => {
@@ -284,15 +284,14 @@ export function CalendarPanel({ isActive }: CalendarPanelProps) {
       workout_name: run.workoutName,
       date: selectedDate,
     });
-    // Navigate to the preview screen so the athlete can review before starting.
     if (run.templateId) {
-      router.push(`/workout/preview/${run.templateId}` as any);
+      router.push(`/workout/run/${run.templateId}?autoStart=1` as any);
     } else if (run.configuration) {
       const draft = { ...run.configuration, id: generateId(), updatedAt: Date.now() };
       setTempWorkout(draft, { source: 'history_repeat', templateId: run.templateId });
       router.push({ pathname: '/workout/configure' as any, params: { id: draft.id } });
     } else {
-      router.push(`/workout/preview/${run.workoutId}` as any);
+      router.push(`/workout/run/${run.workoutId}?autoStart=1` as any);
     }
   }, [router, selectedDate]);
 

@@ -9,15 +9,16 @@
  * Also exports `WorkoutActionMenu` as an alias for backward compat.
  */
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   Alert,
-  BackHandler,
+  Modal,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -112,20 +113,20 @@ export function WorkoutActionSheet({
   onClose,
 }: WorkoutActionSheetProps) {
   const unit = useUnits();
+  const insets = useSafeAreaInsets();
   const progress = useSharedValue(0);
+  const [modalVisible, setModalVisible] = useState(false);
 
   useEffect(() => {
-    progress.value = withTiming(visible ? 1 : 0, TIMING);
+    if (visible) {
+      setModalVisible(true);
+      progress.value = withTiming(1, TIMING);
+    } else {
+      progress.value = withTiming(0, TIMING);
+      const timer = setTimeout(() => setModalVisible(false), TIMING.duration);
+      return () => clearTimeout(timer);
+    }
   }, [visible, progress]);
-
-  useEffect(() => {
-    if (!visible) return;
-    const handler = BackHandler.addEventListener('hardwareBackPress', () => {
-      onClose();
-      return true;
-    });
-    return () => handler.remove();
-  }, [visible, onClose]);
 
   const overlayStyle = useAnimatedStyle(() => ({
     opacity: progress.value * 0.55,
@@ -137,7 +138,7 @@ export function WorkoutActionSheet({
     opacity: progress.value,
   }));
 
-  if (!workout && !visible) return null;
+  if (!workout && !visible && !modalVisible) return null;
   const w = workout;
 
   const handleAction = (action: WorkoutAction) => {
@@ -167,79 +168,81 @@ export function WorkoutActionSheet({
   const subtitle = w ? formatMenuSubtitle(w, unit) : '';
 
   return (
-    <View style={styles.overlay} pointerEvents={visible ? 'auto' : 'none'}>
-      <Animated.View style={[styles.backdrop, overlayStyle]}>
-        <TouchableOpacity
-          style={StyleSheet.absoluteFill}
-          onPress={onClose}
-          activeOpacity={1}
-          accessibilityLabel="Close"
-        />
-      </Animated.View>
-
-      <Animated.View style={[styles.sheetContainer, sheetStyle]}>
-        {/* Main group: header + actions */}
-        <View style={styles.cardGroup}>
-          {w && (
-            <View style={styles.header}>
-              <Text style={styles.headerTitle} numberOfLines={1}>
-                {w.name}
-              </Text>
-              {subtitle ? (
-                <Text style={styles.headerSubtitle}>{subtitle}</Text>
-              ) : null}
-            </View>
-          )}
-
-          {MAIN_ACTIONS.map((action, index) => (
-            <React.Fragment key={action.key}>
-              <View style={styles.separator} />
-              <TouchableOpacity
-                style={styles.actionRow}
-                onPress={() => handleAction(action.key)}
-                activeOpacity={0.6}
-                accessibilityRole="button"
-                accessibilityLabel={action.label}
-              >
-                <Ionicons name={action.icon} size={22} color={action.color} />
-                <Text style={[styles.actionLabel, { color: action.color }]}>
-                  {action.label}
-                </Text>
-              </TouchableOpacity>
-            </React.Fragment>
-          ))}
-        </View>
-
-        {/* Destructive group: Delete */}
-        <View style={styles.cardGroup}>
+    <Modal visible={modalVisible} transparent animationType="none" onRequestClose={onClose}>
+      <View style={styles.overlay}>
+        <Animated.View style={[styles.backdrop, overlayStyle]}>
           <TouchableOpacity
-            style={styles.actionRow}
-            onPress={() => handleAction('delete')}
-            activeOpacity={0.6}
-            accessibilityRole="button"
-            accessibilityLabel="Delete workout"
-          >
-            <Ionicons name="trash-outline" size={22} color={Colors.danger} />
-            <Text style={[styles.actionLabel, styles.destructiveLabel]}>
-              Delete workout
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Cancel group */}
-        <View style={styles.cardGroup}>
-          <TouchableOpacity
-            style={styles.cancelRow}
+            style={StyleSheet.absoluteFill}
             onPress={onClose}
-            activeOpacity={0.6}
-            accessibilityRole="button"
-            accessibilityLabel="Cancel"
-          >
-            <Text style={styles.cancelLabel}>Cancel</Text>
-          </TouchableOpacity>
-        </View>
-      </Animated.View>
-    </View>
+            activeOpacity={1}
+            accessibilityLabel="Close"
+          />
+        </Animated.View>
+
+        <Animated.View style={[styles.sheetContainer, { paddingBottom: insets.bottom + Spacing.sm }, sheetStyle]}>
+          {/* Main group: header + actions */}
+          <View style={styles.cardGroup}>
+            {w && (
+              <View style={styles.header}>
+                <Text style={styles.headerTitle} numberOfLines={1}>
+                  {w.name}
+                </Text>
+                {subtitle ? (
+                  <Text style={styles.headerSubtitle}>{subtitle}</Text>
+                ) : null}
+              </View>
+            )}
+
+            {MAIN_ACTIONS.map((action, index) => (
+              <React.Fragment key={action.key}>
+                <View style={styles.separator} />
+                <TouchableOpacity
+                  style={styles.actionRow}
+                  onPress={() => handleAction(action.key)}
+                  activeOpacity={0.6}
+                  accessibilityRole="button"
+                  accessibilityLabel={action.label}
+                >
+                  <Ionicons name={action.icon} size={22} color={action.color} />
+                  <Text style={[styles.actionLabel, { color: action.color }]}>
+                    {action.label}
+                  </Text>
+                </TouchableOpacity>
+              </React.Fragment>
+            ))}
+          </View>
+
+          {/* Destructive group: Delete */}
+          <View style={styles.cardGroup}>
+            <TouchableOpacity
+              style={styles.actionRow}
+              onPress={() => handleAction('delete')}
+              activeOpacity={0.6}
+              accessibilityRole="button"
+              accessibilityLabel="Delete workout"
+            >
+              <Ionicons name="trash-outline" size={22} color={Colors.danger} />
+              <Text style={[styles.actionLabel, styles.destructiveLabel]}>
+                Delete workout
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Cancel group */}
+          <View style={styles.cardGroup}>
+            <TouchableOpacity
+              style={styles.cancelRow}
+              onPress={onClose}
+              activeOpacity={0.6}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel"
+            >
+              <Text style={styles.cancelLabel}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </Animated.View>
+      </View>
+    </Modal>
   );
 }
 
@@ -248,13 +251,8 @@ export const WorkoutActionMenu = WorkoutActionSheet;
 
 const styles = StyleSheet.create({
   overlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
+    flex: 1,
     justifyContent: 'flex-end',
-    zIndex: 100,
   },
   backdrop: {
     position: 'absolute',
@@ -266,7 +264,6 @@ const styles = StyleSheet.create({
   },
   sheetContainer: {
     paddingHorizontal: Spacing.sm + 2,
-    paddingBottom: Spacing.xxl,
     gap: Spacing.sm,
   },
 

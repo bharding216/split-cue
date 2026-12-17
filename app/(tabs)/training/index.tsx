@@ -214,7 +214,7 @@ export default function WorkoutsHubScreen() {
         case 'start':
           track('workout_started', { workout_id: workout.id, source: 'library_menu' });
           markWorkoutUsed(workout.id);
-          router.push(`/workout/run/${workout.id}`);
+          router.push(`/workout/run/${workout.id}?autoStart=1`);
           break;
         case 'edit':
           router.push({ pathname: '/workout/configure' as any, params: { id: workout.id } });

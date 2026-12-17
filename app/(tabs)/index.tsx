@@ -184,7 +184,7 @@ export default function HomeScreen() {
     track('home_free_run_tapped');
     const draft = quickStartFactory('free_run');
     setTempWorkout(draft, { source: 'quick_start' });
-    router.push(`/workout/run/${draft.id}` as any);
+    router.push(`/workout/run/${draft.id}?autoStart=1` as any);
   };
 
   const openQuickStart = (type: QuickStartType) => {
@@ -209,7 +209,7 @@ export default function HomeScreen() {
     hapticTap();
     const draft = { ...run.configuration!, id: generateId(), updatedAt: Date.now() };
     setTempWorkout(draft, { source: 'recent_repeat', templateId: run.templateId });
-    router.push(`/workout/run/${draft.id}`);
+    router.push(`/workout/run/${draft.id}?autoStart=1` as any);
   };
 
   if (loading) {

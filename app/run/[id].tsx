@@ -577,13 +577,13 @@ export default function RunDetailsScreen() {
             style={[styles.actionBtn, large && styles.actionBtnLarge]}
             onPress={() => {
               if (run.templateId) {
-                router.push(`/workout/preview/${run.templateId}` as any);
+                router.push(`/workout/run/${run.templateId}?autoStart=1` as any);
               } else if (run.configuration) {
                 const draft = { ...run.configuration, id: generateId(), updatedAt: Date.now() };
                 setTempWorkout(draft, { source: 'history_repeat', templateId: run.templateId });
                 router.push({ pathname: '/workout/configure' as any, params: { id: draft.id } });
               } else {
-                router.push(`/workout/preview/${run.workoutId}` as any);
+                router.push(`/workout/run/${run.workoutId}?autoStart=1` as any);
               }
             }}
             activeOpacity={0.7}
