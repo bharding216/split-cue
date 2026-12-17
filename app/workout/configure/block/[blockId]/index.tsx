@@ -80,6 +80,18 @@ export default function ConfigureBlockScreen() {
     } as any);
   }, [router, blockId, search.id, search.quickStart]);
 
+  const openAudio = useCallback(() => {
+    if (!blockId) return;
+    router.push({
+      pathname: '/workout/configure/block/[blockId]/audio',
+      params: {
+        blockId,
+        ...(search.id ? { id: search.id } : {}),
+        ...(search.quickStart ? { quickStart: search.quickStart } : {}),
+      },
+    } as any);
+  }, [router, blockId, search.id, search.quickStart]);
+
   const handleDelete = () => {
     if (!blockId) return;
     hapticTap();
@@ -172,6 +184,7 @@ export default function ConfigureBlockScreen() {
             segment={block}
             onChange={(updated) => updateBlock(block.id, () => updated)}
             paceUnit={paceUnit}
+            onOpenAudio={openAudio}
           />
         ) : (
           <RepeatGroupEditor

@@ -17,6 +17,7 @@ import {
   Platform,
 } from 'react-native';
 import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handler';
+import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Reanimated, { runOnJS, useSharedValue, useAnimatedStyle } from 'react-native-reanimated';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
@@ -60,6 +61,7 @@ import {
 } from '../constants/theme';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { hapticTap } from '../audio/haptics';
+import { segmentAudioSummary, overrideCount } from '../audio/segmentAudioResolver';
 import { useLargeText, useScaledSize } from '../hooks/useLargeText';
 import { DraggableList } from './DraggableList';
 import { WorkoutSummary } from './WorkoutSummary';
@@ -105,6 +107,7 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
   const isFirstRender = useRef(true);
   const initialSnapshot = useRef(initial);
   const scrollRef = useRef<ScrollView>(null);
+  const lastSwipeTimeRef = useRef(0);
 
   const effectiveAutoSave = autoSave && !isPlanWorkout;
 
@@ -258,6 +261,7 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
   }, []);
 
   const toggleExpanded = (id: string) => {
+    if (Date.now() - lastSwipeTimeRef.current < 400) return;
     hapticTap();
     if (pushBlockEditor && onOpenBlock) {
       onOpenBlock(id);
@@ -470,7 +474,7 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
           itemLabel={(b) => (b.blockType === 'segment' ? b.label || defaultSegmentLabel(b.segmentType) : `Repeat ${b.repetitions}×`)}
           renderItem={(block, bi, handle) => {
             const isOpen = !pushBlockEditor && expandedId === block.id;
-            return (
+            const blockCard = (
               <View style={[styles.blockCard, isOpen && styles.blockCardOpen]}>
                 {block.blockType === 'segment' ? (
                   <SegmentSummaryRow
@@ -534,6 +538,23 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
                   </View>
                 )}
               </View>
+            );
+
+            if (isOpen) return blockCard;
+
+            return (
+              <ReanimatedSwipeable
+                friction={2}
+                rightThreshold={40}
+                renderRightActions={() => (
+                  <SwipeDeleteAction onPress={() => removeBlock(bi)} />
+                )}
+                overshootRight={false}
+                containerStyle={styles.swipeableContainer}
+                onSwipeableWillOpen={() => { lastSwipeTimeRef.current = Date.now(); }}
+              >
+                {blockCard}
+              </ReanimatedSwipeable>
             );
           }}
         />
@@ -708,6 +729,20 @@ function summarizeSegment(seg: Segment, paceUnit: PaceUnit): string {
   if (seg.intensity) parts.push(intensityLabel(seg.intensity));
   if (seg.effort != null && seg.effort !== intensityToEffort(seg.intensity)) parts.push(`Effort ${seg.effort}/10`);
   return parts.join(' · ');
+}
+
+function SwipeDeleteAction({ onPress }: { onPress: () => void }) {
+  return (
+    <TouchableOpacity
+      activeOpacity={0.7}
+      onPress={onPress}
+      style={sumStyles.swipeDelete}
+      accessibilityRole="button"
+      accessibilityLabel="Delete block"
+    >
+      <Ionicons name="trash-outline" size={22} color={Colors.white} />
+    </TouchableOpacity>
+  );
 }
 
 function SegmentSummaryRow({
@@ -1579,10 +1614,12 @@ export function SegmentEditor({
   segment,
   onChange,
   paceUnit,
+  onOpenAudio,
 }: {
   segment: Segment;
   onChange: (s: Segment) => void;
   paceUnit: PaceUnit;
+  onOpenAudio?: () => void;
 }) {
   const [typePickerOpen, setTypePickerOpen] = useState(false);
   const [intensityMode, setIntensityMode] = useState<IntensityMode>(getIntensityMode(segment));
@@ -1807,6 +1844,27 @@ export function SegmentEditor({
           onChange={(partial) => update(partial)}
         />
       )}
+
+      {/* ── Audio Guidance ── */}
+      {onOpenAudio && (
+        <>
+          <Text style={[segStyles.sectionLabel, { marginTop: Spacing.lg }]}>Guidance</Text>
+          <TouchableOpacity
+            style={segStyles.audioGuidanceRow}
+            onPress={() => { hapticTap(); onOpenAudio(); }}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="Audio guidance settings"
+          >
+            <Ionicons name="volume-medium-outline" size={20} color={Colors.textSecondary} />
+            <View style={{ flex: 1 }}>
+              <Text style={segStyles.audioGuidanceTitle}>Audio Guidance</Text>
+              <Text style={segStyles.audioGuidanceSub}>{segmentAudioSummary(segment.audioOverrides)}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />
+          </TouchableOpacity>
+        </>
+      )}
     </View>
   );
 }
@@ -1877,8 +1935,10 @@ export function RepeatGroupEditor({
 }) {
   const [expandedInnerId, setExpandedInnerId] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const innerSwipeTimeRef = useRef(0);
 
   const toggleInner = (id: string) => {
+    if (Date.now() - innerSwipeTimeRef.current < 400) return;
     hapticTap();
     if (onOpenInner) {
       onOpenInner(id);
@@ -1944,7 +2004,7 @@ export function RepeatGroupEditor({
             );
           }
           const isOpen = !onOpenInner && expandedInnerId === inner.id;
-          return (
+          const innerCard = (
             <View style={rgStyles.innerBlock}>
               <SegmentSummaryRow
                 segment={inner}
@@ -1974,6 +2034,23 @@ export function RepeatGroupEditor({
                 </View>
               )}
             </View>
+          );
+
+          if (isOpen || group.blocks.length <= 1) return innerCard;
+
+          return (
+            <ReanimatedSwipeable
+              friction={2}
+              rightThreshold={40}
+              renderRightActions={() => (
+                <SwipeDeleteAction onPress={() => onRemoveInner(ii)} />
+              )}
+              overshootRight={false}
+              containerStyle={styles.swipeableContainer}
+              onSwipeableWillOpen={() => { innerSwipeTimeRef.current = Date.now(); }}
+            >
+              {innerCard}
+            </ReanimatedSwipeable>
           );
         }}
       />
@@ -2708,6 +2785,11 @@ const segStyles = StyleSheet.create({
 
   // Effort card
   effortCard: { backgroundColor: Colors.surface, borderRadius: BorderRadius.md, padding: Spacing.md },
+
+  // Audio guidance row
+  audioGuidanceRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, backgroundColor: Colors.surface, borderRadius: BorderRadius.md, padding: Spacing.md, borderWidth: 1, borderColor: Colors.surfaceLight },
+  audioGuidanceTitle: { fontSize: FontSize.md, fontWeight: '700', color: Colors.textPrimary },
+  audioGuidanceSub: { fontSize: FontSize.xs, color: Colors.textMuted, marginTop: 2 },
 });
 
 const sumStyles = StyleSheet.create({
@@ -2723,6 +2805,7 @@ const sumStyles = StyleSheet.create({
   innerText: { flex: 1, fontSize: FontSize.sm, fontWeight: '600', color: Colors.textPrimary },
   pickerBox: { backgroundColor: Colors.surface, borderRadius: BorderRadius.lg, padding: Spacing.md, marginBottom: Spacing.lg },
   pickerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: Spacing.sm },
+  swipeDelete: { width: 72, justifyContent: 'center', alignItems: 'center', backgroundColor: Colors.danger, borderTopRightRadius: BorderRadius.lg, borderBottomRightRadius: BorderRadius.lg },
 });
 
 const targetStyles = StyleSheet.create({
@@ -2824,6 +2907,7 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: FontSize.lg, fontWeight: '700', color: Colors.textPrimary },
   reorderHint: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   reorderHintText: { fontSize: FontSize.xs, color: Colors.textMuted, fontWeight: '600' },
+  swipeableContainer: { borderRadius: BorderRadius.lg, overflow: 'hidden' },
   blockCard: { backgroundColor: Colors.surface, borderRadius: BorderRadius.lg, padding: Spacing.md, borderWidth: 1, borderColor: 'transparent' },
   blockCardOpen: { borderColor: Colors.surfaceLight },
   blockBody: { marginTop: Spacing.md, paddingTop: Spacing.md, borderTopWidth: 1, borderTopColor: Colors.surfaceLight },

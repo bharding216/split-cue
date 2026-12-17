@@ -9,6 +9,17 @@
 
 import { DEFAULT_PREMIUM_VOICE_ID } from '../audio/voiceCatalog';
 import type { WorkoutHeartRate } from '../heartRate/hrTypes';
+import type {
+  CueDistancePreset,
+  PaceCueFrequency,
+  ProgressCueBasis,
+  PaceWindowSize,
+  PaceUnit,
+  SplitDistancePreset,
+  DataMode,
+  HrAnnouncementFrequency,
+  HrAnnouncementFormat,
+} from '../pace/paceTypes';
 
 // ── Segment model ────────────────────────────────────────────────────
 
@@ -28,6 +39,46 @@ export interface SegmentTarget {
   distanceMeters?: number;  // when type is 'distance'
 }
 
+// ── Per-segment audio overrides ──────────────────────────────────────
+
+/**
+ * Sparse overrides for a segment's audio guidance. Only properties the user
+ * explicitly changes are stored; everything else inherits from global settings.
+ */
+export interface SegmentAudioOverrides {
+  transitionCue?: { enabled: boolean };
+  countdownWarnings?: { seconds: number[] };
+  segmentProgress?: {
+    mode: 'off' | 'custom';
+    basis?: ProgressCueBasis;
+    timeInterval?: TimeRemainingInterval;
+    distancePreset?: CueDistancePreset;
+  };
+  paceAnnouncements?: {
+    mode: 'off' | 'custom';
+    basis?: ProgressCueBasis;
+    frequency?: PaceCueFrequency;
+    distancePreset?: CueDistancePreset;
+  };
+  heartRateAnnouncements?: {
+    mode: 'off' | 'custom';
+    frequency?: HrAnnouncementFrequency;
+  };
+  paceAlerts?: { enabled: boolean };
+  heartRateAlerts?: { enabled: boolean };
+}
+
+/** Keys of SegmentAudioOverrides that can be overridden per segment. */
+export const SEGMENT_AUDIO_OVERRIDE_KEYS: readonly (keyof SegmentAudioOverrides)[] = [
+  'transitionCue',
+  'countdownWarnings',
+  'segmentProgress',
+  'paceAnnouncements',
+  'heartRateAnnouncements',
+  'paceAlerts',
+  'heartRateAlerts',
+];
+
 /** A single effort within a workout. */
 export interface Segment {
   id: string;
@@ -43,6 +94,7 @@ export interface Segment {
   hrTargetMode?: 'below' | 'range' | 'zone'; // how the HR target is interpreted
   hrTargetMax?: number; // upper bound bpm for 'range' mode
   hrTargetZone?: number; // zone id (1-5) for 'zone' mode
+  audioOverrides?: SegmentAudioOverrides;
 }
 
 /** A group of blocks repeated a number of times. */
@@ -151,6 +203,8 @@ export interface FlatInterval {
   intensity?: Intensity;
   /** Manual target: no time or distance limit, ends when the runner taps Skip. */
   openEnded?: boolean;
+  /** Per-segment audio overrides, carried through from the Segment model. */
+  audioOverrides?: SegmentAudioOverrides;
 }
 
 // ── Engine state ─────────────────────────────────────────────────────
@@ -304,18 +358,6 @@ export type VoiceEngine = 'device' | 'premium';
  * - 'pause': Pause other audio during cues, resume when the cue finishes.
  */
 export type AudioInterruptionMode = 'mix' | 'duck' | 'pause';
-
-import type {
-  CueDistancePreset,
-  PaceCueFrequency,
-  ProgressCueBasis,
-  PaceWindowSize,
-  PaceUnit,
-  SplitDistancePreset,
-  DataMode,
-  HrAnnouncementFrequency,
-  HrAnnouncementFormat,
-} from '../pace/paceTypes';
 
 export interface AppSettings {
   audioCueMode: AudioCueMode;
@@ -651,6 +693,7 @@ function flattenBlockTree(
         segmentType: seg.segmentType,
         intensity: seg.intensity,
         openEnded: seg.target.type === 'manual' || undefined,
+        audioOverrides: seg.audioOverrides,
       });
       blockNum++;
     } else {
@@ -683,6 +726,7 @@ function flattenBlockTree(
               segmentType: seg.segmentType,
               intensity: seg.intensity,
               openEnded: seg.target.type === 'manual' || undefined,
+              audioOverrides: seg.audioOverrides,
             });
             innerIdx++;
           } else {

@@ -286,7 +286,7 @@ export default function HomeScreen() {
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                   activeOpacity={0.7}
                 >
-                  <Text style={styles.viewAllText}>See all</Text>
+                  <Text style={styles.viewAllText}>See more</Text>
                 </TouchableOpacity>
               )}
             </View>

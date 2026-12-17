@@ -22,9 +22,14 @@ export default function ConfigureLayout() {
       >
         <Stack.Screen name="index" options={{ title: 'Configure Run', headerBackButtonMenuEnabled: false }} />
         <Stack.Screen name="block/[blockId]/index" options={{ title: 'Edit block' }} />
+        <Stack.Screen name="block/[blockId]/audio" options={{ title: 'Audio Guidance' }} />
         <Stack.Screen
-          name="block/[blockId]/segment/[segmentId]"
+          name="block/[blockId]/segment/[segmentId]/index"
           options={{ title: 'Edit segment' }}
+        />
+        <Stack.Screen
+          name="block/[blockId]/segment/[segmentId]/audio"
+          options={{ title: 'Audio Guidance' }}
         />
       </Stack>
     </ConfigureSessionProvider>

@@ -4,21 +4,21 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, ActivityIndicator, StyleSheet, TouchableOpacity, Text } from 'react-native';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter, useGlobalSearchParams } from 'expo-router';
 import { ScrollView } from 'react-native-gesture-handler';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { defaultSegmentLabel } from '../../../../../../src/workout/workoutTypes';
-import { SegmentEditor } from '../../../../../../src/components/WorkoutEditorForm';
+import { defaultSegmentLabel } from '../../../../../../../src/workout/workoutTypes';
+import { SegmentEditor } from '../../../../../../../src/components/WorkoutEditorForm';
 import {
   ConfigureBlockEditorScroll,
-} from '../../../../../../src/components/ConfigureBlockEditor';
+} from '../../../../../../../src/components/ConfigureBlockEditor';
 import {
   findConfigureBlock,
   findInnerSegment,
   useConfigureSession,
-} from '../../../../../../src/workout/configureSession';
-import { Colors, Spacing, FontSize, BorderRadius } from '../../../../../../src/constants/theme';
-import { hapticTap } from '../../../../../../src/audio/haptics';
+} from '../../../../../../../src/workout/configureSession';
+import { Colors, Spacing, FontSize, BorderRadius } from '../../../../../../../src/constants/theme';
+import { hapticTap } from '../../../../../../../src/audio/haptics';
 
 function firstParam(value: string | string[] | undefined): string | undefined {
   if (Array.isArray(value)) return value[0];
@@ -27,6 +27,7 @@ function firstParam(value: string | string[] | undefined): string | undefined {
 
 export default function ConfigureInnerSegmentScreen() {
   const router = useRouter();
+  const search = useGlobalSearchParams<{ id?: string; quickStart?: string }>();
   const params = useLocalSearchParams<{
     blockId?: string | string[];
     segmentId?: string | string[];
@@ -36,8 +37,6 @@ export default function ConfigureInnerSegmentScreen() {
   const { workout, latestRef, paceUnit, updateBlock } = useConfigureSession();
   const scrollRef = useRef<ScrollView>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  // Delete pops this screen. The effect below also pops once the segment is
-  // gone, and a second back leaves the block editor as well.
   const leavingRef = useRef(false);
   const liveWorkout = latestRef.current ?? workout;
   const group = findConfigureBlock(liveWorkout, blockId);
@@ -72,6 +71,19 @@ export default function ConfigureInnerSegmentScreen() {
     });
     closeEditor();
   };
+
+  const openAudio = useCallback(() => {
+    if (!blockId || !segmentId) return;
+    router.push({
+      pathname: '/workout/configure/block/[blockId]/segment/[segmentId]/audio',
+      params: {
+        blockId,
+        segmentId,
+        ...(search.id ? { id: search.id } : {}),
+        ...(search.quickStart ? { quickStart: search.quickStart } : {}),
+      },
+    } as any);
+  }, [router, blockId, segmentId, search.id, search.quickStart]);
 
   const title = inner
     ? inner.segment.label || defaultSegmentLabel(inner.segment.segmentType)
@@ -125,6 +137,7 @@ export default function ConfigureInnerSegmentScreen() {
         <SegmentEditor
           segment={inner.segment}
           paceUnit={paceUnit}
+          onOpenAudio={openAudio}
           onChange={(updated) =>
             updateBlock(group.id, (current) => {
               if (current.blockType !== 'repeat') return current;
