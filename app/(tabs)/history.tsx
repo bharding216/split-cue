@@ -1,7 +1,6 @@
 /**
  * History tab — understand your prior runs.
  *
- * Filter by All / Runs / Workouts / Planned.
  * Completed entries are grouped by month.
  */
 
@@ -22,30 +21,20 @@ import {
 } from '../../src/workout/workoutTypes';
 import { loadHistory, loadSettings } from '../../src/workout/workoutStorage';
 import { useAuth } from '../../src/contexts/AuthContext';
-import { useTrainingPlan } from '../../src/contexts/TrainingPlanContext';
 import { onSyncStatusChange } from '../../src/sync/cloudSync';
 import { formatDistance } from '../../src/units/format';
 import { DEFAULT_SETTINGS } from '../../src/workout/workoutTypes';
 import type { PaceUnit } from '../../src/pace/paceTypes';
-import type { PlanWorkout } from '../../src/types/database';
-import type { WorkoutDefinition } from '../../src/workout/workoutTypes';
 import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../src/constants/theme';
 
 /* ── Types ──────────────────────────────────────────────────────────── */
-
-type FilterKey = 'all' | 'runs' | 'workouts' | 'planned';
 
 interface HistoryItem {
   kind: 'completed';
   entry: CompletedWorkout;
 }
 
-interface PlannedItem {
-  kind: 'planned';
-  pw: PlanWorkout;
-}
-
-type ListItem = HistoryItem | PlannedItem;
+type ListItem = HistoryItem;
 
 interface Section {
   title: string;
@@ -54,27 +43,10 @@ interface Section {
   data: ListItem[];
 }
 
-const FILTERS: { key: FilterKey; label: string }[] = [
-  { key: 'all', label: 'All' },
-  { key: 'runs', label: 'Runs' },
-  { key: 'workouts', label: 'Workouts' },
-  { key: 'planned', label: 'Planned' },
-];
-
 /* ── Helpers ────────────────────────────────────────────────────────── */
-
-function isStructured(entry: CompletedWorkout): boolean {
-  if (!entry.configuration) return false;
-  return entry.configuration.blocks.length > 1;
-}
 
 function monthKey(epoch: number): string {
   const d = new Date(epoch);
-  return `${d.toLocaleString(undefined, { month: 'long' })} ${d.getFullYear()}`;
-}
-
-function monthKeyFromDate(dateStr: string): string {
-  const d = new Date(dateStr + 'T12:00:00');
   return `${d.toLocaleString(undefined, { month: 'long' })} ${d.getFullYear()}`;
 }
 
@@ -83,25 +55,13 @@ function formatDate(epoch: number): string {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-function formatPlannedDate(dateStr: string): string {
-  const d = new Date(dateStr + 'T12:00:00');
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
-
-function todayDateKey(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
 /* ── Component ──────────────────────────────────────────────────────── */
 
 export default function HistoryScreen() {
   const router = useRouter();
   const { user } = useAuth();
-  const { planWorkouts } = useTrainingPlan();
   const [history, setHistory] = useState<CompletedWorkout[]>([]);
   const [paceUnit, setPaceUnit] = useState<PaceUnit>(DEFAULT_SETTINGS.paceUnit);
-  const [filter, setFilter] = useState<FilterKey>('all');
   const [loading, setLoading] = useState(true);
 
   const reload = useCallback(() => {
@@ -124,45 +84,10 @@ export default function HistoryScreen() {
     });
   }, [reload]);
 
-  // Upcoming planned workouts (for "Planned" filter)
-  const planned = useMemo(() => {
-    const today = todayDateKey();
-    return planWorkouts
-      .filter(
-        (pw) =>
-          pw.status === 'planned' &&
-          pw.date >= today &&
-          !pw.day_label?.toLowerCase().includes('rest'),
-      )
-      .sort((a, b) => a.date.localeCompare(b.date));
-  }, [planWorkouts]);
-
-  // Build sections based on active filter
+  // Build sections grouped by month
   const sections = useMemo<Section[]>(() => {
-    if (filter === 'planned') {
-      const groups = new Map<string, PlannedItem[]>();
-      for (const pw of planned) {
-        const key = monthKeyFromDate(pw.date);
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key)!.push({ kind: 'planned', pw });
-      }
-      return Array.from(groups.entries()).map(([title, data]) => ({
-        title,
-        runCount: data.length,
-        totalDistanceMeters: 0,
-        data,
-      }));
-    }
-
-    let filtered = history;
-    if (filter === 'runs') {
-      filtered = history.filter((h) => !isStructured(h));
-    } else if (filter === 'workouts') {
-      filtered = history.filter((h) => isStructured(h));
-    }
-
     const groups = new Map<string, HistoryItem[]>();
-    for (const entry of filtered) {
+    for (const entry of history) {
       const key = monthKey(entry.completedAt);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push({ kind: 'completed', entry });
@@ -172,22 +97,15 @@ export default function HistoryScreen() {
       title,
       runCount: data.length,
       totalDistanceMeters: data.reduce(
-        (sum, item) => sum + (item.kind === 'completed' ? item.entry.totalDistanceMeters ?? 0 : 0),
+        (sum, item) => sum + (item.entry.totalDistanceMeters ?? 0),
         0,
       ),
       data,
     }));
-  }, [history, planned, filter]);
+  }, [history]);
 
   const handleViewRun = (entryId: string) => {
     router.push(`/run/${entryId}` as any);
-  };
-
-  const handleViewPlanned = (pw: PlanWorkout) => {
-    router.push({
-      pathname: '/(tabs)/training/workout-detail' as any,
-      params: { workoutId: pw.id },
-    });
   };
 
   if (loading) {
@@ -200,22 +118,6 @@ export default function HistoryScreen() {
 
   return (
     <View style={styles.container}>
-      {/* Filter chips */}
-      <View style={styles.filterRow}>
-        {FILTERS.map((f) => (
-          <TouchableOpacity
-            key={f.key}
-            style={[styles.filterChip, filter === f.key && styles.filterChipActive]}
-            onPress={() => setFilter(f.key)}
-            activeOpacity={0.7}
-          >
-            <Text style={[styles.filterChipText, filter === f.key && styles.filterChipTextActive]}>
-              {f.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
       <SectionList
         sections={sections}
         keyExtractor={(item) =>
@@ -236,33 +138,6 @@ export default function HistoryScreen() {
           </View>
         )}
         renderItem={({ item }) => {
-          if (item.kind === 'planned') {
-            const wd = item.pw.workout_data as WorkoutDefinition | null;
-            return (
-              <TouchableOpacity
-                style={styles.card}
-                onPress={() => handleViewPlanned(item.pw)}
-                activeOpacity={0.7}
-              >
-                <View style={[styles.cardAccent, { backgroundColor: Colors.accent }]} />
-                <View style={styles.cardBody}>
-                  <View style={styles.cardRow}>
-                    <Text style={styles.cardName} numberOfLines={1}>
-                      {wd?.name || item.pw.day_label || 'Training'}
-                    </Text>
-                    <View style={styles.plannedBadge}>
-                      <Text style={styles.plannedBadgeText}>Planned</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.cardMeta}>
-                    {formatPlannedDate(item.pw.date)}
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
-              </TouchableOpacity>
-            );
-          }
-
           const entry = item.entry;
           return (
             <TouchableOpacity
@@ -291,17 +166,15 @@ export default function HistoryScreen() {
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
             <Ionicons
-              name={filter === 'planned' ? 'calendar-outline' : 'bar-chart-outline'}
+              name="bar-chart-outline"
               size={48}
               color={Colors.textMuted}
             />
             <Text style={styles.emptyTitle} maxFontSizeMultiplier={MaxFontScale.display}>
-              {filter === 'planned' ? 'No planned workouts' : 'No history yet'}
+              No history yet
             </Text>
             <Text style={styles.emptyText}>
-              {filter === 'planned'
-                ? 'Schedule workouts from the training calendar.'
-                : 'Complete a workout and it will show up here.'}
+              Complete a workout and it will show up here.
             </Text>
           </View>
         }
@@ -322,35 +195,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: Colors.background,
-  },
-
-  // Filters
-  filterRow: {
-    flexDirection: 'row',
-    paddingHorizontal: Spacing.md,
-    paddingTop: Spacing.sm,
-    paddingBottom: Spacing.sm,
-    gap: Spacing.sm,
-  },
-  filterChip: {
-    paddingVertical: Spacing.xs + 2,
-    paddingHorizontal: Spacing.md,
-    borderRadius: BorderRadius.xl,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.surfaceLight,
-  },
-  filterChipActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
-  },
-  filterChipText: {
-    fontSize: FontSize.sm,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-  },
-  filterChipTextActive: {
-    color: Colors.black,
   },
 
   // List
@@ -413,19 +257,6 @@ const styles = StyleSheet.create({
     fontSize: FontSize.sm,
     color: Colors.textMuted,
     marginTop: 2,
-  },
-
-  // Planned badge
-  plannedBadge: {
-    backgroundColor: Colors.accent + '22',
-    paddingVertical: 2,
-    paddingHorizontal: Spacing.sm,
-    borderRadius: BorderRadius.sm,
-  },
-  plannedBadgeText: {
-    fontSize: FontSize.xs,
-    fontWeight: '700',
-    color: Colors.accent,
   },
 
   // Empty

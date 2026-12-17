@@ -151,6 +151,8 @@ export interface WorkoutDefinition {
   category?: WorkoutCategory;
   origin?: WorkoutOrigin;
   sharedFrom?: SharedFrom;
+  isFavorite?: boolean;
+  lastUsedAt?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -842,6 +844,122 @@ export function totalWorkoutDistanceMeters(def: WorkoutDefinition): number | nul
     }
   });
   return total > 0 ? total : null;
+}
+
+// ── Duration display ─────────────────────────────────────────────────
+
+/**
+ * Workout structure types for the preview header:
+ * - 'time': all segments are time-based → "30:00"
+ * - 'distance': all segments are distance-based → "5.00 mi"
+ * - 'open_ended': all segments are manual → "Open-ended"
+ * - 'mixed_time_distance': mix of time + distance → "10 min + 3 mi"
+ * - 'timed_and_open': time/distance segments plus manual → "Open-ended · 10 min of timed segments"
+ */
+export type DurationDisplayType =
+  | 'time'
+  | 'distance'
+  | 'open_ended'
+  | 'mixed_time_distance'
+  | 'timed_and_open';
+
+export interface DurationDisplay {
+  type: DurationDisplayType;
+  /** Short header label (e.g. "Total duration", "Duration", "Total distance"). */
+  label: string;
+  /** Formatted value (e.g. "30:00", "Open-ended", "5.00 mi"). */
+  value: string;
+  /** Optional subtitle shown under the value (e.g. "Run until you're ready to stop."). */
+  subtitle?: string;
+}
+
+/**
+ * Analyze a workout's completion criteria and return the appropriate
+ * header label + value for display in previews and summaries.
+ */
+export function workoutDurationDisplay(
+  def: WorkoutDefinition,
+  paceUnit: 'minPerMile' | 'minPerKm' = 'minPerMile',
+): DurationDisplay {
+  let totalTimeSec = 0;
+  let totalDistMeters = 0;
+  let hasTime = false;
+  let hasDistance = false;
+  let hasManual = false;
+
+  walkSegments(def.blocks, (seg, mult) => {
+    switch (seg.target.type) {
+      case 'time':
+        hasTime = true;
+        totalTimeSec += (seg.target.durationSeconds ?? 0) * mult;
+        break;
+      case 'distance':
+        hasDistance = true;
+        totalDistMeters += (seg.target.distanceMeters ?? 0) * mult;
+        break;
+      case 'manual':
+        hasManual = true;
+        break;
+    }
+  });
+
+  const hasTimed = hasTime || hasDistance;
+
+  // Pure open-ended (no timed segments at all)
+  if (hasManual && !hasTimed) {
+    return {
+      type: 'open_ended',
+      label: 'Duration',
+      value: 'Open-ended',
+      subtitle: 'Run until you\u2019re ready to stop.',
+    };
+  }
+
+  // Open-ended with some timed segments
+  if (hasManual && hasTimed) {
+    const parts: string[] = [];
+    if (totalTimeSec > 0) {
+      const mins = Math.round(totalTimeSec / 60);
+      parts.push(`${mins} min`);
+    }
+    if (totalDistMeters > 0) {
+      parts.push(formatDistanceShort(totalDistMeters, paceUnit));
+    }
+    return {
+      type: 'timed_and_open',
+      label: 'Duration',
+      value: 'Open-ended',
+      subtitle: parts.length > 0
+        ? `${parts.join(' + ')} of timed segments`
+        : undefined,
+    };
+  }
+
+  // Pure distance (no time segments)
+  if (hasDistance && !hasTime) {
+    return {
+      type: 'distance',
+      label: 'Total distance',
+      value: formatDistanceShort(totalDistMeters, paceUnit),
+    };
+  }
+
+  // Mixed time + distance
+  if (hasTime && hasDistance) {
+    const mins = Math.round(totalTimeSec / 60);
+    return {
+      type: 'mixed_time_distance',
+      label: 'Total duration',
+      value: `${mins} min + ${formatDistanceShort(totalDistMeters, paceUnit)}`,
+    };
+  }
+
+  // Pure time-based (default)
+  return {
+    type: 'time',
+    label: 'Total duration',
+    value: formatTime(totalTimeSec),
+  };
 }
 
 // ── Workout categorization ───────────────────────────────────────────

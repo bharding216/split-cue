@@ -15,7 +15,7 @@ import {
   ActivityIndicator,
   Alert,
 } from 'react-native';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { Stack, useRouter, useLocalSearchParams } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTrainingPlan } from '../../../src/contexts/TrainingPlanContext';
 import { WorkoutStructure } from '../../../src/components/WorkoutStructure';
@@ -177,6 +177,8 @@ export default function WorkoutDetailScreen() {
   }
 
   return (
+    <>
+    <Stack.Screen options={{ headerBackTitle: 'Back' }} />
     <ScrollView
       style={styles.container}
       contentContainerStyle={styles.content}
@@ -194,9 +196,21 @@ export default function WorkoutDetailScreen() {
       </View>
 
       {/* Workout name */}
-      <Text style={styles.workoutName} maxFontSizeMultiplier={MaxFontScale.display}>
-        {planWorkout.day_label || 'Training'}
-      </Text>
+      <View style={styles.titleRow}>
+        <Text style={[styles.workoutName, { flex: 1 }]} maxFontSizeMultiplier={MaxFontScale.display}>
+          {planWorkout.day_label || 'Training'}
+        </Text>
+        {workoutData && (
+          <TouchableOpacity
+            onPress={handleShare}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Share workout"
+          >
+            <Ionicons name="share-outline" size={22} color={Colors.textSecondary} />
+          </TouchableOpacity>
+        )}
+      </View>
 
       {/* Quick stats */}
       {workoutData && (
@@ -352,6 +366,7 @@ export default function WorkoutDetailScreen() {
       )}
       {shareSheet}
     </ScrollView>
+    </>
   );
 }
 
@@ -408,11 +423,15 @@ const styles = StyleSheet.create({
   },
 
   // Name
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: Spacing.sm,
+  },
   workoutName: {
     fontSize: FontSize.xxl,
     fontWeight: '800',
     color: Colors.textPrimary,
-    marginBottom: Spacing.sm,
   },
 
   // Stats row

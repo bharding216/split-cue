@@ -1,5 +1,5 @@
 import { Stack, useRouter } from 'expo-router';
-import { TouchableOpacity } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Colors } from '../../../src/constants/theme';
 
@@ -10,17 +10,25 @@ export const unstable_settings = {
 function AddWorkoutButton() {
   const router = useRouter();
   return (
-    <TouchableOpacity
+    <Pressable
       onPress={() => router.push('/workout/new' as any)}
-      style={{ marginRight: 16 }}
-      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+      hitSlop={8}
+      style={btnStyles.pressable}
       accessibilityRole="button"
       accessibilityLabel="New workout"
     >
-      <Ionicons name="add" size={28} color={Colors.textPrimary} />
-    </TouchableOpacity>
+      <Ionicons name="add-circle-outline" size={22} color={Colors.black} />
+    </Pressable>
   );
 }
+
+const btnStyles = StyleSheet.create({
+  pressable: {
+    padding: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});
 
 export default function TrainingLayout() {
   return (

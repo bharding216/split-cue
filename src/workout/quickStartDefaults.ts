@@ -149,12 +149,7 @@ function factoryDefault(type: QuickStartType): WorkoutDefinition {
         ...base,
         name: '',
         blocks: [
-          seg('warmup', time(300)),
-          repeat(4, [
-            seg('run', time(180), { intensity: 'hard' }),
-            seg('recovery', time(120)),
-          ]),
-          seg('cooldown', time(300)),
+          seg('run', time(1800), { label: 'Run' }),
         ],
       };
   }

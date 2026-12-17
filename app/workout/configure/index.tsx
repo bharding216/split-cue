@@ -95,7 +95,7 @@ export default function ConfigureWorkoutScreen() {
       params: {
         blockId,
         ...(search.id ? { id: search.id } : {}),
-        ...(search.quickStart ? { quickStart: search.quickStart } : {}),
+        ...(quickStart ? { quickStart: search.quickStart } : {}),
       },
     } as any);
   }, [router, search.id, search.quickStart]);
@@ -251,9 +251,9 @@ export default function ConfigureWorkoutScreen() {
           onSessionChange={handleChange}
           hideName={!!quickStart}
           showSummary={!!quickStart}
-          pushBlockEditor={!!quickStart}
-          onOpenBlock={quickStart ? openBlock : undefined}
-          syncInitial={!!quickStart}
+          pushBlockEditor
+          onOpenBlock={openBlock}
+          syncInitial
         />
 
         {/* Sticky bottom actions */}

@@ -1,117 +1,139 @@
 /**
- * Create a new workout.
+ * Create a new workout — template picker.
+ *
+ * Shows a grid of workout templates matching the quick start design
+ * on the Run tab. Picking a template navigates to the configure screen.
+ * "Custom" opens a blank editor.
  *
  * When navigated with ?addToDate=YYYY-MM-DD the newly created workout
  * is also added to the user's training calendar on that date.
  */
 
 import React from 'react';
-import { Alert } from 'react-native';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+} from 'react-native';
 import { useRouter, useLocalSearchParams, Stack } from 'expo-router';
-import { WorkoutDefinition, generateId, flattenWorkout, createSegment, createRepeatGroup } from '../../src/workout/workoutTypes';
-import { saveWorkout } from '../../src/workout/workoutStorage';
-import { WorkoutEditorForm } from '../../src/components/WorkoutEditorForm';
-import { addWorkoutToCalendar } from '../../src/ai/planService';
-import { useTrainingPlan } from '../../src/contexts/TrainingPlanContext';
-import { useAuth } from '../../src/contexts/AuthContext';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import type { QuickStartType } from '../../src/workout/workoutTypes';
+import { hapticTap } from '../../src/audio/haptics';
 import { track } from '../../src/analytics/track';
-import { getRunHistoryContext } from '../../src/analytics/workoutContext';
-import { setTempWorkout } from '../../src/workout/tempWorkoutCache';
+import { Colors, Spacing, FontSize, BorderRadius } from '../../src/constants/theme';
 
-function todayDateKey(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
+const TEMPLATES: {
+  type: QuickStartType;
+  label: string;
+  subtitle: string;
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  color: string;
+}[] = [
+  { type: 'easy_run', label: 'Easy run', subtitle: 'Build endurance', icon: 'footsteps-outline', color: Colors.easy },
+  { type: 'tempo', label: 'Tempo run', subtitle: 'Sustained effort', icon: 'flash-outline', color: Colors.warning },
+  { type: 'intervals', label: 'Intervals', subtitle: 'Speed & recovery', icon: 'timer-outline', color: Colors.danger },
+  { type: 'run_walk', label: 'Run / Walk', subtitle: 'Alternate pace', icon: 'walk-outline', color: Colors.accent },
+  { type: 'distance', label: 'Distance run', subtitle: 'GPS-tracked goal', icon: 'navigate-outline', color: Colors.primary },
+  { type: 'custom', label: 'Custom', subtitle: 'Build your own', icon: 'options-outline', color: Colors.textSecondary },
+];
 
 export default function NewWorkoutScreen() {
   const router = useRouter();
   const { addToDate } = useLocalSearchParams<{ addToDate?: string }>();
-  const { ensurePlan } = useTrainingPlan();
-  const { user } = useAuth();
-  const now = Date.now();
 
-  const blank: WorkoutDefinition = {
-    id: generateId(),
-    name: '',
-    blocks: [
-      createSegment('warmup', { target: { type: 'time', durationSeconds: 300 } }),
-      createRepeatGroup(4, {
-        blocks: [
-          createSegment('run', { intensity: 'hard', target: { type: 'time', durationSeconds: 180 } }),
-          createSegment('recovery', { target: { type: 'time', durationSeconds: 120 } }),
-        ],
-      }),
-      createSegment('cooldown', { target: { type: 'time', durationSeconds: 300 } }),
-    ],
-    createdAt: now,
-    updatedAt: now,
+  const pickTemplate = (type: QuickStartType) => {
+    hapticTap();
+    track('new_workout_template_picked', { type, has_date: !!addToDate });
+    router.replace({
+      pathname: '/workout/configure' as any,
+      params: {
+        quickStart: type,
+        ...(addToDate ? { addToDate } : {}),
+      },
+    });
   };
 
   return (
     <>
-      {addToDate && (
-        <Stack.Screen options={{ title: 'New Workout for Plan' }} />
-      )}
-      <WorkoutEditorForm
-        initial={blank}
-        onSave={async (workout) => {
-          await saveWorkout(workout);
-          track('workout_created', {
-            workout_id: workout.id,
-            workout_name: workout.name,
-            interval_count: flattenWorkout(workout).length,
-          });
+      <Stack.Screen options={{ title: addToDate ? 'New workout for plan' : 'New workout' }} />
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+      >
+        <Text style={styles.heading}>Start with a template</Text>
+        <Text style={styles.subheading}>
+          Pick a structure, then adjust everything to your liking.
+        </Text>
 
-          let planWorkoutId: string | undefined;
-          if (addToDate && user) {
-            const activePlan = await ensurePlan();
-            const added = await addWorkoutToCalendar(
-              activePlan.id,
-              user.id,
-              addToDate,
-              workout,
-              activePlan.start_date,
-            );
-            planWorkoutId = added.id;
-            track('workout_added_to_plan', {
-              workout_id: workout.id,
-              date: addToDate,
-            });
-          }
-
-          // Saving is often where a new runner stops, so offer the run right away.
-          const forToday = !addToDate || addToDate === todayDateKey();
-          const { is_first_run } = await getRunHistoryContext();
-          if (!forToday || !is_first_run) {
-            router.back();
-            return;
-          }
-          track('save_start_prompt_shown', { screen: 'new_workout' });
-          Alert.alert('Workout Saved', 'Want to head out and run it now?', [
-            {
-              text: 'Later',
-              style: 'cancel',
-              onPress: () => {
-                track('save_start_prompt_answered', { screen: 'new_workout', start: false });
-                router.back();
-              },
-            },
-            {
-              text: 'Start Now',
-              onPress: () => {
-                track('save_start_prompt_answered', { screen: 'new_workout', start: true });
-                setTempWorkout(workout, {
-                  source: planWorkoutId ? 'calendar' : 'saved_template',
-                  templateId: workout.id,
-                  planWorkoutId,
-                });
-                router.replace(`/workout/run/${workout.id}` as any);
-              },
-            },
-          ]);
-        }}
-        onCancel={() => router.back()}
-      />
+        <View style={styles.grid}>
+          {TEMPLATES.map((t) => (
+            <TouchableOpacity
+              key={t.type}
+              style={styles.card}
+              onPress={() => pickTemplate(t.type)}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel={`${t.label}: ${t.subtitle}`}
+            >
+              <Ionicons name={t.icon} size={24} color={t.color} style={styles.icon} />
+              <Text style={styles.label}>{t.label}</Text>
+              <Text style={styles.subtitle}>{t.subtitle}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </ScrollView>
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: Colors.background,
+  },
+  scroll: {
+    padding: Spacing.md,
+    paddingBottom: Spacing.xxl,
+  },
+  heading: {
+    fontSize: FontSize.xl,
+    fontWeight: '800',
+    color: Colors.textPrimary,
+    marginBottom: Spacing.xs,
+  },
+  subheading: {
+    fontSize: FontSize.sm,
+    color: Colors.textSecondary,
+    marginBottom: Spacing.lg,
+  },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.sm,
+  },
+  card: {
+    flexBasis: '48%',
+    flexGrow: 1,
+    backgroundColor: Colors.card,
+    borderRadius: BorderRadius.lg,
+    padding: Spacing.lg,
+    borderWidth: 1,
+    borderColor: Colors.surfaceLight,
+  },
+  icon: {
+    marginBottom: Spacing.sm,
+  },
+  label: {
+    fontSize: FontSize.md,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    marginBottom: 4,
+  },
+  subtitle: {
+    fontSize: FontSize.sm,
+    color: Colors.textMuted,
+  },
+});

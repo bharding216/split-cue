@@ -77,7 +77,6 @@ import { useLargeText, useScaledSize } from '../../../src/hooks/useLargeText';
 import { hapticTap } from '../../../src/audio/haptics';
 import { setDuckingEnabled, setVoiceIdentifier, playCue } from '../../../src/audio/audioManager';
 import { prepareWorkoutAudio } from '../../../src/audio/prepareVoice';
-import { PreRunSettings } from '../../../src/components/PreRunSettings';
 import CollapsibleSection from '../../../src/components/CollapsibleSection';
 import { SheetContainer } from '../../../src/components/SheetContainer';
 import { HeartRateBadge } from '../../../src/components/HeartRateBadge';
@@ -125,6 +124,13 @@ const FEEL_TAGS: readonly string[] =
   WORKOUT_TAG_GROUPS.find((g) => g.category === 'feel')?.tags ?? [];
 
 const FEEL_OPTIONS = FEEL_TAGS.map((tag) => ({ tag, emoji: FEEL_EMOJI[tag] ?? '•' }));
+
+const AUDIO_MODE_LABELS: Record<AudioCueMode, string> = {
+  beeps: 'Beeps',
+  voice: 'Voice',
+  both: 'Voice + Beeps',
+  silent: 'Silent',
+};
 
 function localDateKey(offsetDays: number): string {
   const d = new Date();
@@ -771,11 +777,27 @@ function ActiveWorkoutInner({
           />
         )}
         <PreRunHeartRateCard />
-        <PreRunSettings
-          settings={settings}
-          onUpdate={onUpdateSettings}
-          hasDistanceFeature={hasDistanceFeature(workout)}
-        />
+        <TouchableOpacity
+          style={styles.runSettingsBtn}
+          onPress={() => setSettingsVisible(true)}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Run settings"
+        >
+          <View style={styles.runSettingsBtnLeft}>
+            <Ionicons name="settings-outline" size={18} color={Colors.textSecondary} />
+            <View>
+              <Text style={styles.runSettingsBtnTitle}>Run settings</Text>
+              <Text style={styles.runSettingsBtnSub}>
+                {AUDIO_MODE_LABELS[settings.audioCueMode] ?? 'Silent'}
+                {' · '}
+                GPS {settings.paceTrackingEnabled ? 'on' : 'off'}
+                {settings.hrRecordEnabled ? ' · HR on' : ''}
+              </Text>
+            </View>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
+        </TouchableOpacity>
       </View>
     );
 
@@ -895,6 +917,13 @@ function ActiveWorkoutInner({
             </View>
           </TouchableOpacity>
         </View>
+
+        <MidRunSettingsSheet
+          visible={settingsVisible}
+          settings={settings}
+          onUpdate={onUpdateSettings}
+          onClose={() => setSettingsVisible(false)}
+        />
       </View>
     );
   }
@@ -2488,6 +2517,32 @@ const styles = StyleSheet.create({
   },
   preRunPanelLarge: {
     alignItems: 'stretch',
+  },
+  runSettingsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.md,
+    padding: Spacing.md,
+    borderWidth: 1,
+    borderColor: Colors.surfaceLight,
+  },
+  runSettingsBtnLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    flex: 1,
+  },
+  runSettingsBtnTitle: {
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  runSettingsBtnSub: {
+    fontSize: FontSize.xs,
+    color: Colors.textMuted,
+    marginTop: 1,
   },
   bigStartBtn: {
     backgroundColor: Colors.primary,

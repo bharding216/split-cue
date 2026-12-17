@@ -25,7 +25,6 @@ import {
   CompletedWorkout,
   formatTime,
   generateId,
-  withResolvedCategory,
   WORKOUT_NOTES_MAX_LENGTH,
   type WorkoutDefinition,
 } from '../../src/workout/workoutTypes';
@@ -34,7 +33,6 @@ import {
   loadWorkouts,
   loadSettings,
   saveSettings,
-  saveWorkout,
   withHistoryLock,
 } from '../../src/workout/workoutStorage';
 import { setTempWorkout } from '../../src/workout/tempWorkoutCache';
@@ -386,24 +384,6 @@ export default function RunDetailsScreen() {
       .catch(() => {});
   };
 
-  const handleSaveToMyWorkouts = async () => {
-    if (!run) return;
-    const source = run.configuration
-      ?? (await loadWorkouts()).find((w) => w.id === run.workoutId);
-    if (source) {
-      const newId = generateId();
-      const copy = {
-        ...withResolvedCategory(source),
-        id: newId,
-        name: source.name || run.workoutName,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      };
-      await saveWorkout(copy);
-      router.push(`/workout/${newId}`);
-    }
-  };
-
   const resolveDefinition = async (): Promise<WorkoutDefinition | null> => {
     if (!run) return null;
     return run.configuration ?? (await loadWorkouts()).find((w) => w.id === run.workoutId) ?? null;
@@ -447,17 +427,6 @@ export default function RunDetailsScreen() {
       <Stack.Screen
         options={{
           title: run.workoutName,
-          headerRight: () => (
-            <TouchableOpacity
-              onPress={() => handleShare('results')}
-              hitSlop={8}
-              accessibilityLabel="Share run"
-              accessibilityRole="button"
-              style={styles.headerShareBtn}
-            >
-              <Ionicons name="share-outline" size={22} color={Colors.black} />
-            </TouchableOpacity>
-          ),
         }}
       />
       <Stack.Screen.BackButton>Training</Stack.Screen.BackButton>
@@ -468,8 +437,20 @@ export default function RunDetailsScreen() {
       >
         {/* Header */}
         <View style={styles.header}>
-          <Text style={styles.dateText}>{formatDateFull(run.completedAt)}</Text>
-          <Text style={styles.timeText}>Completed at {formatTimeOfDay(run.completedAt)}</Text>
+          <View style={styles.headerTopRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.dateText}>{formatDateFull(run.completedAt)}</Text>
+              <Text style={styles.timeText}>Completed at {formatTimeOfDay(run.completedAt)}</Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => handleShare('results')}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Share run"
+              accessibilityRole="button"
+            >
+              <Ionicons name="share-outline" size={22} color={Colors.textSecondary} />
+            </TouchableOpacity>
+          </View>
         </View>
 
         <Text style={[styles.groupTitle, styles.groupTitleFirst]}>Performance</Text>
@@ -595,12 +576,14 @@ export default function RunDetailsScreen() {
           <TouchableOpacity
             style={[styles.actionBtn, large && styles.actionBtnLarge]}
             onPress={() => {
-              if (run.configuration) {
+              if (run.templateId) {
+                router.push(`/workout/preview/${run.templateId}` as any);
+              } else if (run.configuration) {
                 const draft = { ...run.configuration, id: generateId(), updatedAt: Date.now() };
                 setTempWorkout(draft, { source: 'history_repeat', templateId: run.templateId });
-                router.push(`/workout/run/${draft.id}`);
+                router.push({ pathname: '/workout/configure' as any, params: { id: draft.id } });
               } else {
-                router.push(`/workout/run/${run.workoutId}`);
+                router.push(`/workout/preview/${run.workoutId}` as any);
               }
             }}
             activeOpacity={0.7}
@@ -617,15 +600,6 @@ export default function RunDetailsScreen() {
             <Text style={styles.actionBtnSecondaryText}>Share</Text>
           </TouchableOpacity>
         </View>
-
-        <TouchableOpacity
-          style={styles.templateBtn}
-          onPress={handleSaveToMyWorkouts}
-          activeOpacity={0.7}
-        >
-          <Ionicons name="bookmark-outline" size={16} color={Colors.primary} />
-          <Text style={styles.templateBtnText}>Save to My Workouts</Text>
-        </TouchableOpacity>
 
         {isInternalBuild && <DiagnosticsSection run={run} />}
       </ScrollView>
@@ -795,28 +769,9 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: Colors.textPrimary,
   },
-  templateBtn: {
+  headerTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: Spacing.sm + 4,
-    borderRadius: BorderRadius.md,
-    borderWidth: 1.5,
-    borderColor: Colors.primary + '44',
-    borderStyle: 'dashed',
-    gap: Spacing.xs,
-    paddingHorizontal: Spacing.md,
-  },
-  templateBtnText: {
-    flexShrink: 1,
-    textAlign: 'center',
-    fontSize: FontSize.sm,
-    fontWeight: '700',
-    color: Colors.primary,
-  },
-  headerShareBtn: {
-    padding: Spacing.xs,
-    marginRight: -Spacing.xs,
   },
 });
 

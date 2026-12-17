@@ -6,33 +6,43 @@
 import React, { useMemo } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import type { WorkoutDefinition } from '../workout/workoutTypes';
-import { formatTime } from '../workout/workoutTypes';
+import { workoutDurationDisplay } from '../workout/workoutTypes';
 import { workoutSummaryModel } from '../workout/workoutSummary';
 import { Colors, Spacing, FontSize, MaxFontScale } from '../constants/theme';
 import { useLargeText } from '../hooks/useLargeText';
+import type { PaceUnit } from '../pace/paceTypes';
 
 const BAR_MAX = 36;
 
-export function WorkoutSummary({ workout }: { workout: WorkoutDefinition }) {
+interface Props {
+  workout: WorkoutDefinition;
+  paceUnit?: PaceUnit;
+}
+
+export function WorkoutSummary({ workout, paceUnit = 'minPerMile' }: Props) {
   const large = useLargeText();
   const summary = useMemo(() => workoutSummaryModel(workout), [workout]);
+  const duration = useMemo(() => workoutDurationDisplay(workout, paceUnit), [workout, paceUnit]);
   const showPacePrint = summary.bars.length > 1;
-  const durationLabel = formatTime(summary.durationSeconds);
+
   const a11y = summary.repetitions
-    ? `Total duration ${durationLabel}. ${summary.repetitions} repetitions.`
-    : `Total duration ${durationLabel}.`;
+    ? `${duration.label} ${duration.value}. ${summary.repetitions} repetitions.`
+    : `${duration.label} ${duration.value}.`;
 
   return (
     <View style={styles.wrap} accessible accessibilityLabel={a11y}>
       <View style={[styles.stats, showPacePrint && styles.statsWithPrint, large && styles.statsLarge]}>
         <View style={styles.stat}>
-          <Text style={styles.statLabel}>Total duration</Text>
+          <Text style={styles.statLabel}>{duration.label}</Text>
           <Text
             style={styles.durationValue}
             maxFontSizeMultiplier={MaxFontScale.display}
           >
-            {durationLabel}
+            {duration.value}
           </Text>
+          {duration.subtitle != null && (
+            <Text style={styles.subtitleText}>{duration.subtitle}</Text>
+          )}
         </View>
         {summary.repetitions != null && (
           <View style={[styles.stat, !large && styles.statEnd]}>
@@ -102,6 +112,11 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: Colors.primary,
     fontVariant: ['tabular-nums'],
+  },
+  subtitleText: {
+    fontSize: FontSize.sm,
+    color: Colors.textMuted,
+    marginTop: 2,
   },
   repsValue: {
     fontSize: FontSize.xxl,

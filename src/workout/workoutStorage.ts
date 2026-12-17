@@ -234,6 +234,43 @@ export async function deleteWorkout(id: string): Promise<void> {
   }).catch(() => {});
 }
 
+export async function toggleFavorite(id: string): Promise<boolean> {
+  const existing = await loadWorkouts();
+  const idx = existing.findIndex((w) => w.id === id);
+  if (idx < 0) return false;
+  const next = !existing[idx].isFavorite;
+  existing[idx] = { ...existing[idx], isFavorite: next, updatedAt: Date.now() };
+  await saveWorkouts(existing);
+  return next;
+}
+
+export async function duplicateWorkout(id: string): Promise<WorkoutDefinition | null> {
+  const existing = await loadWorkouts();
+  const source = existing.find((w) => w.id === id);
+  if (!source) return null;
+  const now = Date.now();
+  const copy: WorkoutDefinition = {
+    ...source,
+    id: generateId(),
+    name: `${source.name} (copy)`,
+    isFavorite: false,
+    lastUsedAt: undefined,
+    createdAt: now,
+    updatedAt: now,
+  };
+  existing.unshift(copy);
+  await saveWorkouts(existing);
+  return copy;
+}
+
+export async function markWorkoutUsed(id: string): Promise<void> {
+  const existing = await loadWorkouts();
+  const idx = existing.findIndex((w) => w.id === id);
+  if (idx < 0) return;
+  existing[idx] = { ...existing[idx], lastUsedAt: Date.now() };
+  await saveWorkouts(existing);
+}
+
 // ── History ──────────────────────────────────────────────────────────
 
 let _historyLock: Promise<void> = Promise.resolve();

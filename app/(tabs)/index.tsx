@@ -179,13 +179,17 @@ export default function HomeScreen() {
 
   const inlineRecent = recentRuns.slice(0, RECENT_INLINE_LIMIT);
 
+  const openFreeRun = () => {
+    hapticTap();
+    track('home_free_run_tapped');
+    const draft = quickStartFactory('free_run');
+    setTempWorkout(draft, { source: 'quick_start' });
+    router.push(`/workout/run/${draft.id}` as any);
+  };
+
   const openQuickStart = (type: QuickStartType) => {
     hapticTap();
     track('home_template_tapped', { type });
-    if (type === 'custom') {
-      router.push('/workout/new' as any);
-      return;
-    }
     router.push({ pathname: '/workout/configure' as any, params: { quickStart: type } });
   };
 
@@ -222,6 +226,48 @@ export default function HomeScreen() {
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
       >
+        {/* ── Upcoming workout ── */}
+        {featuredWorkout && (
+          <TouchableOpacity
+            style={styles.upcomingCard}
+            onPress={() => openUpcoming(featuredWorkout)}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.upcomingTitle}>Upcoming workout</Text>
+            <Text style={styles.upcomingDetail}>
+              {formatUpcomingDate(featuredWorkout.date)}
+              {' \u00b7 '}
+              {estimateDuration(featuredWorkout) ?? ''}
+              {estimateDuration(featuredWorkout) ? ' ' : ''}
+              {featuredWorkout.day_label?.toLowerCase() || 'training'}
+            </Text>
+            <View style={styles.upcomingLink}>
+              <Text style={styles.upcomingLinkText}>View schedule</Text>
+              <Ionicons name="chevron-forward" size={14} color={Colors.primary} />
+            </View>
+          </TouchableOpacity>
+        )}
+
+        {/* ── Free run ── */}
+        <TouchableOpacity
+          style={styles.freeRunCard}
+          onPress={openFreeRun}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Free run: just you and the road"
+        >
+          <View style={styles.freeRunLeft}>
+            <View style={styles.freeRunIcon}>
+              <Ionicons name="play" size={16} color={Colors.black} />
+            </View>
+            <View>
+              <Text style={styles.freeRunTitle}>Free run</Text>
+              <Text style={styles.freeRunSubtitle}>Just you and the road</Text>
+            </View>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={Colors.black} />
+        </TouchableOpacity>
+
         {/* ── Workout templates ── */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Workout templates</Text>
@@ -252,28 +298,6 @@ export default function HomeScreen() {
             <Text style={styles.typesLinkText}>What's the difference, anyway?</Text>
           </TouchableOpacity>
         </View>
-
-        {/* ── Upcoming workout ── */}
-        {featuredWorkout && (
-          <TouchableOpacity
-            style={styles.upcomingCard}
-            onPress={() => openUpcoming(featuredWorkout)}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.upcomingTitle}>Upcoming workout</Text>
-            <Text style={styles.upcomingDetail}>
-              {formatUpcomingDate(featuredWorkout.date)}
-              {' \u00b7 '}
-              {estimateDuration(featuredWorkout) ?? ''}
-              {estimateDuration(featuredWorkout) ? ' ' : ''}
-              {featuredWorkout.day_label?.toLowerCase() || 'training'}
-            </Text>
-            <View style={styles.upcomingLink}>
-              <Text style={styles.upcomingLinkText}>View schedule</Text>
-              <Ionicons name="chevron-forward" size={14} color={Colors.primary} />
-            </View>
-          </TouchableOpacity>
-        )}
 
         {/* ── Recent workouts ── */}
         {inlineRecent.length > 0 && (
@@ -347,6 +371,40 @@ const styles = StyleSheet.create({
   scroll: {
     padding: Spacing.md,
     paddingBottom: Spacing.xxl,
+  },
+
+  // Free run
+  freeRunCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.primary,
+    borderRadius: BorderRadius.lg,
+    padding: Spacing.lg,
+    marginBottom: Spacing.lg,
+  },
+  freeRunLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+  },
+  freeRunIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(0,0,0,0.15)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  freeRunTitle: {
+    fontSize: FontSize.lg,
+    fontWeight: '800',
+    color: Colors.black,
+  },
+  freeRunSubtitle: {
+    fontSize: FontSize.sm,
+    color: 'rgba(0,0,0,0.65)',
+    marginTop: 1,
   },
 
   // Section

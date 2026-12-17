@@ -45,6 +45,7 @@ import {
   SEGMENT_DEFAULTS,
   intensityToEffort,
   effortToIntensity,
+  workoutDurationDisplay,
 } from '../workout/workoutTypes';
 import { loadSettings } from '../workout/workoutStorage';
 import type { PaceUnit } from '../pace/paceTypes';
@@ -439,7 +440,7 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
       )}
 
       <ScrollView ref={scrollRef} style={styles.scrollView} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
-        {showSummary && <WorkoutSummary workout={current} />}
+        {showSummary && <WorkoutSummary workout={current} paceUnit={paceUnit} />}
         {!hideName && (
           <>
             <Text style={styles.label}>Workout name</Text>
@@ -593,33 +594,34 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
         )}
 
         {/* Total — Quick Start keeps this in the top summary instead. */}
-        {!showSummary && ((category ?? categorizeWorkout(current)) === 'race' ? (
-          totalWorkoutDistanceMeters(current) != null && (
-            <View style={styles.totalRow}>
-              <Text style={styles.totalLabel}>Target Distance</Text>
-              <Text style={[styles.totalValue, { color: Colors.accent }]} maxFontSizeMultiplier={MaxFontScale.display}>
-                {formatDistanceShort(totalWorkoutDistanceMeters(current)!, paceUnit)}
-              </Text>
-            </View>
-          )
-        ) : (
-          <>
-            <View style={styles.totalRow}>
-              <Text style={styles.totalLabel}>Total Duration</Text>
-              <Text style={styles.totalValue} maxFontSizeMultiplier={MaxFontScale.display}>
-                {formatTime(totalWorkoutSeconds(current))}
-              </Text>
-            </View>
-            {totalWorkoutDistanceMeters(current) != null && (
-              <View style={[styles.totalRow, { marginTop: Spacing.sm }]}>
+        {!showSummary && (() => {
+          const isRace = (category ?? categorizeWorkout(current)) === 'race';
+          if (isRace && totalWorkoutDistanceMeters(current) != null) {
+            return (
+              <View style={styles.totalRow}>
                 <Text style={styles.totalLabel}>Target Distance</Text>
                 <Text style={[styles.totalValue, { color: Colors.accent }]} maxFontSizeMultiplier={MaxFontScale.display}>
                   {formatDistanceShort(totalWorkoutDistanceMeters(current)!, paceUnit)}
                 </Text>
               </View>
-            )}
-          </>
-        ))}
+            );
+          }
+          if (isRace) return null;
+          const duration = workoutDurationDisplay(current, paceUnit);
+          return (
+            <>
+              <View style={styles.totalRow}>
+                <Text style={styles.totalLabel}>{duration.label}</Text>
+                <Text style={styles.totalValue} maxFontSizeMultiplier={MaxFontScale.display}>
+                  {duration.value}
+                </Text>
+              </View>
+              {duration.subtitle != null && (
+                <Text style={styles.totalSubtitle}>{duration.subtitle}</Text>
+              )}
+            </>
+          );
+        })()}
 
         {/* Actions — new workout */}
         {!autoSave && !isPlanWorkout && !sessionMode && (
@@ -2924,6 +2926,7 @@ const styles = StyleSheet.create({
   totalRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs, justifyContent: 'space-between', alignItems: 'center', marginTop: Spacing.lg, padding: Spacing.md, backgroundColor: Colors.surface, borderRadius: BorderRadius.md },
   totalLabel: { fontSize: FontSize.md, color: Colors.textSecondary, fontWeight: '600' },
   totalValue: { fontSize: FontSize.xl, color: Colors.primary, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  totalSubtitle: { fontSize: FontSize.sm, color: Colors.textMuted, marginTop: Spacing.xs, paddingHorizontal: Spacing.md },
   actions: { marginTop: Spacing.xl, gap: Spacing.md },
   saveBtn: { flexDirection: 'row', backgroundColor: Colors.primary, paddingVertical: Spacing.md, borderRadius: BorderRadius.lg, alignItems: 'center', justifyContent: 'center', gap: Spacing.sm },
   saveBtnText: { color: Colors.black, fontSize: FontSize.lg, fontWeight: '800' },

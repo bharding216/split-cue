@@ -105,29 +105,49 @@ function WeeklyDistanceChart({
   }, [history]);
 
   const maxMeters = Math.max(...dailyMeters, 1);
+  const maxDisplay = toDisplayDistance(maxMeters, paceUnit);
+  const unit = distanceUnitLabel(paceUnit);
+
+  // Generate 3 y-axis ticks: 0, mid, max
+  const ticks = useMemo(() => {
+    if (maxDisplay < 0.1) return [0];
+    const mid = maxDisplay / 2;
+    return [maxDisplay, mid, 0];
+  }, [maxDisplay]);
 
   return (
     <View style={chartStyles.container}>
       <Text style={chartStyles.title}>Weekly distance</Text>
-      <View style={chartStyles.chart}>
-        {dailyMeters.map((meters, i) => {
-          const height = Math.max(4, (meters / maxMeters) * 120);
-          const dist = toDisplayDistance(meters, paceUnit);
-          return (
-            <View key={i} style={chartStyles.barCol}>
-              <View style={chartStyles.barTrack}>
-                <View
-                  style={[
-                    chartStyles.bar,
-                    { height },
-                    meters > 0 && chartStyles.barFilled,
-                  ]}
-                />
+      <View style={chartStyles.chartRow}>
+        {/* Y-axis labels */}
+        <View style={chartStyles.yAxis}>
+          {ticks.map((val, i) => (
+            <Text key={i} style={chartStyles.yLabel}>
+              {val > 0 ? `${val < 10 ? val.toFixed(1) : Math.round(val)}` : '0'} {i === 0 ? unit : ''}
+            </Text>
+          ))}
+        </View>
+
+        {/* Bars */}
+        <View style={chartStyles.chart}>
+          {dailyMeters.map((meters, i) => {
+            const height = Math.max(4, (meters / maxMeters) * 120);
+            return (
+              <View key={i} style={chartStyles.barCol}>
+                <View style={chartStyles.barTrack}>
+                  <View
+                    style={[
+                      chartStyles.bar,
+                      { height },
+                      meters > 0 && chartStyles.barFilled,
+                    ]}
+                  />
+                </View>
+                <Text style={chartStyles.barLabel}>{DAY_LABELS[i]}</Text>
               </View>
-              <Text style={chartStyles.barLabel}>{DAY_LABELS[i]}</Text>
-            </View>
-          );
-        })}
+            );
+          })}
+        </View>
       </View>
     </View>
   );
@@ -143,7 +163,24 @@ const chartStyles = StyleSheet.create({
     color: Colors.textPrimary,
     marginBottom: Spacing.md,
   },
+  chartRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  yAxis: {
+    width: 36,
+    justifyContent: 'space-between',
+    alignItems: 'flex-end',
+    paddingRight: Spacing.xs,
+    paddingBottom: Spacing.xs + FontSize.xs + 4,
+  },
+  yLabel: {
+    fontSize: 10,
+    color: Colors.textMuted,
+    fontVariant: ['tabular-nums'],
+  },
   chart: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'flex-end',
     height: 150,
