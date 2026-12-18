@@ -91,6 +91,12 @@ export default {
       } else if (path === '/mcp') {
         response = await handleMcp(request, env);
 
+      // OpenAI domain verification
+      } else if (path === '/.well-known/openai-apps-challenge') {
+        response = new Response('DJq2b2RsZumlPdP9URaXvBJw8QMXIemymqDiMkN3ZX4', {
+          headers: { 'Content-Type': 'text/plain' },
+        });
+
       // Health check
       } else if (path === '/health') {
         response = Response.json({ status: 'ok', server: 'splitcue-mcp' });

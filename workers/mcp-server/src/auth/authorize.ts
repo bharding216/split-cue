@@ -110,11 +110,22 @@ function consentPage(params: AuthParams, step: 'email' | 'otp', email?: string, 
       width: 100%;
       box-shadow: 0 2px 8px rgba(0,0,0,0.08);
     }
-    .brand { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.5px; color: ${COLORS.slate}; text-transform: uppercase; margin-bottom: 1rem; }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      color: ${COLORS.slate};
+      text-transform: uppercase;
+      margin-bottom: 1rem;
+    }
+    .brand img { width: 28px; height: 28px; border-radius: 6px; }
     h1 { font-size: 1.25rem; margin-bottom: 0.5rem; }
     p { color: ${COLORS.slate}; font-size: 0.9rem; line-height: 1.5; margin-bottom: 1.25rem; }
     label { display: block; font-size: 0.85rem; font-weight: 500; margin-bottom: 0.375rem; }
-    input[type="email"], input[type="text"] {
+    input[type="email"], input[type="text"], input[type="password"] {
       width: 100%;
       padding: 0.625rem 0.75rem;
       border: 1px solid #ddd;
@@ -150,7 +161,7 @@ function consentPage(params: AuthParams, step: 'email' | 'otp', email?: string, 
 </head>
 <body>
   <div class="card">
-    <div class="brand">SplitCue</div>
+    <div class="brand"><img src="https://splitcue.app/icon.png" alt="">SplitCue</div>
     <h1>Connect to ChatGPT</h1>
     <p>ChatGPT is requesting access to your workout data.</p>
     <ul class="scope-list">
@@ -168,7 +179,7 @@ function consentPage(params: AuthParams, step: 'email' | 'otp', email?: string, 
       <input type="hidden" name="action" value="send_otp">
       <label for="email">SplitCue account email</label>
       <input type="email" id="email" name="email" placeholder="you@example.com" required autofocus>
-      <input type="password" id="password" name="password" placeholder="Password (optional)" style="margin-top:0.25rem;">
+      <input type="password" id="password" name="password" placeholder="Password (optional)">
       <button type="submit">Continue</button>
     </form>
     ` : `
