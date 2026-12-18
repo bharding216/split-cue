@@ -28,6 +28,7 @@ import { useFeedbackButton } from '../../../src/components/FeedbackHeaderButton'
 import { useHeartRateMonitor } from '../../../src/hooks/useHeartRateMonitor';
 import { shareSplitCue } from '../../../src/sharing/shareApp';
 import { PREMIUM_VOICES } from '../../../src/audio/voiceCatalog';
+import { CHATGPT_INTEGRATION_ENABLED } from '../../../src/chatgpt/useChatGpt';
 
 const APP_STORE_URL =
   'https://apps.apple.com/us/app/pacecue-interval-timer/id6809834816';
@@ -146,7 +147,7 @@ export default function SettingsHubScreen() {
         {
           icon: 'link-outline',
           title: 'Connected apps',
-          description: 'Strava, ChatGPT',
+          description: CHATGPT_INTEGRATION_ENABLED ? 'Strava, ChatGPT' : 'Strava',
           route: '/settings/connected-apps',
         },
       ],
