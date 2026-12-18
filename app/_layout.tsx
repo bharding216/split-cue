@@ -33,7 +33,7 @@ import { AuthProvider, useAuth } from '../src/contexts/AuthContext';
 import { SubscriptionProvider, useSubscription } from '../src/contexts/SubscriptionContext';
 import { TrainingPlanProvider, useTrainingPlan } from '../src/contexts/TrainingPlanContext';
 import { initVoice, prepareUpcomingPlanWorkouts } from '../src/audio/prepareVoice';
-import { syncAll } from '../src/sync/cloudSync';
+import { syncAll, startRealtimeSync } from '../src/sync/cloudSync';
 import {
   maybePromptForFeatureUpdates,
   refreshPushToken,
@@ -183,7 +183,13 @@ function RootLayoutInner() {
       }
     });
 
-    return () => subscription.remove();
+    // Live-sync: pick up workouts created externally (e.g. via ChatGPT)
+    const stopRealtime = startRealtimeSync(user.id);
+
+    return () => {
+      subscription.remove();
+      stopRealtime();
+    };
   }, [user?.id]);
 
   // Offer a shared planned workout for the same date on the recipient's

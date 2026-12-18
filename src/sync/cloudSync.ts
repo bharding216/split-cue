@@ -11,7 +11,9 @@
  * Soft deletes via `deleted_at` ensure deletions propagate correctly.
  */
 
+import { AppState } from 'react-native';
 import { supabase } from '../analytics/supabaseClient';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import {
   loadWorkouts,
   saveWorkouts,
@@ -52,6 +54,73 @@ export function getSyncStatus(): SyncStatus {
 export function onSyncStatusChange(fn: (status: SyncStatus) => void): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);
+}
+
+// ── Realtime: live sync when workouts are created externally ──
+
+let realtimeChannel: RealtimeChannel | null = null;
+let realtimeUserId: string | null = null;
+
+/**
+ * Subscribe to Supabase Realtime for INSERT events on cloud_workouts.
+ * When ChatGPT (or another external source) creates a workout, the app
+ * picks it up within seconds instead of waiting for a foreground sync.
+ *
+ * The subscription is paused when the app is backgrounded and resumed
+ * on foreground to avoid holding an idle WebSocket.
+ */
+export function startRealtimeSync(userId: string): () => void {
+  // Already subscribed for this user
+  if (realtimeChannel && realtimeUserId === userId) {
+    return () => stopRealtimeSync();
+  }
+  stopRealtimeSync();
+  realtimeUserId = userId;
+
+  const subscribe = () => {
+    if (realtimeChannel) return;
+    realtimeChannel = supabase
+      .channel('cloud_workouts_insert')
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'cloud_workouts',
+          filter: `user_id=eq.${userId}`,
+        },
+        () => {
+          // A new workout appeared — run a full sync so local state is updated.
+          syncAll(userId);
+        },
+      )
+      .subscribe();
+  };
+
+  subscribe();
+
+  // Pause/resume the channel around app backgrounding
+  const appStateSubscription = AppState.addEventListener('change', (state) => {
+    if (state === 'active') {
+      subscribe();
+    } else if (realtimeChannel) {
+      supabase.removeChannel(realtimeChannel);
+      realtimeChannel = null;
+    }
+  });
+
+  return () => {
+    appStateSubscription.remove();
+    stopRealtimeSync();
+  };
+}
+
+function stopRealtimeSync() {
+  if (realtimeChannel) {
+    supabase.removeChannel(realtimeChannel);
+    realtimeChannel = null;
+  }
+  realtimeUserId = null;
 }
 
 // ── Track local deletions ────────────────────────────────────
