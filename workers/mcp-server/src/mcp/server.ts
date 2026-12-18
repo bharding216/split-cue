@@ -16,6 +16,8 @@ import { registerGetWorkout } from './tools/getWorkout';
 import { registerCompareWorkouts } from './tools/compareWorkouts';
 import { registerGetTrainingSummary } from './tools/getTrainingSummary';
 import { registerCreateWorkout } from './tools/createWorkout';
+import { registerGetProfile } from './tools/getProfile';
+import { touchConnectionUsage } from '../data/supabase';
 
 /** Extract and verify the Bearer token from the Authorization header. */
 async function authenticate(request: Request, env: Env): Promise<McpTokenPayload | null> {
@@ -72,6 +74,7 @@ export async function handleMcp(request: Request, env: Env): Promise<Response> {
   // Register all tools, passing env and the authenticated user ID
   const userId = tokenPayload.sub;
   const scopes = tokenPayload.scope.split(' ').filter(Boolean);
+  registerGetProfile(server, env, userId);
   registerListWorkouts(server, env, userId);
   registerGetWorkout(server, env, userId);
   registerCompareWorkouts(server, env, userId);
@@ -93,6 +96,12 @@ export async function handleMcp(request: Request, env: Env): Promise<Response> {
       clientId: 'chatgpt',
       scopes: tokenPayload.scope.split(' '),
     },
+  });
+
+  // Update last_used_at on the user's connection (fire-and-forget).
+  // Uses user_id to find the active connection rather than the refresh hash.
+  touchConnectionUsage(env, userId).catch((err) => {
+    console.warn('Failed to update last_used_at:', err);
   });
 
   // Clean up

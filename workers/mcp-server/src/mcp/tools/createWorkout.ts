@@ -97,6 +97,7 @@ export function registerCreateWorkout(server: McpServer, env: Env, userId: strin
         'Total workout auto-finish distance in meters. Only for race-distance workouts (e.g. 5000 for 5K).',
       ),
     },
+    { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     async ({ name, category, blocks, targetDistanceMeters }) => {
       try {
         const now = Date.now();

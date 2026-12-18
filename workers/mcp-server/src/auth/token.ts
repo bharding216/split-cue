@@ -88,8 +88,9 @@ async function handleAuthorizationCode(params: URLSearchParams, env: Env): Promi
     );
   }
 
-  // Validate redirect_uri matches
-  if (redirectUri && redirectUri !== codeData.redirect_uri) {
+  // Validate redirect_uri — required per RFC 6749 §4.1.3 when it was
+  // included in the authorization request (which it always is for us).
+  if (!redirectUri || redirectUri !== codeData.redirect_uri) {
     return Response.json(
       { error: 'invalid_grant', error_description: 'redirect_uri mismatch' },
       { status: 400 },

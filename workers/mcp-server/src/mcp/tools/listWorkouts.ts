@@ -64,6 +64,7 @@ export function registerListWorkouts(server: McpServer, env: Env, userId: string
       limit: z.number().int().min(1).max(50).optional().describe('Number of workouts to return (default 10, max 50).'),
       cursor: z.number().int().min(0).optional().describe('Offset for pagination. Pass the next_cursor value from a previous response.'),
     },
+    { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async ({ date_from, date_to, workout_type, limit, cursor }) => {
       const pageSize = limit ?? 10;
       const offset = cursor ?? 0;

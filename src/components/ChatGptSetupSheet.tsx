@@ -2,9 +2,9 @@
  * ChatGptSetupSheet — in-app bottom sheet that walks the user through
  * connecting SplitCue to ChatGPT via the MCP server.
  *
- * Replaces the old "How to connect" button that opened an external URL.
- * Keeps everything in-app: numbered steps, a copy-to-clipboard MCP URL,
- * and a button that opens ChatGPT directly.
+ * The user copies the MCP URL, adds it in ChatGPT settings, and
+ * verifies their SplitCue account with an email OTP during the
+ * OAuth consent flow.
  */
 
 import React, { useState } from 'react';
@@ -131,6 +131,17 @@ export function ChatGptSetupSheet({ visible, onClose }: ChatGptSetupSheetProps) 
               </View>
             </View>
 
+            {/* Step 4 */}
+            <View style={styles.step}>
+              <StepNumber n={4} />
+              <View style={styles.stepContent}>
+                <Text style={styles.stepTitle}>Return to SplitCue</Text>
+                <Text style={styles.stepDesc}>
+                  Come back here and your connection status will update automatically.
+                </Text>
+              </View>
+            </View>
+
             {/* What ChatGPT can do */}
             <View style={styles.capabilities}>
               <Text style={styles.capTitle}>What ChatGPT can do</Text>
@@ -148,7 +159,7 @@ export function ChatGptSetupSheet({ visible, onClose }: ChatGptSetupSheetProps) 
             </View>
 
             <Text style={styles.footnote}>
-              You can disconnect at any time from Settings → Connected Apps.
+              You can disconnect at any time from Settings \u2192 Connected apps.
             </Text>
           </ScrollView>
 
