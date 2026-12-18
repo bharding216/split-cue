@@ -344,9 +344,9 @@ export function PreRunSettings({ settings, onUpdate, hasDistanceFeature }: PreRu
 
           {hasDistanceFeature && !settings.paceTrackingEnabled && (
             <View style={styles.hintRow}>
-              <Ionicons name="information-circle-outline" size={16} color={Colors.accent} />
+              <Ionicons name="warning-outline" size={16} color={Colors.warning} />
               <Text style={styles.hintText}>
-                This workout has distance intervals. GPS will auto-enable when you start.
+                This workout has distance intervals that require GPS tracking. Enable GPS in Pace settings for distance intervals to work.
               </Text>
             </View>
           )}

@@ -1002,11 +1002,14 @@ export function useWorkoutRunner(
   // Start or stop GPS when the user toggles pace tracking mid-run.
   // The initial start happens inside `start()`, but if the user turns GPS
   // on after the run began, nothing was calling paceTracker.start().
+  // paceTrackingEnabled is the hard gate: GPS never starts when it's off,
+  // even if other features (distance callouts, distance cues) would want it.
   const needsGpsNow =
-    settings.paceMode !== 'off' ||
-    hasDistanceFeature(workout) ||
-    distanceProgressCuesNeedGps(settings) ||
-    settings.distanceCalloutEnabled;
+    settings.paceTrackingEnabled &&
+    (settings.paceMode !== 'off' ||
+      hasDistanceFeature(workout) ||
+      distanceProgressCuesNeedGps(settings) ||
+      settings.distanceCalloutEnabled);
   useEffect(() => {
     const phase = engineRef.current.phase;
     if (phase !== 'running' && phase !== 'paused') return;
@@ -1101,12 +1104,14 @@ export function useWorkoutRunner(
     playCue('intervalStart', settingsRef.current.audioCueMode, startCueCtx);
     if (settingsRef.current.hapticEnabled) hapticIntervalChange();
 
-    // Start pace tracking if enabled, for distance workouts, or when cues are by distance
+    // Start pace tracking if enabled, for distance workouts, or when cues are by distance.
+    // paceTrackingEnabled is the hard gate: GPS never starts when it's off.
     const needsGps =
-      settingsRef.current.paceMode !== 'off' ||
-      hasDistanceFeature(workout) ||
-      distanceProgressCuesNeedGps(settingsRef.current) ||
-      settingsRef.current.distanceCalloutEnabled;
+      settingsRef.current.paceTrackingEnabled &&
+      (settingsRef.current.paceMode !== 'off' ||
+        hasDistanceFeature(workout) ||
+        distanceProgressCuesNeedGps(settingsRef.current) ||
+        settingsRef.current.distanceCalloutEnabled);
     usesGpsRef.current = needsGps;
     if (needsGps) {
       paceTrackerRef.current.reset();
