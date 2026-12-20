@@ -69,8 +69,15 @@ export default function ConfigureWorkoutScreen() {
     return JSON.stringify(stripMeta(workout)) !== initialSnapshot.current;
   }, [workout]);
 
-  // Warn before discarding unsaved edits on back-swipe / hardware back.
-  usePreventRemove(hasUnsavedEdits, ({ data }) => {
+  // Guard against losing unsaved edits on back-swipe / hardware back.
+  // `guardBypass` is flipped to true when the user intentionally navigates
+  // away (starting a workout or confirming discard). The pending navigation
+  // is deferred to a useEffect so the guard is already lowered by the time
+  // the navigator fires `beforeRemove` again — avoiding an infinite loop.
+  const [guardBypass, setGuardBypass] = useState(false);
+  const pendingNavRef = useRef<(() => void) | null>(null);
+
+  usePreventRemove(hasUnsavedEdits && !guardBypass, ({ data }) => {
     Alert.alert(
       'Discard changes?',
       'Your edits to this workout haven\u2019t been saved.',
@@ -79,11 +86,22 @@ export default function ConfigureWorkoutScreen() {
         {
           text: 'Discard',
           style: 'destructive',
-          onPress: () => navigation.dispatch(data.action),
+          onPress: () => {
+            pendingNavRef.current = () => navigation.dispatch(data.action);
+            setGuardBypass(true);
+          },
         },
       ],
     );
   });
+
+  useEffect(() => {
+    if (guardBypass && pendingNavRef.current) {
+      const nav = pendingNavRef.current;
+      pendingNavRef.current = null;
+      nav();
+    }
+  }, [guardBypass]);
 
   const handleChange = useCallback((updated: WorkoutDefinition) => {
     setWorkout(updated);
@@ -111,7 +129,9 @@ export default function ConfigureWorkoutScreen() {
     if (meta.quickStartType) {
       saveQuickStartDefault(meta.quickStartType, w).catch(() => {});
     }
-    router.replace(`/workout/run/${named.id}?autoStart=1`);
+    // Bypass the unsaved-edits guard — the edits ARE the run configuration.
+    pendingNavRef.current = () => router.replace(`/workout/run/${named.id}?autoStart=1`);
+    setGuardBypass(true);
   }, [workout, meta, router, latestRef]);
 
   const saveAsNew = useCallback(async (w: WorkoutDefinition, isCopy: boolean) => {
