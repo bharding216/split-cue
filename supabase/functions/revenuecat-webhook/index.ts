@@ -122,6 +122,37 @@ Deno.serve(async (req) => {
   );
 
   switch (event.type) {
+    case "NON_RENEWING_PURCHASE": {
+      // Lifetime unlock — no expiration, never renews.
+      const upsertData: Record<string, unknown> = {
+        user_id: userId,
+        tier: "pro",
+        status: "active",
+        provider,
+        provider_subscription_id: event.product_id ?? null,
+        purchase_type: "lifetime",
+        current_period_start: periodStart,
+        current_period_end: null,
+        canceled_at: null,
+        updated_at: now,
+      };
+
+      const { error } = await adminClient
+        .from("subscriptions")
+        .upsert(upsertData, { onConflict: "user_id" });
+
+      if (error) {
+        console.error("[revenuecat-webhook] Lifetime upsert failed:", error);
+        return new Response(
+          JSON.stringify({ error: "Database upsert failed" }),
+          { status: 500, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      console.log(`[revenuecat-webhook] Lifetime purchase synced for user ${userId}`);
+      break;
+    }
+
     case "INITIAL_PURCHASE":
     case "RENEWAL":
     case "UNCANCELLATION": {

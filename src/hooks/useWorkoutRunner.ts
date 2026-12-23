@@ -59,6 +59,7 @@ import {
   intervalProgressCue,
   distanceProgressPhrase,
   distanceSplitCue,
+  timeSplitCue,
   paceCue,
   heartRateCue,
   GPS_OFF_CUE_TEXT,
@@ -77,7 +78,12 @@ import {
 } from '../heartRate/hrStats';
 import type { HrConnection, WorkoutHeartRate } from '../heartRate/hrTypes';
 import { createOdometer, type GpsSample, type PaceState } from '../pace/paceTypes';
+import type { DistanceAlgorithm } from '../workout/workoutTypes';
 import { advanceOdometer } from '../pace/paceTracker';
+import {
+  createDistanceEngine,
+  advanceDistance,
+} from '../pace/distanceEngine';
 import {
   hapticIntervalChange,
   hapticWarning,
@@ -99,7 +105,7 @@ import {
 import { onlyCooldownRemains } from '../review/reviewSchedule';
 import { track } from '../analytics/track';
 import { getPowerSnapshot } from '../analytics/deviceInfo';
-import { gpsQuality } from '../analytics/runContext';
+import { gpsQuality, gpsInitialQuality, gpsGapCount5s } from '../analytics/runContext';
 import {
   buildWorkoutContext,
   getRunHistoryContext,
@@ -143,14 +149,26 @@ function buildVerboseCueContext(
  * Convert raw GPS track segments into compact RoutePoints with cumulative distance.
  * Distance is not counted across segment boundaries (pauses).
  */
-function samplesToRoute(segments: GpsSample[][]): RoutePoint[] {
+function samplesToRoute(
+  segments: GpsSample[][],
+  algorithm: DistanceAlgorithm = 'speed',
+): RoutePoint[] {
   let cumDist = 0;
   const route: RoutePoint[] = [];
+  // Use 'speed' or 'positional' for the route — in shadow mode the route
+  // records the authoritative (speed) distances so it matches totalDistanceMeters.
+  const routeAlgorithm: DistanceAlgorithm =
+    algorithm === 'shadow' ? 'speed' : algorithm;
+  let engine = createDistanceEngine(routeAlgorithm);
   for (const samples of segments) {
-    let odometer = createOdometer();
+    // Reset odometer state between segments (pause/resume gaps).
+    engine = {
+      ...createDistanceEngine(routeAlgorithm),
+      totalMeters: engine.totalMeters,
+    };
     for (const sample of samples) {
-      const step = advanceOdometer(odometer, sample);
-      odometer = step.odometer;
+      const step = advanceDistance(engine, sample);
+      engine = step.engine;
       cumDist += step.meters;
       route.push({
         lat: sample.latitude,
@@ -158,6 +176,8 @@ function samplesToRoute(segments: GpsSample[][]): RoutePoint[] {
         alt: sample.altitude,
         ts: sample.timestamp,
         dist: cumDist,
+        spd: sample.speed,
+        acc: sample.accuracy,
       });
     }
   }
@@ -241,6 +261,7 @@ export function useWorkoutRunner(
   const paceTracker = usePaceTracker(
     settings.paceMode !== 'off',
     settings.paceWindow,
+    settings.distanceAlgorithm,
   );
   const paceTrackerRef = useRef(paceTracker);
   paceTrackerRef.current = paceTracker;
@@ -299,6 +320,8 @@ export function useWorkoutRunner(
   const lastHrAnnounceMark = useRef(0);
   /** Last announced step for total-distance callouts (meters). */
   const lastDistanceCalloutMark = useRef(0);
+  /** Last announced step for total-time callouts (seconds). */
+  const lastTimeCalloutMark = useRef(0);
   /** Running time in the current interval, excluding pauses. Used when the interval has no duration. */
   const intervalElapsedMsRef = useRef(resumeFrom?.intervalElapsedMs ?? 0);
   const lastRunningTickAtRef = useRef(0);
@@ -316,6 +339,8 @@ export function useWorkoutRunner(
     settings.hrAnnouncementFrequency,
     settings.distanceCalloutEnabled,
     settings.distanceCalloutStep,
+    settings.timeCalloutEnabled,
+    settings.timeCalloutStep,
   ].join(':');
   const cueScheduleKeyRef = useRef(cueScheduleKey);
   if (cueScheduleKeyRef.current !== cueScheduleKey) {
@@ -375,7 +400,12 @@ export function useWorkoutRunner(
           engineRef.current.totalElapsedMs,
           paceTrackerRef.current.getSampleCounts(),
         ),
+        ...gpsInitialQuality(
+          paceTrackerRef.current.getFullTrack(),
+          engineRef.current.startedAt,
+        ),
         gps_gap_count: paceTrackerRef.current.getGapCount(),
+        gps_gap_count_5s: gpsGapCount5s(paceTrackerRef.current.getFullTrack()),
         run_has_hr: heartRateRef.current.getSamples().length > 0,
       };
       const batteryStart = batteryAtStartRef.current;
@@ -514,6 +544,7 @@ export function useWorkoutRunner(
     const hrSamples = downsampleHeartRate(allHrSamples);
     const entryId = generateId();
     if (hrSummary) saveHeartRateSamples(entryId, hrSamples);
+    const shadow = paceTrackerRef.current.getShadowDiagnostics();
     const entry: CompletedWorkout = {
       id: entryId,
       workoutId: workout.id,
@@ -522,7 +553,7 @@ export function useWorkoutRunner(
       totalDurationMs: elapsedMs,
       splits: [...splitsRef.current],
       totalDistanceMeters: ps.totalDistanceMeters > 0 ? ps.totalDistanceMeters : undefined,
-      route: trackSegments.length > 0 ? samplesToRoute(trackSegments) : undefined,
+      route: trackSegments.length > 0 ? samplesToRoute(trackSegments, settingsRef.current.distanceAlgorithm) : undefined,
       configuration: workout,
       templateId: sessionMeta?.templateId,
       planWorkoutId: sessionMeta?.planWorkoutId,
@@ -535,6 +566,7 @@ export function useWorkoutRunner(
             sampleCount: hrSamples.length,
           }
         : undefined,
+      shadowDiagnostics: shadow,
     };
     setCompletedEntryId(entryId);
     setCompletedRoute(entry.route ?? null);
@@ -859,6 +891,21 @@ export function useWorkoutRunner(
             }
           }
 
+          // Total-elapsed-time callouts (workout-level, skip during timed intervals with active progress cues)
+          if (settingsNow.timeCalloutEnabled) {
+            const workoutSec = Math.floor(workoutElapsedAt(nowMs) / 1000);
+            const timeStep = settingsNow.timeCalloutStep;
+            const skipForTimedInterval =
+              !isDistanceInterval(ci) && settingsNow.progressCueBasis !== 'distance';
+            if (!skipForTimedInterval) {
+              const timeMark = nextCueMark(workoutSec, timeStep, lastTimeCalloutMark.current);
+              if (timeMark != null) {
+                lastTimeCalloutMark.current = timeMark;
+                phrases.push(timeSplitCue(timeMark * timeStep));
+              }
+            }
+          }
+
           if (phrases.length > 0) {
             speakCuePhrases(phrases, settingsNow.audioCueMode);
           }
@@ -955,11 +1002,14 @@ export function useWorkoutRunner(
   // Start or stop GPS when the user toggles pace tracking mid-run.
   // The initial start happens inside `start()`, but if the user turns GPS
   // on after the run began, nothing was calling paceTracker.start().
+  // paceTrackingEnabled is the hard gate: GPS never starts when it's off,
+  // even if other features (distance callouts, distance cues) would want it.
   const needsGpsNow =
-    settings.paceMode !== 'off' ||
-    hasDistanceFeature(workout) ||
-    distanceProgressCuesNeedGps(settings) ||
-    settings.distanceCalloutEnabled;
+    settings.paceTrackingEnabled &&
+    (settings.paceMode !== 'off' ||
+      hasDistanceFeature(workout) ||
+      distanceProgressCuesNeedGps(settings) ||
+      settings.distanceCalloutEnabled);
   useEffect(() => {
     const phase = engineRef.current.phase;
     if (phase !== 'running' && phase !== 'paused') return;
@@ -1054,12 +1104,14 @@ export function useWorkoutRunner(
     playCue('intervalStart', settingsRef.current.audioCueMode, startCueCtx);
     if (settingsRef.current.hapticEnabled) hapticIntervalChange();
 
-    // Start pace tracking if enabled, for distance workouts, or when cues are by distance
+    // Start pace tracking if enabled, for distance workouts, or when cues are by distance.
+    // paceTrackingEnabled is the hard gate: GPS never starts when it's off.
     const needsGps =
-      settingsRef.current.paceMode !== 'off' ||
-      hasDistanceFeature(workout) ||
-      distanceProgressCuesNeedGps(settingsRef.current) ||
-      settingsRef.current.distanceCalloutEnabled;
+      settingsRef.current.paceTrackingEnabled &&
+      (settingsRef.current.paceMode !== 'off' ||
+        hasDistanceFeature(workout) ||
+        distanceProgressCuesNeedGps(settingsRef.current) ||
+        settingsRef.current.distanceCalloutEnabled);
     usesGpsRef.current = needsGps;
     if (needsGps) {
       paceTrackerRef.current.reset();

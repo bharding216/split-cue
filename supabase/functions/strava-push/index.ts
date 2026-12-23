@@ -2,10 +2,11 @@
  * strava-push — Supabase Edge Function
  *
  * Uploads a completed workout to Strava. Accepts workout metadata and
- * an optional GPX string. Handles token refresh automatically.
+ * optional TCX or GPX strings. Handles token refresh automatically.
  *
- * If GPX is provided, uses the Strava upload endpoint (POST /api/v3/uploads).
- * Otherwise falls back to creating a manual activity (POST /api/v3/activities).
+ * New mobile app versions send TCX (carries GPS, distance, and HR).
+ * Legacy mobile app versions may still send GPX (Strava recalculates distance).
+ * Workouts with neither TCX nor GPX fall back to POST /api/v3/activities (manual entry).
  *
  * Deploy:  supabase functions deploy strava-push
  * Secrets: STRAVA_CLIENT_ID, STRAVA_CLIENT_SECRET (shared with strava-auth)
@@ -119,18 +120,22 @@ async function getValidToken(
 
 // ── Upload helpers ───────────────────────────────────────────
 
-/** Upload a GPX file to Strava's upload endpoint. */
-async function uploadGpx(
+/** Upload a GPX or TCX file to Strava's upload endpoint. */
+async function uploadActivityFile(
   accessToken: string,
-  gpx: string,
+  fileContent: string,
+  dataType: "gpx" | "tcx",
   name: string,
   description: string,
   trainer: boolean,
   stravaTags: string[],
 ): Promise<{ uploadId: number; activityId?: number }> {
+  const mimeType = dataType === "gpx" ? "application/gpx+xml" : "application/vnd.garmin.tcx+xml";
+  const fileName = `workout.${dataType}`;
+
   const formData = new FormData();
-  formData.append("file", new Blob([gpx], { type: "application/gpx+xml" }), "workout.gpx");
-  formData.append("data_type", "gpx");
+  formData.append("file", new Blob([fileContent], { type: mimeType }), fileName);
+  formData.append("data_type", dataType);
   formData.append("name", name);
   formData.append("description", description);
   formData.append("sport_type", "Run");
@@ -145,7 +150,7 @@ async function uploadGpx(
 
   if (!res.ok) {
     const errText = await res.text();
-    console.error("Strava GPX upload failed:", res.status, errText);
+    console.error(`Strava ${dataType.toUpperCase()} upload failed:`, res.status, errText);
 
     // Check for duplicate activity
     if (res.status === 409 || errText.includes("duplicate")) {
@@ -240,7 +245,12 @@ interface PushRequest {
   completedAt: number; // epoch ms
   totalDurationMs: number;
   totalDistanceMeters?: number;
-  gpx?: string; // GPX XML string (optional)
+  /** TCX XML string — route-based uploads carry GPS + distance + HR;
+   *  indoor uploads carry time + HR only. New app versions use this. */
+  tcx?: string;
+  /** Legacy GPX XML string — older app versions send this instead of TCX.
+   *  Strava recalculates distance from coordinates (no per-trackpoint distance). */
+  gpx?: string;
   tags?: string[];
   notes?: string;
 }
@@ -279,7 +289,7 @@ Deno.serve(async (req) => {
     }
 
     const body: PushRequest = await req.json();
-    const { workoutName, completedAt, totalDurationMs, totalDistanceMeters, gpx } = body;
+    const { workoutName, completedAt, totalDurationMs, totalDistanceMeters, tcx, gpx } = body;
     const tags = Array.isArray(body.tags)
       ? body.tags.filter((t): t is string => typeof t === "string")
       : undefined;
@@ -310,16 +320,24 @@ Deno.serve(async (req) => {
     const trainer = tags?.includes("Treadmill") ?? false;
     const stravaTags = toStravaTags(tags);
 
-    if (gpx) {
-      // Upload with GPS route
-      const result = await uploadGpx(accessToken, gpx, workoutName, description, trainer, stravaTags);
+    // Route: TCX (preferred) → GPX (legacy) → manual activity.
+    // Both upload paths throw on failure — errors must NOT silently
+    // fall through to manual activity creation.
+    if (tcx) {
+      const result = await uploadActivityFile(accessToken, tcx, "tcx", workoutName, description, trainer, stravaTags);
+      return jsonResponse({
+        success: true,
+        uploadId: result.uploadId,
+        activityId: result.activityId,
+      });
+    } else if (gpx) {
+      const result = await uploadActivityFile(accessToken, gpx, "gpx", workoutName, description, trainer, stravaTags);
       return jsonResponse({
         success: true,
         uploadId: result.uploadId,
         activityId: result.activityId,
       });
     } else {
-      // Create a manual activity without GPS
       const result = await createManualActivity(
         accessToken,
         workoutName,

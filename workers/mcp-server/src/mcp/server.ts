@@ -1,8 +1,9 @@
 /**
  * MCP server setup with Streamable HTTP transport.
  *
- * Creates a stateless McpServer with four read-only tools, then handles
- * each incoming request through WebStandardStreamableHTTPServerTransport.
+ * Creates a stateless McpServer with read tools (list, get, compare,
+ * summary) and an optional write tool (create_workout, gated by the
+ * workouts:write scope). Each request gets a fresh server instance.
  * JWT auth is verified before any tool call executes.
  */
 
@@ -14,6 +15,9 @@ import { registerListWorkouts } from './tools/listWorkouts';
 import { registerGetWorkout } from './tools/getWorkout';
 import { registerCompareWorkouts } from './tools/compareWorkouts';
 import { registerGetTrainingSummary } from './tools/getTrainingSummary';
+import { registerCreateWorkout } from './tools/createWorkout';
+import { registerGetProfile } from './tools/getProfile';
+import { touchConnectionUsage } from '../data/supabase';
 
 /** Extract and verify the Bearer token from the Authorization header. */
 async function authenticate(request: Request, env: Env): Promise<McpTokenPayload | null> {
@@ -34,7 +38,7 @@ export async function handleMcp(request: Request, env: Env): Promise<Response> {
         status: 401,
         headers: {
           'Content-Type': 'application/json',
-          'WWW-Authenticate': `Bearer resource_metadata="${env.MCP_ORIGIN}/.well-known/oauth-protected-resource", scope="workouts:read"`,
+          'WWW-Authenticate': `Bearer resource_metadata="${env.MCP_ORIGIN}/.well-known/oauth-protected-resource", scope="workouts:read workouts:write"`,
         },
       },
     );
@@ -48,10 +52,12 @@ export async function handleMcp(request: Request, env: Env): Promise<Response> {
         tools: {},
       },
       instructions: [
-        'SplitCue MCP server provides read-only access to a runner\'s completed workout data.',
+        'SplitCue MCP server provides access to a runner\'s workout data.',
         'Use list_workouts to browse recent runs, get_workout for full detail on a single run,',
         'compare_workouts to analyze trends across multiple runs, and get_training_summary',
         'for aggregate stats over a date range.',
+        'If the user has granted workouts:write scope, use create_workout to build a new',
+        'structured workout in their SplitCue library. The workout syncs to their app automatically.',
         'All data comes from the authenticated user\'s SplitCue account.',
         'IMPORTANT: Each workout has two time values.',
         'elapsed_time is the total wall-clock time from start to finish, including any pauses.',
@@ -67,10 +73,13 @@ export async function handleMcp(request: Request, env: Env): Promise<Response> {
 
   // Register all tools, passing env and the authenticated user ID
   const userId = tokenPayload.sub;
+  const scopes = tokenPayload.scope.split(' ').filter(Boolean);
+  registerGetProfile(server, env, userId);
   registerListWorkouts(server, env, userId);
   registerGetWorkout(server, env, userId);
   registerCompareWorkouts(server, env, userId);
   registerGetTrainingSummary(server, env, userId);
+  registerCreateWorkout(server, env, userId, scopes);
 
   // Create stateless transport with JSON responses (no SSE streaming)
   const transport = new WebStandardStreamableHTTPServerTransport({
@@ -87,6 +96,12 @@ export async function handleMcp(request: Request, env: Env): Promise<Response> {
       clientId: 'chatgpt',
       scopes: tokenPayload.scope.split(' '),
     },
+  });
+
+  // Update last_used_at on the user's connection (fire-and-forget).
+  // Uses user_id to find the active connection rather than the refresh hash.
+  touchConnectionUsage(env, userId).catch((err) => {
+    console.warn('Failed to update last_used_at:', err);
   });
 
   // Clean up

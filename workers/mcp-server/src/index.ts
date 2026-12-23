@@ -10,6 +10,8 @@ import { handleProtectedResource, handleOAuthMetadata } from './auth/metadata';
 import { handleAuthorize } from './auth/authorize';
 import { handleToken } from './auth/token';
 import { handleRevoke } from './auth/revoke';
+// Handoff routes kept for backward compatibility but will return 410 Gone
+// import { handleHandoff, handlePrepare } from './auth/handoff';
 import { handleMcp } from './mcp/server';
 
 export interface Env {
@@ -28,7 +30,7 @@ const CORS_HEADERS: Record<string, string> = {
 };
 
 /** Paths that should be rate-limited (token and tool calls). */
-const RATE_LIMITED_PATHS = new Set(['/oauth/token', '/oauth/authorize', '/oauth/revoke', '/mcp']);
+const RATE_LIMITED_PATHS = new Set(['/oauth/token', '/oauth/authorize', '/oauth/revoke', '/oauth/handoff', '/mcp']);
 
 /** Check per-IP rate limit. Returns true if the request should be blocked. */
 async function isRateLimited(request: Request, env: Env, path: string): Promise<boolean> {
@@ -79,10 +81,21 @@ export default {
         response = await handleToken(request, env);
       } else if (path === '/oauth/revoke') {
         response = await handleRevoke(request, env);
+      } else if (path === '/oauth/handoff' || path === '/oauth/prepare') {
+        response = Response.json(
+          { error: 'Handoff flow has been removed. Use the standard OAuth flow.' },
+          { status: 410 },
+        );
 
       // MCP endpoint
       } else if (path === '/mcp') {
         response = await handleMcp(request, env);
+
+      // OpenAI domain verification
+      } else if (path === '/.well-known/openai-apps-challenge') {
+        response = new Response('DJq2b2RsZumlPdP9URaXvBJw8QMXIemymqDiMkN3ZX4', {
+          headers: { 'Content-Type': 'text/plain' },
+        });
 
       // Health check
       } else if (path === '/health') {

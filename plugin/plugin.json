@@ -1,0 +1,111 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "splitcue",
+  "version": "1.0.0",
+  "description": "Access your SplitCue running data in ChatGPT. View completed workouts, analyze pace and training trends, compare runs, and create new structured workouts that sync to the SplitCue app.",
+  "author": {
+    "name": "Surmount Web Services LLC",
+    "email": "brandonaharding@gmail.com",
+    "url": "https://splitcue.app"
+  },
+  "homepage": "https://splitcue.app",
+  "license": "UNLICENSED",
+  "keywords": [
+    "running",
+    "workout",
+    "pace",
+    "training",
+    "intervals",
+    "fitness",
+    "splits",
+    "heart-rate",
+    "mileage"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "SplitCue",
+        "shortDescription": "Your running data in ChatGPT",
+        "longDescription": "SplitCue is an interval running app that gives you audio and haptic pace cues during workouts. Connect your SplitCue account to let ChatGPT work with your training data.\n\nWhat ChatGPT can do with SplitCue:\n- Browse your completed workouts with pace, distance, and duration\n- View detailed interval splits, heart rate, and weather for any run\n- Analyze training trends across multiple runs\n- Get aggregate stats like weekly mileage, average pace, and consistency\n- Create new structured workouts (intervals, tempo, easy, long runs) that sync to your app\n\nSplitCue only accesses data from your authenticated account. ChatGPT cannot modify or delete your existing workouts. Created workouts appear in your SplitCue library ready to run.",
+        "developerName": "Surmount Web Services LLC",
+        "category": "Healthcare",
+        "capabilities": [
+          "Browse completed workouts",
+          "View detailed run splits and heart rate",
+          "Analyze training trends",
+          "Get weekly mileage and pace stats",
+          "Create structured workouts"
+        ],
+        "websiteURL": "https://splitcue.app",
+        "supportURL": "https://www.brandonharding.dev/pacecue/support",
+        "privacyPolicyURL": "https://www.brandonharding.dev/pacecue/privacy",
+        "termsOfServiceURL": "https://www.brandonharding.dev/pacecue/terms",
+        "defaultPrompt": [
+          "Show my recent runs",
+          "Summarize my training this month",
+          "Build me a 30-minute tempo workout"
+        ],
+        "brandColor": "#17251F",
+        "brandColorDark": "#BFEA72",
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/icon.png"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "List recent completed workouts",
+              "prompt": "Show my recent runs from the past month.",
+              "tools_triggered": "list_workouts",
+              "expected_behavior": "Returns a JSON list of completed workout summaries. Each entry includes the workout name, date, distance in miles and kilometers, elapsed and active time, average pace in minutes per mile and per kilometer, workout type, and an optional average heart rate. The list is ordered by most recent first."
+            },
+            {
+              "description": "Get full detail for a single workout",
+              "prompt": "Show me the details of my most recent run, including splits and heart rate.",
+              "tools_triggered": "list_workouts, get_workout",
+              "expected_behavior": "First calls list_workouts to find the most recent workout ID, then calls get_workout with that ID. Returns interval-level splits with planned vs actual pace, per-interval heart rate averages and maximums, weather conditions, tags, notes, and the workout structure definition. Distance and pace are reported in both miles and kilometers."
+            },
+            {
+              "description": "Compare workouts over a date range",
+              "prompt": "Compare my pace across all runs this month.",
+              "tools_triggered": "compare_workouts",
+              "expected_behavior": "Returns per-workout pace values for the requested date range with a trend analysis. Includes the workout name, date, and the selected metric value for each run. Reports whether the trend is improving, declining, or stable based on deterministic calculations."
+            },
+            {
+              "description": "Get aggregate training summary",
+              "prompt": "Give me a training summary for the last 4 weeks.",
+              "tools_triggered": "get_training_summary",
+              "expected_behavior": "Returns aggregate stats including total workouts, total distance, total active time, weekly mileage breakdown, overall average pace, workout type distribution, a consistency score, and heart rate trends if available. All distance values reported in miles and kilometers."
+            },
+            {
+              "description": "Create a structured interval workout",
+              "prompt": "Create a 5x800m interval workout with 400m recovery jogs between each rep, plus a 10-minute warmup and 5-minute cooldown.",
+              "tools_triggered": "create_workout",
+              "expected_behavior": "Creates a structured workout in the user's SplitCue library with a warmup block, a repeat group containing 5 repetitions of an 800m run segment and a 400m recovery segment, and a cooldown block. Returns confirmation with the workout ID and structure summary. The workout syncs to the user's app automatically."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Cannot delete workouts",
+              "prompt": "Delete all my old workouts from last year."
+            },
+            {
+              "description": "Cannot access another user's data",
+              "prompt": "Show me the workout history for user john@example.com."
+            },
+            {
+              "description": "Cannot provide medical or coaching advice",
+              "prompt": "Should I run a marathon this weekend based on my training?"
+            }
+          ]
+        },
+        "commerce": false,
+        "commerce_description": "This plugin does not sell products or process payments."
+      },
+      "publication": {
+        "countries": [],
+        "release_notes": "Initial release. Connect your SplitCue account to browse workouts, analyze training trends, and create new structured workouts from ChatGPT."
+      }
+    }
+  }
+}

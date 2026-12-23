@@ -92,7 +92,7 @@ const SHARED_MAX_BLOCK_NUMBER = 10;
 const SHARED_WARNING_SECONDS = [5, 10, 15, 30];
 /** Remainders of the 15-second-multiple progress steps settings offer. */
 const SHARED_PROGRESS_SECONDS = [15, 30, 45];
-const SEGMENT_TYPES: SegmentType[] = ['warmup', 'run', 'recovery', 'rest', 'cooldown'];
+const SEGMENT_TYPES: SegmentType[] = ['warmup', 'run', 'recovery', 'rest', 'cooldown', 'walk'];
 /** Intensities a block summary names; easy segments go unqualified. */
 const SUMMARY_INTENSITIES: Intensity[] = ['recovery', 'moderate', 'tempo', 'hard', 'sprint'];
 
@@ -371,6 +371,16 @@ export function distanceSplitCue(
   return toPhrase(pieces);
 }
 
+/** "5 minutes elapsed." / "10 minutes elapsed." */
+export function timeSplitCue(elapsedSeconds: number): CuePhrase {
+  const mins = Math.floor(elapsedSeconds / 60);
+  const secs = elapsedSeconds % 60;
+  if (secs === 0) return toPhrase([piece(`${plural(mins, 'minute')} elapsed.`)]);
+  const pieces: Piece[] = mins > 0 ? [minutesPiece(mins, false)] : [];
+  pieces.push(piece(`${plural(secs, 'second')} elapsed.`));
+  return toPhrase(pieces);
+}
+
 /**
  * Factual pace cue — just the current pace, no judgment.
  *   "Current pace 7 minutes 35 seconds per mile"
@@ -581,6 +591,15 @@ export function enumerateWorkoutClips(workout: WorkoutDefinition, settings: AppS
       for (let d = calloutStep; d <= maxDist + calloutStep; d += calloutStep) {
         add(distanceSplitCue(d, 0, settings.paceUnit));
       }
+    }
+  }
+
+  if (settings.timeCalloutEnabled) {
+    const step = settings.timeCalloutStep;
+    const totalSec = estimatedPlannedSeconds(intervals);
+    const maxSec = Math.max(totalSec, 3600) + step;
+    for (let t = step; t <= maxSec; t += step) {
+      add(timeSplitCue(t));
     }
   }
 

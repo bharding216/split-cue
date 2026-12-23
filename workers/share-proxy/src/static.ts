@@ -19,6 +19,7 @@ const PAGES = [
   '/guides/hands-free-running',
   '/guides/audio-coaching-vs-gps-watches',
   '/delete-account',
+  '/chatgpt',
   '/help/heart-rate-monitors',
 ];
 

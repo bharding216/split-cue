@@ -1,0 +1,280 @@
+/**
+ * History tab — understand your prior runs.
+ *
+ * Completed entries are grouped by month.
+ */
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  View,
+  Text,
+  SectionList,
+  StyleSheet,
+  TouchableOpacity,
+  ActivityIndicator,
+} from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { useFocusEffect, useRouter } from 'expo-router';
+import {
+  CompletedWorkout,
+  formatTime,
+} from '../../src/workout/workoutTypes';
+import { loadHistory, loadSettings } from '../../src/workout/workoutStorage';
+import { useAuth } from '../../src/contexts/AuthContext';
+import { onSyncStatusChange } from '../../src/sync/cloudSync';
+import { formatDistance } from '../../src/units/format';
+import { DEFAULT_SETTINGS } from '../../src/workout/workoutTypes';
+import type { PaceUnit } from '../../src/pace/paceTypes';
+import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../src/constants/theme';
+
+/* ── Types ──────────────────────────────────────────────────────────── */
+
+interface HistoryItem {
+  kind: 'completed';
+  entry: CompletedWorkout;
+}
+
+type ListItem = HistoryItem;
+
+interface Section {
+  title: string;
+  runCount: number;
+  totalDistanceMeters: number;
+  data: ListItem[];
+}
+
+/* ── Helpers ────────────────────────────────────────────────────────── */
+
+function monthKey(epoch: number): string {
+  const d = new Date(epoch);
+  return `${d.toLocaleString(undefined, { month: 'long' })} ${d.getFullYear()}`;
+}
+
+function formatDate(epoch: number): string {
+  const d = new Date(epoch);
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+/* ── Component ──────────────────────────────────────────────────────── */
+
+export default function HistoryScreen() {
+  const router = useRouter();
+  const { user } = useAuth();
+  const [history, setHistory] = useState<CompletedWorkout[]>([]);
+  const [paceUnit, setPaceUnit] = useState<PaceUnit>(DEFAULT_SETTINGS.paceUnit);
+  const [loading, setLoading] = useState(true);
+
+  const reload = useCallback(() => {
+    Promise.all([loadHistory(), loadSettings()]).then(([h, s]) => {
+      setHistory(h);
+      setPaceUnit(s.paceUnit);
+      setLoading(false);
+    });
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      reload();
+    }, [user?.id, reload])
+  );
+
+  useEffect(() => {
+    return onSyncStatusChange((status) => {
+      if (status === 'success') reload();
+    });
+  }, [reload]);
+
+  // Build sections grouped by month
+  const sections = useMemo<Section[]>(() => {
+    const groups = new Map<string, HistoryItem[]>();
+    for (const entry of history) {
+      const key = monthKey(entry.completedAt);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push({ kind: 'completed', entry });
+    }
+
+    return Array.from(groups.entries()).map(([title, data]) => ({
+      title,
+      runCount: data.length,
+      totalDistanceMeters: data.reduce(
+        (sum, item) => sum + (item.entry.totalDistanceMeters ?? 0),
+        0,
+      ),
+      data,
+    }));
+  }, [history]);
+
+  const handleViewRun = (entryId: string) => {
+    router.push(`/run/${entryId}` as any);
+  };
+
+  if (loading) {
+    return (
+      <View style={styles.centered}>
+        <ActivityIndicator color={Colors.primary} size="large" />
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      <SectionList
+        sections={sections}
+        keyExtractor={(item) =>
+          item.kind === 'completed' ? item.entry.id : item.pw.id
+        }
+        contentContainerStyle={styles.list}
+        showsVerticalScrollIndicator={false}
+        stickySectionHeadersEnabled={false}
+        renderSectionHeader={({ section }) => (
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>{section.title}</Text>
+            <Text style={styles.sectionSummary}>
+              {section.runCount} {section.runCount === 1 ? 'run' : 'runs'}
+              {section.totalDistanceMeters > 0
+                ? ` \u00b7 ${formatDistance(section.totalDistanceMeters, paceUnit)}`
+                : ''}
+            </Text>
+          </View>
+        )}
+        renderItem={({ item }) => {
+          const entry = item.entry;
+          return (
+            <TouchableOpacity
+              style={styles.card}
+              onPress={() => handleViewRun(entry.id)}
+              activeOpacity={0.7}
+            >
+              <View style={[styles.cardAccent, { backgroundColor: Colors.primary }]} />
+              <View style={styles.cardBody}>
+                <Text style={styles.cardName} numberOfLines={1}>
+                  {entry.workoutName}
+                </Text>
+                <Text style={styles.cardMeta}>
+                  {formatDate(entry.completedAt)}
+                  {entry.totalDistanceMeters != null && entry.totalDistanceMeters > 0
+                    ? ` \u00b7 ${formatDistance(entry.totalDistanceMeters, paceUnit)}`
+                    : ''}
+                  {' \u00b7 '}
+                  {formatTime(Math.floor(entry.totalDurationMs / 1000))}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
+            </TouchableOpacity>
+          );
+        }}
+        ListEmptyComponent={
+          <View style={styles.emptyContainer}>
+            <Ionicons
+              name="bar-chart-outline"
+              size={48}
+              color={Colors.textMuted}
+            />
+            <Text style={styles.emptyTitle} maxFontSizeMultiplier={MaxFontScale.display}>
+              No history yet
+            </Text>
+            <Text style={styles.emptyText}>
+              Complete a workout and it will show up here.
+            </Text>
+          </View>
+        }
+      />
+    </View>
+  );
+}
+
+/* ── Styles ──────────────────────────────────────────────────────────── */
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: Colors.background,
+  },
+  centered: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: Colors.background,
+  },
+
+  // List
+  list: {
+    padding: Spacing.md,
+    paddingBottom: Spacing.xxl * 2,
+  },
+
+  // Section header
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'baseline',
+    marginTop: Spacing.md,
+    marginBottom: Spacing.sm,
+  },
+  sectionTitle: {
+    fontSize: FontSize.lg,
+    fontWeight: '800',
+    color: Colors.textPrimary,
+  },
+  sectionSummary: {
+    fontSize: FontSize.sm,
+    color: Colors.textMuted,
+  },
+
+  // Card
+  card: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.card,
+    borderRadius: BorderRadius.md,
+    marginBottom: Spacing.sm,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: Colors.surfaceLight,
+  },
+  cardAccent: {
+    width: 4,
+    alignSelf: 'stretch',
+  },
+  cardBody: {
+    flex: 1,
+    paddingVertical: Spacing.md,
+    paddingHorizontal: Spacing.md,
+  },
+  cardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  cardName: {
+    fontSize: FontSize.md,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    flex: 1,
+    marginRight: Spacing.sm,
+  },
+  cardMeta: {
+    fontSize: FontSize.sm,
+    color: Colors.textMuted,
+    marginTop: 2,
+  },
+
+  // Empty
+  emptyContainer: {
+    alignItems: 'center',
+    marginTop: Spacing.xxl * 2,
+  },
+  emptyTitle: {
+    fontSize: FontSize.xl,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    marginTop: Spacing.md,
+    marginBottom: Spacing.sm,
+  },
+  emptyText: {
+    fontSize: FontSize.md,
+    color: Colors.textMuted,
+    textAlign: 'center',
+    paddingHorizontal: Spacing.xl,
+  },
+});

@@ -149,12 +149,7 @@ function factoryDefault(type: QuickStartType): WorkoutDefinition {
         ...base,
         name: '',
         blocks: [
-          seg('warmup', time(300)),
-          repeat(4, [
-            seg('run', time(180), { intensity: 'hard' }),
-            seg('recovery', time(120)),
-          ]),
-          seg('cooldown', time(300)),
+          seg('run', time(1800), { label: 'Run' }),
         ],
       };
   }
@@ -257,6 +252,35 @@ export function quickStartFactory(
   opts?: { newRunner?: boolean },
 ): WorkoutDefinition {
   return (opts?.newRunner && newRunnerDefault(type)) || factoryDefault(type);
+}
+
+/** Name used on the run and in history when a Quick Start run is left unnamed. */
+export function fallbackQuickStartName(type: QuickStartType): string {
+  return factoryDefault(type).name.trim() || 'Custom workout';
+}
+
+/** Sheet heading for a Quick Start type, in sentence case to match the Run page tiles. */
+export function quickStartLabel(type: QuickStartType): string {
+  switch (type) {
+    case 'easy_run':
+      return 'Easy run';
+    case 'tempo':
+      return 'Tempo run';
+    case 'intervals':
+      return 'Intervals';
+    case 'distance':
+      return 'Distance run';
+    case 'timed':
+      return 'Timed run';
+    case 'run_walk':
+      return 'Run / walk';
+    case 'free_run':
+      return 'Free run';
+    case 'custom':
+      return 'Custom';
+    default:
+      return fallbackQuickStartName(type);
+  }
 }
 
 /** The run offered on the home screen to someone who hasn't finished a run yet. */

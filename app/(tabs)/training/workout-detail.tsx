@@ -15,13 +15,12 @@ import {
   ActivityIndicator,
   Alert,
 } from 'react-native';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { Stack, useRouter, useLocalSearchParams } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTrainingPlan } from '../../../src/contexts/TrainingPlanContext';
 import { WorkoutStructure } from '../../../src/components/WorkoutStructure';
 import { MoveWorkoutModal } from '../../../src/components/MoveWorkoutModal';
-import { WorkoutDefinition, generateId, totalWorkoutSeconds, workRepCount, flattenWorkout } from '../../../src/workout/workoutTypes';
-import { migrateToBlockModel } from '../../../src/workout/workoutStorage';
+import { WorkoutDefinition, generateId, totalWorkoutSeconds, workRepCount } from '../../../src/workout/workoutTypes';
 import { setTempWorkout } from '../../../src/workout/tempWorkoutCache';
 import { planWorkoutSource } from '../../../src/analytics/workoutContext';
 import { generateWorkoutDetails, loadCoachContext } from '../../../src/ai/planService';
@@ -93,29 +92,20 @@ export default function WorkoutDetailScreen() {
 
   const handleStart = useCallback(() => {
     if (!workoutData || !planWorkout) return;
-    const migrated = migrateToBlockModel(workoutData);
     const workout: WorkoutDefinition = {
-      ...migrated,
-      id: migrated.id || generateId(),
+      ...workoutData,
+      id: workoutData.id || generateId(),
       updatedAt: Date.now(),
     };
-    if (flattenWorkout(workout).length === 0) {
-      Alert.alert(
-        'Workout has no intervals',
-        'This workout doesn\'t have any intervals to run. Try editing it first.',
-      );
-      return;
-    }
     setTempWorkout(workout, { source: planWorkoutSource(ownerPlan), planWorkoutId: planWorkout.id });
-    router.push(`/workout/run/${workout.id}`);
+    router.push(`/workout/run/${workout.id}?autoStart=1`);
   }, [workoutData, planWorkout, ownerPlan, router]);
 
   const handleEdit = useCallback(() => {
     if (!workoutData || !planWorkout) return;
-    const migrated = migrateToBlockModel(workoutData);
     const workout: WorkoutDefinition = {
-      ...migrated,
-      id: migrated.id || generateId(),
+      ...workoutData,
+      id: workoutData.id || generateId(),
       updatedAt: Date.now(),
     };
     setTempWorkout(workout, { planWorkoutId: planWorkout.id });
@@ -187,6 +177,8 @@ export default function WorkoutDetailScreen() {
   }
 
   return (
+    <>
+    <Stack.Screen options={{ headerBackTitle: 'Back' }} />
     <ScrollView
       style={styles.container}
       contentContainerStyle={styles.content}
@@ -204,9 +196,21 @@ export default function WorkoutDetailScreen() {
       </View>
 
       {/* Workout name */}
-      <Text style={styles.workoutName} maxFontSizeMultiplier={MaxFontScale.display}>
-        {planWorkout.day_label || 'Training'}
-      </Text>
+      <View style={styles.titleRow}>
+        <Text style={[styles.workoutName, { flex: 1 }]} maxFontSizeMultiplier={MaxFontScale.display}>
+          {planWorkout.day_label || 'Training'}
+        </Text>
+        {workoutData && (
+          <TouchableOpacity
+            onPress={handleShare}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Share workout"
+          >
+            <Ionicons name="share-outline" size={22} color={Colors.textSecondary} />
+          </TouchableOpacity>
+        )}
+      </View>
 
       {/* Quick stats */}
       {workoutData && (
@@ -362,6 +366,7 @@ export default function WorkoutDetailScreen() {
       )}
       {shareSheet}
     </ScrollView>
+    </>
   );
 }
 
@@ -418,11 +423,15 @@ const styles = StyleSheet.create({
   },
 
   // Name
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: Spacing.sm,
+  },
   workoutName: {
     fontSize: FontSize.xxl,
     fontWeight: '800',
     color: Colors.textPrimary,
-    marginBottom: Spacing.sm,
   },
 
   // Stats row

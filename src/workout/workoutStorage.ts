@@ -234,6 +234,43 @@ export async function deleteWorkout(id: string): Promise<void> {
   }).catch(() => {});
 }
 
+export async function toggleFavorite(id: string): Promise<boolean> {
+  const existing = await loadWorkouts();
+  const idx = existing.findIndex((w) => w.id === id);
+  if (idx < 0) return false;
+  const next = !existing[idx].isFavorite;
+  existing[idx] = { ...existing[idx], isFavorite: next, updatedAt: Date.now() };
+  await saveWorkouts(existing);
+  return next;
+}
+
+export async function duplicateWorkout(id: string): Promise<WorkoutDefinition | null> {
+  const existing = await loadWorkouts();
+  const source = existing.find((w) => w.id === id);
+  if (!source) return null;
+  const now = Date.now();
+  const copy: WorkoutDefinition = {
+    ...source,
+    id: generateId(),
+    name: `${source.name} (copy)`,
+    isFavorite: false,
+    lastUsedAt: undefined,
+    createdAt: now,
+    updatedAt: now,
+  };
+  existing.unshift(copy);
+  await saveWorkouts(existing);
+  return copy;
+}
+
+export async function markWorkoutUsed(id: string): Promise<void> {
+  const existing = await loadWorkouts();
+  const idx = existing.findIndex((w) => w.id === id);
+  if (idx < 0) return;
+  existing[idx] = { ...existing[idx], lastUsedAt: Date.now() };
+  await saveWorkouts(existing);
+}
+
 // ── History ──────────────────────────────────────────────────────────
 
 let _historyLock: Promise<void> = Promise.resolve();
@@ -343,6 +380,8 @@ const AUDIO_CUE_MODES = new Set(['voice', 'beeps', 'both', 'silent']);
 const DATA_MODES = new Set(['off', 'record', 'announce']);
 const HR_ANNOUNCEMENT_FREQUENCIES = new Set([60, 120, 180, 300]);
 const HR_ANNOUNCEMENT_FORMATS = new Set(['short', 'long']);
+const DISTANCE_ALGORITHMS = new Set(['speed', 'positional', 'shadow']);
+const TIME_CALLOUT_STEPS = new Set([60, 120, 300, 600]);
 
 /** Fill defaults and drop unknown cue-schedule values from older saves. */
 export function normalizeSettings(raw: Partial<AppSettings> | null | undefined): AppSettings {
@@ -364,19 +403,54 @@ export function normalizeSettings(raw: Partial<AppSettings> | null | undefined):
     parsed.paceUnit = localeDefaultPaceUnit();
   }
 
-  // Migrate paceTrackingEnabled -> paceMode for older saves
-  if (raw && !('paceMode' in raw) && 'paceTrackingEnabled' in raw) {
-    if (!raw.paceTrackingEnabled) {
-      parsed.paceMode = 'off';
-    } else {
-      const hasCues = (parsed.paceCueFrequency > 0 || parsed.paceCueDistance !== 'off');
-      parsed.paceMode = hasCues ? 'announce' : 'record';
-    }
-  }
-  if (!DATA_MODES.has(parsed.paceMode)) parsed.paceMode = DEFAULT_SETTINGS.paceMode;
-  parsed.paceTrackingEnabled = parsed.paceMode !== 'off';
+  // ── Migrate legacy paceMode / hrMode → independent booleans ──
+  // Saves written before the decoupled model only have paceMode / hrMode.
+  // Detect that by checking for the new boolean fields in the raw payload.
+  const rawObj = raw as Record<string, unknown> | null | undefined;
 
-  if (!DATA_MODES.has(parsed.hrMode)) parsed.hrMode = DEFAULT_SETTINGS.hrMode;
+  if (rawObj && !('paceAnnounceEnabled' in rawObj)) {
+    // Legacy save — derive booleans from the old DataMode fields.
+    const legacyPace = DATA_MODES.has(rawObj.paceMode as string)
+      ? (rawObj.paceMode as string)
+      : (rawObj.paceTrackingEnabled === false ? 'off' : DEFAULT_SETTINGS.paceMode);
+    parsed.paceTrackingEnabled = legacyPace !== 'off';
+    parsed.paceAnnounceEnabled = legacyPace === 'announce';
+  }
+
+  if (rawObj && !('hrRecordEnabled' in rawObj)) {
+    const legacyHr = DATA_MODES.has(rawObj.hrMode as string)
+      ? (rawObj.hrMode as string)
+      : DEFAULT_SETTINGS.hrMode;
+    parsed.hrRecordEnabled = legacyHr !== 'off';
+    parsed.hrAnnounceEnabled = legacyHr === 'announce';
+  }
+
+  // New boolean field defaults
+  if (typeof parsed.transitionCueEnabled !== 'boolean') parsed.transitionCueEnabled = true;
+  if (typeof parsed.paceAlertEnabled !== 'boolean') parsed.paceAlertEnabled = true;
+  if (typeof parsed.hrAlertEnabled !== 'boolean') parsed.hrAlertEnabled = true;
+
+  // ── Derive legacy paceMode / hrMode from booleans ──
+  // These derived fields keep the workout runner and cue engine working unchanged.
+  parsed.paceMode = !parsed.paceTrackingEnabled ? 'off'
+    : parsed.paceAnnounceEnabled ? 'announce'
+    : 'record';
+  parsed.hrMode = !parsed.hrRecordEnabled ? 'off'
+    : parsed.hrAnnounceEnabled ? 'announce'
+    : 'record';
+
+  // ── Migrate duckOtherAudio → audioInterruptionMode ──
+  const INTERRUPTION_MODES = new Set(['mix', 'duck', 'pause']);
+  if (rawObj && !('audioInterruptionMode' in rawObj)) {
+    parsed.audioInterruptionMode = parsed.duckOtherAudio ? 'duck' : 'mix';
+  }
+  if (!INTERRUPTION_MODES.has(parsed.audioInterruptionMode)) {
+    parsed.audioInterruptionMode = DEFAULT_SETTINGS.audioInterruptionMode;
+  }
+  // Keep duckOtherAudio in sync for any code that still reads it
+  parsed.duckOtherAudio = parsed.audioInterruptionMode !== 'mix';
+
+  // Validate remaining fields
   if (!HR_ANNOUNCEMENT_FREQUENCIES.has(parsed.hrAnnouncementFrequency)) {
     parsed.hrAnnouncementFrequency = DEFAULT_SETTINGS.hrAnnouncementFrequency;
   }
@@ -388,6 +462,17 @@ export function normalizeSettings(raw: Partial<AppSettings> | null | undefined):
   }
   if (!CUE_DISTANCE_PRESETS.has(parsed.distanceCalloutStep) || parsed.distanceCalloutStep === 'off') {
     parsed.distanceCalloutStep = DEFAULT_SETTINGS.distanceCalloutStep;
+  }
+
+  if (typeof parsed.timeCalloutEnabled !== 'boolean') {
+    parsed.timeCalloutEnabled = DEFAULT_SETTINGS.timeCalloutEnabled;
+  }
+  if (!TIME_CALLOUT_STEPS.has(parsed.timeCalloutStep)) {
+    parsed.timeCalloutStep = DEFAULT_SETTINGS.timeCalloutStep;
+  }
+
+  if (!DISTANCE_ALGORITHMS.has(parsed.distanceAlgorithm)) {
+    parsed.distanceAlgorithm = DEFAULT_SETTINGS.distanceAlgorithm;
   }
 
   return parsed;

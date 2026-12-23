@@ -41,11 +41,14 @@ import {
   SubscriptionTier,
 } from '../types/database';
 
-// ┌─────────────────────────────────────────────────────────┐
-// │  PLACEHOLDER: Set your RevenueCat public API key in     │
-// │  .env as EXPO_PUBLIC_REVENUE_CAT_KEY                    │
-// └─────────────────────────────────────────────────────────┘
-const REVENUE_CAT_KEY = process.env.EXPO_PUBLIC_REVENUE_CAT_KEY ?? '';
+// RevenueCat uses separate public API keys per platform.
+// iOS: EXPO_PUBLIC_RC_IOS_KEY   (appl_...)
+// Android: EXPO_PUBLIC_RC_ANDROID_KEY (goog_...)
+// Falls back to the legacy single-key env var for backwards compat.
+const REVENUE_CAT_KEY =
+  Platform.OS === 'android'
+    ? (process.env.EXPO_PUBLIC_RC_ANDROID_KEY ?? process.env.EXPO_PUBLIC_REVENUE_CAT_KEY ?? '')
+    : (process.env.EXPO_PUBLIC_RC_IOS_KEY ?? process.env.EXPO_PUBLIC_REVENUE_CAT_KEY ?? '');
 
 const ENTITLEMENT_ID = 'pacecue_pro';
 
@@ -399,6 +402,9 @@ export function useSubscription() {
 
 function getEffectiveTier(sub: Subscription | null): SubscriptionTier {
   if (!sub) return 'free';
+
+  // Lifetime purchases never expire
+  if (sub.purchase_type === 'lifetime' && sub.tier === 'pro') return 'pro';
 
   if (sub.tier === 'pro' && sub.status === 'active') return 'pro';
 

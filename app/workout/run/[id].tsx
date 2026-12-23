@@ -55,7 +55,7 @@ import {
   AUTO_TIME_STEP_LABEL,
   AUTO_DISTANCE_STEP_LABEL,
 } from '../../../src/components/CueScheduleControls';
-import { loadWorkouts, loadSettings, saveSettings } from '../../../src/workout/workoutStorage';
+import { loadWorkouts, loadSettings, saveSettings, markWorkoutUsed } from '../../../src/workout/workoutStorage';
 import { getTempWorkout, getTempWorkoutMeta, clearTempWorkout, setTempWorkout } from '../../../src/workout/tempWorkoutCache';
 import { loadActiveSession, type ActiveSessionSnapshot } from '../../../src/workout/activeSession';
 import { useWorkoutRunner, type SessionMeta } from '../../../src/hooks/useWorkoutRunner';
@@ -77,13 +77,14 @@ import { useLargeText, useScaledSize } from '../../../src/hooks/useLargeText';
 import { hapticTap } from '../../../src/audio/haptics';
 import { setDuckingEnabled, setVoiceIdentifier, playCue } from '../../../src/audio/audioManager';
 import { prepareWorkoutAudio } from '../../../src/audio/prepareVoice';
-import { PreRunSettings } from '../../../src/components/PreRunSettings';
 import CollapsibleSection from '../../../src/components/CollapsibleSection';
 import { SheetContainer } from '../../../src/components/SheetContainer';
 import { HeartRateBadge } from '../../../src/components/HeartRateBadge';
 import { PreRunHeartRateCard } from '../../../src/components/PreRunHeartRateCard';
 import { PreRunLocationCard, BackgroundLocationCard } from '../../../src/components/LocationPermissionCards';
 import { useLocationAccess } from '../../../src/hooks/useLocationAccess';
+import { useGpsReadiness } from '../../../src/hooks/useGpsReadiness';
+import { GpsReadinessIndicator } from '../../../src/components/GpsReadinessIndicator';
 
 import { PrimaryAchievement } from '../../../src/components/PersonalBests';
 import { StravaPushButton } from '../../../src/strava/StravaPushButton';
@@ -124,6 +125,13 @@ const FEEL_TAGS: readonly string[] =
 
 const FEEL_OPTIONS = FEEL_TAGS.map((tag) => ({ tag, emoji: FEEL_EMOJI[tag] ?? '•' }));
 
+const AUDIO_MODE_LABELS: Record<AudioCueMode, string> = {
+  beeps: 'Beeps',
+  voice: 'Voice',
+  both: 'Voice + Beeps',
+  silent: 'Silent',
+};
+
 function localDateKey(offsetDays: number): string {
   const d = new Date();
   d.setDate(d.getDate() + offsetDays);
@@ -141,7 +149,7 @@ function intervalLengthText(
 }
 
 export default function ActiveWorkoutScreen() {
-  const { id, resume } = useLocalSearchParams<{ id: string; resume?: string }>();
+  const { id, resume, autoStart } = useLocalSearchParams<{ id: string; resume?: string; autoStart?: string }>();
   const router = useRouter();
   const [workout, setWorkout] = useState<WorkoutDefinition | null>(null);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -190,6 +198,7 @@ export default function ActiveWorkoutScreen() {
         const found = workouts.find((w) => w.id === id);
         if (found) {
           setWorkout(found);
+          markWorkoutUsed(found.id);
           const meta: SessionMeta = { source: 'saved_template', templateId: found.id };
           setSessionMeta(meta);
           trackOpened(found, meta);
@@ -238,6 +247,7 @@ export default function ActiveWorkoutScreen() {
       onUpdateSettings={updateSettings}
       sessionMeta={sessionMeta}
       resumeFrom={resumeFrom}
+      autoStart={autoStart === '1'}
     />
   );
 }
@@ -248,12 +258,14 @@ function ActiveWorkoutInner({
   onUpdateSettings,
   sessionMeta,
   resumeFrom,
+  autoStart,
 }: {
   workout: WorkoutDefinition;
   settings: AppSettings;
   onUpdateSettings: (partial: Partial<AppSettings>) => Promise<void>;
   sessionMeta?: SessionMeta;
   resumeFrom?: ActiveSessionSnapshot;
+  autoStart?: boolean;
 }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -268,6 +280,22 @@ function ActiveWorkoutInner({
   } = useTrainingPlan();
   const { user } = useAuth();
   const [settingsVisible, setSettingsVisible] = useState(false);
+  const preMuteMode = useRef<AudioCueMode>('voice');
+  useEffect(() => {
+    if (settings.audioCueMode !== 'silent') {
+      preMuteMode.current = settings.audioCueMode;
+    }
+  }, [settings.audioCueMode]);
+  const isMuted = settings.audioCueMode === 'silent';
+  const handleToggleMute = useCallback(() => {
+    hapticTap();
+    if (!isMuted) {
+      preMuteMode.current = settings.audioCueMode;
+      onUpdateSettings({ audioCueMode: 'silent' });
+    } else {
+      onUpdateSettings({ audioCueMode: preMuteMode.current });
+    }
+  }, [isMuted, settings.audioCueMode, onUpdateSettings]);
   const [newRecords, setNewRecords] = useState<PersonalRecord[]>([]);
   const [newAwards, setNewAwards] = useState<AwardBadge[]>([]);
   const planCompletionDone = useRef(false);
@@ -281,6 +309,14 @@ function ActiveWorkoutInner({
     settings.paceTrackingEnabled ||
     hasDistanceFeature(workout) ||
     distanceProgressCuesNeedGps(settings);
+
+  // Pre-warm GPS while the user is on the setup screen, before pressing Start.
+  // Stops automatically when the workout starts or the screen unmounts.
+  const gpsReadiness = useGpsReadiness(
+    needsGps && locationAccess === 'granted' && state.phase === 'idle',
+  );
+  /** Snapshot of GPS readiness at the moment the user pressed Start. */
+  const gpsPrewarmRef = useRef<Record<string, unknown> | null>(null);
 
   const handleAllowLocation = useCallback(() => {
     locationAsked.current = true;
@@ -325,8 +361,33 @@ function ActiveWorkoutInner({
       locationAsked.current = true;
       await requestLocation().catch(() => {});
     }
+    // Stop the pre-warming subscription so it doesn't compete with
+    // the pace tracker's high-accuracy watcher.
+    if (needsGps) {
+      gpsPrewarmRef.current = {
+        workout_id: workout!.id,
+        status: gpsReadiness.status,
+        accuracy_m: gpsReadiness.accuracy != null ? Math.round(gpsReadiness.accuracy) : null,
+        has_speed: gpsReadiness.hasSpeed,
+        acquisition_duration_ms: gpsReadiness.acquireDurationMs(),
+      };
+      track('gps_prewarm_at_start', gpsPrewarmRef.current);
+    }
+    gpsReadiness.stop();
     runner.start();
   };
+
+  // Auto-start the workout immediately when navigated with autoStart flag.
+  // When GPS is needed but location hasn't been asked yet, delay so the
+  // runner sees the in-app context card before the system permission dialog.
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (autoStart && !autoStarted.current && state.phase === 'idle' && !resumeFrom) {
+      if (needsGps && (locationAccess === null || locationAccess === 'askable')) return;
+      autoStarted.current = true;
+      handleStart();
+    }
+  }, [autoStart, state.phase, locationAccess]);
 
   // Detect new personal records when the workout finishes
   const [moment, setMoment] = useState<AchievementMoment | null>(null);
@@ -470,7 +531,14 @@ function ActiveWorkoutInner({
     if (runner.elapsedSeconds * 1000 < DISCARD_WINDOW_MS) {
       Alert.alert('Discard Run?', "Runs under a minute aren't saved.", [
         { text: 'Keep Going', style: 'cancel' },
-        { text: 'Discard', style: 'destructive', onPress: () => runner.discard() },
+        {
+          text: 'Discard',
+          style: 'destructive',
+          onPress: () => {
+            runner.discard();
+            router.dismissAll();
+          },
+        },
       ]);
       return;
     }
@@ -498,7 +566,7 @@ function ActiveWorkoutInner({
     track('post_workout_done', { selected_feel: selectedFeel });
     leaveFinishedScreen();
     requestCalendarDate(localDateKey(0), undefined, 'workout_complete', runner.completedEntryId ?? undefined);
-    router.navigate('/(tabs)/training' as any);
+    router.navigate('/(tabs)/training/calendar' as any);
   }, [leaveFinishedScreen, router, selectedFeel, runner.completedEntryId]);
 
   const handleViewDetails = useCallback(() => {
@@ -634,7 +702,7 @@ function ActiveWorkoutInner({
       await refreshPlans().catch(() => {});
       leaveFinishedScreen();
       requestCalendarDate(nextRun.dateKey, added.id, 'suggestion');
-      router.navigate('/(tabs)/training' as any);
+      router.navigate('/(tabs)/training/calendar' as any);
       track('calendar_opened_from_suggestion', { suggested_date: nextRun.dateKey });
     } catch (e) {
       console.warn('Failed to add suggested run to calendar:', e);
@@ -649,7 +717,7 @@ function ActiveWorkoutInner({
       track('next_run_plan_suggestion_tapped', { suggested_date: nextRun.dateKey, plan_workout_id: nextRun.planWorkoutId });
       leaveFinishedScreen();
       requestCalendarDate(nextRun.dateKey, nextRun.planWorkoutId, 'plan_suggestion');
-      router.navigate('/(tabs)/training' as any);
+      router.navigate('/(tabs)/training/calendar' as any);
       return;
     }
     if (user) {
@@ -740,12 +808,35 @@ function ActiveWorkoutInner({
         {needsGps && locationAccess === 'granted' && (
           <BackgroundLocationCard placement="preRun" />
         )}
+        {needsGps && locationAccess === 'granted' && gpsReadiness.status !== 'off' && (
+          <GpsReadinessIndicator
+            status={gpsReadiness.status}
+            accuracy={gpsReadiness.accuracy}
+            hasSpeed={gpsReadiness.hasSpeed}
+          />
+        )}
         <PreRunHeartRateCard />
-        <PreRunSettings
-          settings={settings}
-          onUpdate={onUpdateSettings}
-          hasDistanceFeature={hasDistanceFeature(workout)}
-        />
+        <TouchableOpacity
+          style={styles.runSettingsBtn}
+          onPress={() => setSettingsVisible(true)}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Run settings"
+        >
+          <View style={styles.runSettingsBtnLeft}>
+            <Ionicons name="settings-outline" size={18} color={Colors.textSecondary} />
+            <View>
+              <Text style={styles.runSettingsBtnTitle}>Run settings</Text>
+              <Text style={styles.runSettingsBtnSub}>
+                {AUDIO_MODE_LABELS[settings.audioCueMode] ?? 'Silent'}
+                {' · '}
+                GPS {settings.paceTrackingEnabled ? 'on' : 'off'}
+                {settings.hrRecordEnabled ? ' · HR on' : ''}
+              </Text>
+            </View>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
+        </TouchableOpacity>
       </View>
     );
 
@@ -865,6 +956,13 @@ function ActiveWorkoutInner({
             </View>
           </TouchableOpacity>
         </View>
+
+        <MidRunSettingsSheet
+          visible={settingsVisible}
+          settings={settings}
+          onUpdate={onUpdateSettings}
+          onClose={() => setSettingsVisible(false)}
+        />
       </View>
     );
   }
@@ -993,7 +1091,7 @@ function ActiveWorkoutInner({
               const draft = { ...repeatWorkout.configuration!, id: generateId(), updatedAt: Date.now() };
               setTempWorkout(draft, { source: 'post_run_repeat', templateId: repeatWorkout.templateId });
               leaveFinishedScreen();
-              router.replace(`/workout/run/${draft.id}`);
+              router.replace(`/workout/run/${draft.id}?autoStart=1`);
             } : undefined}
           />
         )}
@@ -1052,30 +1150,8 @@ function ActiveWorkoutInner({
         <Text style={[styles.topBarText, styles.topBarName]} numberOfLines={large ? 2 : 1}>
           {workout.name}
         </Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.sm }}>
-          <Text style={styles.topBarText}>{runner.intervalNumber}</Text>
-          <TouchableOpacity
-            onPress={() => {
-              hapticTap();
-              runner.noteSettingsOpened();
-              setSettingsVisible(true);
-            }}
-            hitSlop={12}
-            accessibilityRole="button"
-            accessibilityLabel="Run settings"
-          >
-            <Ionicons name="settings-outline" size={large ? 24 : 20} color={Colors.textSecondary} />
-          </TouchableOpacity>
-        </View>
+        <Text style={styles.topBarText}>{runner.intervalNumber}</Text>
       </View>
-
-      {/* Mid-run settings sheet */}
-      <MidRunSettingsSheet
-        visible={settingsVisible}
-        settings={settings}
-        onUpdate={onUpdateSettings}
-        onClose={() => setSettingsVisible(false)}
-      />
 
       {/* Fills the screen at default sizes; scrolls when large text needs more room. */}
       <ScrollView
@@ -1238,62 +1314,96 @@ function ActiveWorkoutInner({
           { paddingBottom: Math.max(large ? Spacing.lg : Spacing.xxl, insets.bottom + Spacing.md) },
         ]}
       >
-        {/* Stop */}
-        <TouchableOpacity
-          style={[styles.controlBtn, styles.stopBtn]}
-          onPress={() => {
-            hapticTap();
-            handleStop();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Stop workout"
-        >
-          <Ionicons name="stop" size={22} color={Colors.textPrimary} />
-        </TouchableOpacity>
-
-        {/* Play / Pause */}
         {state.phase === 'running' ? (
-          <TouchableOpacity
-            style={[styles.controlBtn, styles.mainBtn]}
-            onPress={() => {
-              hapticTap();
-              runner.pause();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Pause"
-          >
-            <Ionicons name="pause" size={32} color={Colors.textPrimary} />
-          </TouchableOpacity>
-        ) : (
-          <TouchableOpacity
-            style={[styles.controlBtn, styles.mainBtn, { backgroundColor: Colors.primary }]}
-            onPress={() => {
-              hapticTap();
-              runner.resume();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Resume"
-          >
-            <Ionicons name="play" size={32} color={Colors.black} />
-          </TouchableOpacity>
-        )}
+          <>
+            {/* Audio mute/unmute */}
+            <View style={styles.controlGroup}>
+              <TouchableOpacity
+                style={[styles.controlBtn, styles.sideBtn]}
+                onPress={handleToggleMute}
+                accessibilityRole="button"
+                accessibilityLabel={isMuted ? 'Unmute audio' : 'Mute audio'}
+              >
+                <Ionicons
+                  name={isMuted ? 'volume-mute' : 'volume-high'}
+                  size={22}
+                  color={Colors.textPrimary}
+                />
+              </TouchableOpacity>
+              <Text style={styles.controlLabel}>Audio</Text>
+            </View>
 
-        {/* Skip */}
-        <TouchableOpacity
-          style={[styles.controlBtn, styles.skipBtn]}
-          onPress={() => {
-            hapticTap();
-            runner.skip();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={finishesRun ? 'Finish run' : 'Skip interval'}
-        >
-          <Ionicons
-            name={finishesRun ? 'flag' : 'play-skip-forward'}
-            size={22}
-            color={Colors.textPrimary}
-          />
-        </TouchableOpacity>
+            {/* Pause */}
+            <View style={styles.controlGroup}>
+              <TouchableOpacity
+                style={[styles.controlBtn, styles.pauseBtn]}
+                onPress={() => {
+                  hapticTap();
+                  runner.pause();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Pause"
+              >
+                <Ionicons name="pause" size={32} color={Colors.black} />
+              </TouchableOpacity>
+              <Text style={styles.controlLabel}>Pause</Text>
+            </View>
+
+            {/* Next segment */}
+            <View style={styles.controlGroup}>
+              <TouchableOpacity
+                style={[styles.controlBtn, styles.sideBtn]}
+                onPress={() => {
+                  hapticTap();
+                  runner.skip();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={finishesRun ? 'Finish run' : 'Next segment'}
+              >
+                <Ionicons
+                  name={finishesRun ? 'flag' : 'play-skip-forward'}
+                  size={22}
+                  color={Colors.textPrimary}
+                />
+              </TouchableOpacity>
+              <Text style={styles.controlLabel}>Next segment</Text>
+            </View>
+          </>
+        ) : (
+          <>
+            {/* Finish */}
+            <View style={styles.controlGroup}>
+              <TouchableOpacity
+                style={[styles.controlBtn, styles.finishBtn]}
+                onPress={() => {
+                  hapticTap();
+                  handleStop();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Finish workout"
+              >
+                <Ionicons name="stop" size={28} color={Colors.textPrimary} />
+              </TouchableOpacity>
+              <Text style={styles.controlLabel}>Finish</Text>
+            </View>
+
+            {/* Resume */}
+            <View style={styles.controlGroup}>
+              <TouchableOpacity
+                style={[styles.controlBtn, styles.resumeBtn]}
+                onPress={() => {
+                  hapticTap();
+                  runner.resume();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Resume"
+              >
+                <Ionicons name="play" size={32} color={Colors.black} />
+              </TouchableOpacity>
+              <Text style={styles.controlLabel}>Resume</Text>
+            </View>
+          </>
+        )}
       </View>
     </View>
   );
@@ -2459,6 +2569,32 @@ const styles = StyleSheet.create({
   preRunPanelLarge: {
     alignItems: 'stretch',
   },
+  runSettingsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.md,
+    padding: Spacing.md,
+    borderWidth: 1,
+    borderColor: Colors.surfaceLight,
+  },
+  runSettingsBtnLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    flex: 1,
+  },
+  runSettingsBtnTitle: {
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  runSettingsBtnSub: {
+    fontSize: FontSize.xs,
+    color: Colors.textMuted,
+    marginTop: 1,
+  },
   bigStartBtn: {
     backgroundColor: Colors.primary,
     paddingVertical: Spacing.lg,
@@ -2605,35 +2741,41 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    gap: Spacing.lg,
+    gap: Spacing.xl,
+  },
+  controlGroup: {
+    alignItems: 'center',
+    gap: Spacing.xs,
   },
   controlBtn: {
     justifyContent: 'center',
     alignItems: 'center',
     borderRadius: BorderRadius.full,
   },
-  stopBtn: {
+  controlLabel: {
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  sideBtn: {
     width: 56,
     height: 56,
     backgroundColor: Colors.surface,
   },
-  mainBtn: {
+  pauseBtn: {
     width: 80,
     height: 80,
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.primary,
   },
-  skipBtn: {
-    width: 56,
-    height: 56,
-    backgroundColor: Colors.surface,
+  finishBtn: {
+    width: 72,
+    height: 72,
+    backgroundColor: Colors.danger,
   },
-  controlBtnText: {
-    fontSize: 22,
-    color: Colors.textPrimary,
-  },
-  mainBtnText: {
-    fontSize: 28,
-    color: Colors.textPrimary,
+  resumeBtn: {
+    width: 72,
+    height: 72,
+    backgroundColor: Colors.primary,
   },
 
   // ── Finished ──

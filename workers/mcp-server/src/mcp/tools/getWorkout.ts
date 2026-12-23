@@ -83,6 +83,7 @@ export function registerGetWorkout(server: McpServer, env: Env, userId: string):
     {
       workout_id: z.string().describe('The workout history ID (from list_workouts results).'),
     },
+    { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async ({ workout_id }) => {
       try {
         const row = await fetchHistoryById(env, userId, workout_id);

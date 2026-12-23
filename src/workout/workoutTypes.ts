@@ -9,11 +9,22 @@
 
 import { DEFAULT_PREMIUM_VOICE_ID } from '../audio/voiceCatalog';
 import type { WorkoutHeartRate } from '../heartRate/hrTypes';
+import type {
+  CueDistancePreset,
+  PaceCueFrequency,
+  ProgressCueBasis,
+  PaceWindowSize,
+  PaceUnit,
+  SplitDistancePreset,
+  DataMode,
+  HrAnnouncementFrequency,
+  HrAnnouncementFormat,
+} from '../pace/paceTypes';
 
 // ── Segment model ────────────────────────────────────────────────────
 
 /** The purpose of a segment within a workout. */
-export type SegmentType = 'warmup' | 'run' | 'recovery' | 'rest' | 'cooldown';
+export type SegmentType = 'warmup' | 'run' | 'recovery' | 'rest' | 'cooldown' | 'walk';
 
 /** How a segment ends. */
 export type TargetType = 'time' | 'distance' | 'manual';
@@ -28,6 +39,46 @@ export interface SegmentTarget {
   distanceMeters?: number;  // when type is 'distance'
 }
 
+// ── Per-segment audio overrides ──────────────────────────────────────
+
+/**
+ * Sparse overrides for a segment's audio guidance. Only properties the user
+ * explicitly changes are stored; everything else inherits from global settings.
+ */
+export interface SegmentAudioOverrides {
+  transitionCue?: { enabled: boolean };
+  countdownWarnings?: { seconds: number[] };
+  segmentProgress?: {
+    mode: 'off' | 'custom';
+    basis?: ProgressCueBasis;
+    timeInterval?: TimeRemainingInterval;
+    distancePreset?: CueDistancePreset;
+  };
+  paceAnnouncements?: {
+    mode: 'off' | 'custom';
+    basis?: ProgressCueBasis;
+    frequency?: PaceCueFrequency;
+    distancePreset?: CueDistancePreset;
+  };
+  heartRateAnnouncements?: {
+    mode: 'off' | 'custom';
+    frequency?: HrAnnouncementFrequency;
+  };
+  paceAlerts?: { enabled: boolean };
+  heartRateAlerts?: { enabled: boolean };
+}
+
+/** Keys of SegmentAudioOverrides that can be overridden per segment. */
+export const SEGMENT_AUDIO_OVERRIDE_KEYS: readonly (keyof SegmentAudioOverrides)[] = [
+  'transitionCue',
+  'countdownWarnings',
+  'segmentProgress',
+  'paceAnnouncements',
+  'heartRateAnnouncements',
+  'paceAlerts',
+  'heartRateAlerts',
+];
+
 /** A single effort within a workout. */
 export interface Segment {
   id: string;
@@ -38,7 +89,12 @@ export interface Segment {
   intensity?: Intensity;
   effort?: number; // 1-10 numeric intensity
   targetPace?: number; // min/mile target pace
-  targetHeartRate?: number; // bpm heart rate target
+  paceVariationSeconds?: number; // ±N seconds allowed around targetPace
+  targetHeartRate?: number; // bpm heart rate target (ceiling for 'below', lower bound for 'range')
+  hrTargetMode?: 'below' | 'range' | 'zone'; // how the HR target is interpreted
+  hrTargetMax?: number; // upper bound bpm for 'range' mode
+  hrTargetZone?: number; // zone id (1-5) for 'zone' mode
+  audioOverrides?: SegmentAudioOverrides;
 }
 
 /** A group of blocks repeated a number of times. */
@@ -95,6 +151,8 @@ export interface WorkoutDefinition {
   category?: WorkoutCategory;
   origin?: WorkoutOrigin;
   sharedFrom?: SharedFrom;
+  isFavorite?: boolean;
+  lastUsedAt?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -108,6 +166,7 @@ export const SEGMENT_LABEL_OPTIONS: Record<SegmentType, readonly string[]> = {
   recovery: ['Walk', 'Jog', 'Recovery', 'Easy Run', 'Rest', 'Reset', 'Float'],
   rest: ['Rest', 'Stop'],
   cooldown: ['Cool Down', 'Easy Jog', 'Walk'],
+  walk: ['Walk', 'Power Walk', 'Easy Walk'],
 } as const;
 
 
@@ -146,6 +205,8 @@ export interface FlatInterval {
   intensity?: Intensity;
   /** Manual target: no time or distance limit, ends when the runner taps Skip. */
   openEnded?: boolean;
+  /** Per-segment audio overrides, carried through from the Segment model. */
+  audioOverrides?: SegmentAudioOverrides;
 }
 
 // ── Engine state ─────────────────────────────────────────────────────
@@ -169,7 +230,12 @@ export interface RoutePoint {
   lng: number;
   alt: number | null;
   ts: number;
+  /** Cumulative distance in meters from the odometer at this fix. */
   dist: number;
+  /** OS-reported (Doppler) speed in m/s, if available. Added in 1.14.0. */
+  spd?: number | null;
+  /** Horizontal accuracy in meters reported by the OS. Added in 1.14.0. */
+  acc?: number | null;
 }
 
 export interface IntervalSplit {
@@ -271,25 +337,29 @@ export interface CompletedWorkout {
   weather?: RunWeather;
   /** Recorded when a heart rate monitor was connected. */
   heartRate?: WorkoutHeartRate;
+  /** Shadow odometer diagnostics (present when distanceAlgorithm was 'shadow'). Added in 1.14.0. */
+  shadowDiagnostics?: {
+    positionalMeters: number;
+    movingCount: number;
+    stationaryCount: number;
+    speedComparisons?: { ts: number; dopplerMps: number; positionalMps: number; bias: number }[];
+  };
 }
 
 // ── Settings ─────────────────────────────────────────────────────────
 
 export type AudioCueMode = 'voice' | 'beeps' | 'both' | 'silent';
 export type TimeRemainingInterval = 0 | 15 | 30 | 45 | 60 | 120;
+/** Step for total-elapsed-time callouts (seconds). */
+export type TimeCalloutStep = 60 | 120 | 300 | 600;
 export type VoiceEngine = 'device' | 'premium';
-
-import type {
-  CueDistancePreset,
-  PaceCueFrequency,
-  ProgressCueBasis,
-  PaceWindowSize,
-  PaceUnit,
-  SplitDistancePreset,
-  DataMode,
-  HrAnnouncementFrequency,
-  HrAnnouncementFormat,
-} from '../pace/paceTypes';
+/**
+ * How SplitCue handles competing audio (music, podcasts) during cues.
+ * - 'mix': No interference — cues play alongside other audio.
+ * - 'duck': Lower the volume of other audio during cues.
+ * - 'pause': Pause other audio during cues, resume when the cue finishes.
+ */
+export type AudioInterruptionMode = 'mix' | 'duck' | 'pause';
 
 export interface AppSettings {
   audioCueMode: AudioCueMode;
@@ -302,30 +372,66 @@ export interface AppSettings {
   voiceIdentifier: string | null;
   voiceEngine: VoiceEngine;
   premiumVoiceId: string;
+  /** How competing audio is handled during cues. */
+  audioInterruptionMode: AudioInterruptionMode;
+  /** @deprecated Use audioInterruptionMode instead. Kept for migration. */
   duckOtherAudio: boolean;
-  /** @deprecated Use paceMode instead. Kept for backward compat during migration. */
+
+  // ── Tracking (what SplitCue measures) ──
+  /** Whether GPS pace/distance tracking is on. */
   paceTrackingEnabled: boolean;
+  paceWindow: PaceWindowSize;
+  paceUnit: PaceUnit;
+  /** Whether heart rate recording is on. */
+  hrRecordEnabled: boolean;
+
+  // ── Audio guidance (what SplitCue communicates) ──
+  /** Whether to play transition cues between segments. */
+  transitionCueEnabled: boolean;
+  /** Whether pace is announced during runs (requires GPS tracking). */
+  paceAnnounceEnabled: boolean;
   paceCueFrequency: PaceCueFrequency;
   paceCueBasis: ProgressCueBasis;
   paceCueDistance: CueDistancePreset;
-  paceWindow: PaceWindowSize;
-  paceUnit: PaceUnit;
   paceCueOnlyWithTarget: boolean;
-  stravaAutoUpload: boolean;
-  splitDistance: SplitDistancePreset;
-  /** Pace data stream: off, record only, or record and announce. */
-  paceMode: DataMode;
-  /** Heart rate data stream: off, record only, or record and announce. */
-  hrMode: DataMode;
-  /** How often to announce heart rate when hrMode is 'announce' (seconds). */
+  /** Whether heart rate is announced during runs (requires HR recording). */
+  hrAnnounceEnabled: boolean;
   hrAnnouncementFrequency: HrAnnouncementFrequency;
-  /** Voice format for heart rate announcements: 'short' ("Heart rate 142") or 'long' ("Heart rate 142 beats per minute"). */
   hrAnnouncementFormat: HrAnnouncementFormat;
   /** Announce total distance covered at regular intervals during any run. */
   distanceCalloutEnabled: boolean;
-  /** Distance step for total-distance callouts. */
   distanceCalloutStep: CueDistancePreset;
+  /** Announce total elapsed time at regular intervals during any run. */
+  timeCalloutEnabled: boolean;
+  timeCalloutStep: TimeCalloutStep;
+
+  // ── Target alerts ──
+  /** Whether pace target alerts are enabled during workouts. */
+  paceAlertEnabled: boolean;
+  /** Whether heart rate target alerts are enabled during workouts. */
+  hrAlertEnabled: boolean;
+
+  // ── Other ──
+  stravaAutoUpload: boolean;
+  splitDistance: SplitDistancePreset;
+  /**
+   * Which distance algorithm drives cumulative distance, interval transitions,
+   * and saved workout distance.
+   * - 'speed': Production speed-integration-first odometer (default).
+   * - 'positional': Accuracy-aware positional Haversine odometer (candidate).
+   * - 'shadow': Production is authoritative; positional runs in parallel and
+   *   stores lightweight diagnostics for comparison.
+   */
+  distanceAlgorithm: DistanceAlgorithm;
+
+  // ── Derived / legacy (set by normalizeSettings, do not write directly) ──
+  /** @deprecated Derived from paceTrackingEnabled + paceAnnounceEnabled. */
+  paceMode: DataMode;
+  /** @deprecated Derived from hrRecordEnabled + hrAnnounceEnabled. */
+  hrMode: DataMode;
 }
+
+export type DistanceAlgorithm = 'speed' | 'positional' | 'shadow';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   audioCueMode: 'both',
@@ -338,22 +444,37 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voiceIdentifier: null,
   voiceEngine: 'premium',
   premiumVoiceId: DEFAULT_PREMIUM_VOICE_ID,
+  audioInterruptionMode: 'duck',
   duckOtherAudio: true,
+  // Tracking
   paceTrackingEnabled: true,
+  paceWindow: 30,
+  paceUnit: 'minPerMile',
+  hrRecordEnabled: true,
+  // Audio guidance
+  transitionCueEnabled: true,
+  paceAnnounceEnabled: true,
   paceCueFrequency: 30,
   paceCueBasis: 'auto',
   paceCueDistance: 'half',
-  paceWindow: 30,
-  paceUnit: 'minPerMile',
   paceCueOnlyWithTarget: false,
-  stravaAutoUpload: false,
-  splitDistance: 'full',
-  paceMode: 'announce',
-  hrMode: 'record',
+  hrAnnounceEnabled: false,
   hrAnnouncementFrequency: 60,
   hrAnnouncementFormat: 'long',
   distanceCalloutEnabled: false,
   distanceCalloutStep: 'full',
+  timeCalloutEnabled: false,
+  timeCalloutStep: 300,
+  // Target alerts
+  paceAlertEnabled: true,
+  hrAlertEnabled: true,
+  // Other
+  stravaAutoUpload: false,
+  splitDistance: 'full',
+  distanceAlgorithm: 'speed',
+  // Derived (set by normalizeSettings)
+  paceMode: 'announce',
+  hrMode: 'record',
 };
 
 // ── Segment helpers ──────────────────────────────────────────────────
@@ -366,6 +487,7 @@ export function defaultSegmentLabel(st: SegmentType): string {
     case 'recovery': return 'Recovery';
     case 'rest': return 'Rest';
     case 'cooldown': return 'Cool Down';
+    case 'walk': return 'Walk';
   }
 }
 
@@ -375,7 +497,8 @@ export function segmentToIntervalType(st: SegmentType, intensity?: Intensity): I
     case 'warmup': return 'warmup';
     case 'cooldown': return 'cooldown';
     case 'rest':
-    case 'recovery': return 'easy';
+    case 'recovery':
+    case 'walk': return 'easy';
     case 'run':
       if (!intensity) return 'hard';
       return (intensity === 'recovery' || intensity === 'easy') ? 'easy' : 'hard';
@@ -572,6 +695,7 @@ function flattenBlockTree(
         segmentType: seg.segmentType,
         intensity: seg.intensity,
         openEnded: seg.target.type === 'manual' || undefined,
+        audioOverrides: seg.audioOverrides,
       });
       blockNum++;
     } else {
@@ -604,6 +728,7 @@ function flattenBlockTree(
               segmentType: seg.segmentType,
               intensity: seg.intensity,
               openEnded: seg.target.type === 'manual' || undefined,
+              audioOverrides: seg.audioOverrides,
             });
             innerIdx++;
           } else {
@@ -719,6 +844,122 @@ export function totalWorkoutDistanceMeters(def: WorkoutDefinition): number | nul
     }
   });
   return total > 0 ? total : null;
+}
+
+// ── Duration display ─────────────────────────────────────────────────
+
+/**
+ * Workout structure types for the preview header:
+ * - 'time': all segments are time-based → "30:00"
+ * - 'distance': all segments are distance-based → "5.00 mi"
+ * - 'open_ended': all segments are manual → "Open-ended"
+ * - 'mixed_time_distance': mix of time + distance → "10 min + 3 mi"
+ * - 'timed_and_open': time/distance segments plus manual → "Open-ended · 10 min of timed segments"
+ */
+export type DurationDisplayType =
+  | 'time'
+  | 'distance'
+  | 'open_ended'
+  | 'mixed_time_distance'
+  | 'timed_and_open';
+
+export interface DurationDisplay {
+  type: DurationDisplayType;
+  /** Short header label (e.g. "Total duration", "Duration", "Total distance"). */
+  label: string;
+  /** Formatted value (e.g. "30:00", "Open-ended", "5.00 mi"). */
+  value: string;
+  /** Optional subtitle shown under the value (e.g. "Run until you're ready to stop."). */
+  subtitle?: string;
+}
+
+/**
+ * Analyze a workout's completion criteria and return the appropriate
+ * header label + value for display in previews and summaries.
+ */
+export function workoutDurationDisplay(
+  def: WorkoutDefinition,
+  paceUnit: 'minPerMile' | 'minPerKm' = 'minPerMile',
+): DurationDisplay {
+  let totalTimeSec = 0;
+  let totalDistMeters = 0;
+  let hasTime = false;
+  let hasDistance = false;
+  let hasManual = false;
+
+  walkSegments(def.blocks, (seg, mult) => {
+    switch (seg.target.type) {
+      case 'time':
+        hasTime = true;
+        totalTimeSec += (seg.target.durationSeconds ?? 0) * mult;
+        break;
+      case 'distance':
+        hasDistance = true;
+        totalDistMeters += (seg.target.distanceMeters ?? 0) * mult;
+        break;
+      case 'manual':
+        hasManual = true;
+        break;
+    }
+  });
+
+  const hasTimed = hasTime || hasDistance;
+
+  // Pure open-ended (no timed segments at all)
+  if (hasManual && !hasTimed) {
+    return {
+      type: 'open_ended',
+      label: 'Duration',
+      value: 'Open-ended',
+      subtitle: 'Run until you\u2019re ready to stop.',
+    };
+  }
+
+  // Open-ended with some timed segments
+  if (hasManual && hasTimed) {
+    const parts: string[] = [];
+    if (totalTimeSec > 0) {
+      const mins = Math.round(totalTimeSec / 60);
+      parts.push(`${mins} min`);
+    }
+    if (totalDistMeters > 0) {
+      parts.push(formatDistanceShort(totalDistMeters, paceUnit));
+    }
+    return {
+      type: 'timed_and_open',
+      label: 'Duration',
+      value: 'Open-ended',
+      subtitle: parts.length > 0
+        ? `${parts.join(' + ')} of timed segments`
+        : undefined,
+    };
+  }
+
+  // Pure distance (no time segments)
+  if (hasDistance && !hasTime) {
+    return {
+      type: 'distance',
+      label: 'Total distance',
+      value: formatDistanceShort(totalDistMeters, paceUnit),
+    };
+  }
+
+  // Mixed time + distance
+  if (hasTime && hasDistance) {
+    const mins = Math.round(totalTimeSec / 60);
+    return {
+      type: 'mixed_time_distance',
+      label: 'Total duration',
+      value: `${mins} min + ${formatDistanceShort(totalDistMeters, paceUnit)}`,
+    };
+  }
+
+  // Pure time-based (default)
+  return {
+    type: 'time',
+    label: 'Total duration',
+    value: formatTime(totalTimeSec),
+  };
 }
 
 // ── Workout categorization ───────────────────────────────────────────
@@ -852,6 +1093,7 @@ export const SEGMENT_DEFAULTS: Record<SegmentType, { durationSeconds: number; in
   recovery: { durationSeconds: 120, intensity: 'recovery' },
   rest: { durationSeconds: 60, intensity: 'recovery' },
   cooldown: { durationSeconds: 300, intensity: 'easy' },
+  walk: { durationSeconds: 300, intensity: 'easy' },
 };
 
 /** Create a new Segment using the per-type smart defaults. */

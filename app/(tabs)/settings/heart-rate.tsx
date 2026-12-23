@@ -1,7 +1,10 @@
 /**
- * Heart Rate settings — device management first, then workout behavior.
- * Uses two switches (Record / Announce) instead of a 3-way radio.
- * Announcement frequency has moved to Audio & Cues.
+ * Heart Rate settings — device management, tracking preferences, and training zones.
+ *
+ * Organized into three sections:
+ *   1. Device — consolidated monitor card with connection state and pairing
+ *   2. Tracking — record and sync toggles with short descriptions
+ *   3. Training Zones — zone editor link with colored preview, announcements, and connection help
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -16,13 +19,12 @@ import {
   Switch,
   Alert,
 } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Colors, Spacing, FontSize, BorderRadius } from '../../../src/constants/theme';
 import { hapticTap } from '../../../src/audio/haptics';
 import { track } from '../../../src/analytics/track';
 import { AppSettings, DEFAULT_SETTINGS } from '../../../src/workout/workoutTypes';
-import type { HrAnnouncementFrequency, HrAnnouncementFormat } from '../../../src/pace/paceTypes';
 import { loadSettings, saveSettings } from '../../../src/workout/workoutStorage';
 import {
   requestBluetoothAccess,
@@ -32,7 +34,6 @@ import {
   type BluetoothStatus,
 } from '../../../src/heartRate/hrMonitor';
 import {
-  DEVICE_GUIDES,
   NOT_FOUND_TIPS,
   NOT_FOUND_TIPS_BY_KIND,
   NO_READINGS_TIP,
@@ -42,7 +43,6 @@ import { openHeartRateHelp } from '../../../src/heartRate/openHeartRateHelp';
 import type { DiscoveredHrDevice } from '../../../src/heartRate/hrTypes';
 import { useHeartRateMonitor } from '../../../src/hooks/useHeartRateMonitor';
 import { hrConnectionLabel } from '../../../src/components/HeartRateBadge';
-import { openSupportEmail } from '../../../src/support/supportEmail';
 import { trackHr } from '../../../src/analytics/hrEvents';
 import { useAuth } from '../../../src/contexts/AuthContext';
 import {
@@ -51,22 +51,16 @@ import {
   setHrCloudConsent,
   useHrCloudConsent,
 } from '../../../src/heartRate/hrConsent';
-import { HrCloudConsentCard } from '../../../src/components/HrCloudConsentCard';
 import { syncAll } from '../../../src/sync/cloudSync';
+import {
+  ZONE_META,
+  zoneColor,
+  loadZoneConfig,
+  type HeartRateZoneConfig,
+  DEFAULT_ZONE_CONFIG,
+} from '../../../src/heartRate/hrZones';
 
 const SCAN_DURATION_MS = 15_000;
-
-const HR_FREQ_OPTIONS: { value: HrAnnouncementFrequency; label: string }[] = [
-  { value: 60, label: '1 min' },
-  { value: 120, label: '2 min' },
-  { value: 180, label: '3 min' },
-  { value: 300, label: '5 min' },
-];
-
-const HR_FORMAT_OPTIONS: { value: HrAnnouncementFormat; label: string }[] = [
-  { value: 'long', label: 'Full' },
-  { value: 'short', label: 'Short' },
-];
 
 const ACCESS_MESSAGES: Record<Exclude<BluetoothStatus, 'ready'>, string> = {
   off: 'Bluetooth is off. Turn it on to find your heart rate monitor.',
@@ -75,14 +69,17 @@ const ACCESS_MESSAGES: Record<Exclude<BluetoothStatus, 'ready'>, string> = {
 };
 
 export default function HeartRateSettingsScreen() {
+  const router = useRouter();
   const { device, connection, bpm, noReadings } = useHeartRateMonitor();
   const { user } = useAuth();
   const consent = useHrCloudConsent();
   const [hrSettings, setHrSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [zoneConfig, setZoneConfig] = useState<HeartRateZoneConfig>(DEFAULT_ZONE_CONFIG);
 
   useFocusEffect(
     useCallback(() => {
       loadSettings().then(setHrSettings);
+      loadZoneConfig().then(setZoneConfig);
     }, []),
   );
 
@@ -92,26 +89,19 @@ export default function HeartRateSettingsScreen() {
     await saveSettings(next);
   };
 
-  const isRecording = hrSettings.hrMode !== 'off';
-  const isAnnouncing = hrSettings.hrMode === 'announce';
-
   const toggleRecord = (on: boolean) => {
     hapticTap();
-    updateSettings({ hrMode: on ? 'record' : 'off' });
+    updateSettings({ hrRecordEnabled: on });
   };
 
-  const toggleAnnounce = (on: boolean) => {
-    hapticTap();
-    updateSettings({ hrMode: on ? 'announce' : 'record' });
-  };
+  // ── Scanning state ──
 
   const [scanning, setScanning] = useState(false);
   const [found, setFound] = useState<DiscoveredHrDevice[]>([]);
   const [accessIssue, setAccessIssue] = useState<Exclude<BluetoothStatus, 'ready'> | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [scanEmpty, setScanEmpty] = useState(false);
-  const [guide, setGuide] = useState<DeviceGuide | null>(null);
-  const [helpOpen, setHelpOpen] = useState(false);
+  const [guide] = useState<DeviceGuide | null>(null);
   const stopScanRef = useRef<(() => void) | null>(null);
   const scanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scanStartedAtRef = useRef(0);
@@ -178,7 +168,6 @@ export default function HeartRateSettingsScreen() {
     await setPairedHrDevice({ id: d.id, name: d.name });
     setFound([]);
     setScanEmpty(false);
-    setHelpOpen(false);
     track('hr_device_paired', {
       device_name: d.name,
       replaced_device: !!device,
@@ -192,23 +181,6 @@ export default function HeartRateSettingsScreen() {
     track('hr_device_forgotten', {});
   };
 
-  const selectGuide = (g: DeviceGuide) => {
-    hapticTap();
-    const next = guide?.id === g.id ? null : g;
-    setGuide(next);
-    if (next) track('hr_guide_viewed', { guide: next.id });
-  };
-
-  const emailSupport = (source: string) => {
-    hapticTap();
-    track('hr_support_email', { source });
-    openSupportEmail({
-      subject: 'Heart rate monitor help',
-      prompt: ['Monitor or watch (brand and model):', 'What happened:'],
-      scanResults: scanEmpty || found.length > 0 ? found.map((d) => d.name) : undefined,
-    });
-  };
-
   const toggleCloudSaving = (enabled: boolean) => {
     hapticTap();
     if (!user) return;
@@ -219,103 +191,104 @@ export default function HeartRateSettingsScreen() {
     const revoke = async (deleteCloudCopies: boolean) => {
       const { error } = await revokeHrCloudConsent(deleteCloudCopies);
       if (error) {
-        Alert.alert('Couldn\u2019t Delete', 'Your saved heart rate couldn\u2019t be deleted. Please try again.');
+        Alert.alert('Couldn\u2019t delete', 'Your saved heart rate couldn\u2019t be deleted. Please try again.');
       }
     };
     Alert.alert(
-      'Stop Saving Heart Rate?',
+      'Stop saving heart rate?',
       'New runs\u2019 heart rate readings will stay on this phone only. You can also delete the readings already saved to your account. Averages and per-interval stats stay with your runs.',
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Keep Saved Readings', onPress: () => revoke(false) },
-        { text: 'Delete Saved Readings', style: 'destructive', onPress: () => revoke(true) },
+        { text: 'Keep saved readings', onPress: () => revoke(false) },
+        { text: 'Delete saved readings', style: 'destructive', onPress: () => revoke(true) },
       ],
     );
   };
 
   const visibleFound = found.filter((d) => d.id !== device?.id);
 
+  // Zone bar data
+  const zones = zoneConfig.zones;
+  const globalMin = zones[0]?.min ?? 100;
+  const globalMax = zones[zones.length - 1]?.max ?? 200;
+  const barTotal = globalMax - globalMin;
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
 
-      {/* ═══ CONNECTED DEVICES ═══ */}
-      <Text style={styles.sectionTitle}>Connected Devices</Text>
+      {/* ═══ DEVICE ═══ */}
+      <Text style={styles.sectionTitle}>DEVICE</Text>
 
-      {device ? (
-        <>
-          <View style={styles.deviceCard}>
-            <Ionicons
-              name="heart"
-              size={26}
-              color={connection === 'connected' ? Colors.danger : Colors.textMuted}
-            />
-            <View style={styles.deviceBody}>
-              <Text style={styles.deviceName} numberOfLines={1}>
-                {device.name}
-              </Text>
-              <Text style={styles.deviceStatus}>
-                {connection === 'connected'
-                  ? bpm != null
-                    ? `Connected \u00b7 ${bpm} bpm`
-                    : 'Connected \u00b7 waiting for heart rate'
-                  : hrConnectionLabel(connection)}
-              </Text>
-            </View>
-            <TouchableOpacity
-              onPress={forget}
-              style={styles.forgetButton}
-              accessibilityRole="button"
-              accessibilityLabel={`Forget ${device.name}`}
-            >
-              <Text style={styles.forgetText}>Forget</Text>
-            </TouchableOpacity>
-          </View>
-          {connection !== 'connected' && (
-            <Text style={styles.hint}>
-              Put your strap on (most only turn on when they detect a heartbeat) or turn on heart
-              rate broadcasting on your watch, and keep it near your phone.
-            </Text>
-          )}
-          {noReadings && <Text style={styles.hint}>{NO_READINGS_TIP}</Text>}
-          <HrCloudConsentCard source="paired" />
-        </>
-      ) : (
-        <Text style={styles.hint}>
-          No monitor connected. Bluetooth heart rate monitors and watches that broadcast heart rate are supported.
-        </Text>
+      <View style={styles.deviceCard}>
+        <View style={styles.deviceIconWrap}>
+          <Ionicons
+            name="fitness-outline"
+            size={22}
+            color={device && connection === 'connected' ? Colors.primary : Colors.textMuted}
+          />
+        </View>
+        <View style={styles.deviceBody}>
+          <Text style={styles.deviceName} numberOfLines={1}>
+            {device ? device.name : 'Heart rate monitor'}
+          </Text>
+          <Text style={styles.deviceStatus}>
+            {device
+              ? connection === 'connected'
+                ? bpm != null
+                  ? `Connected \u00b7 ${bpm} bpm`
+                  : 'Connected \u00b7 waiting for heart rate'
+                : hrConnectionLabel(connection)
+              : '\u25CF Not connected'}
+          </Text>
+        </View>
+        {/* No action on the device card — disconnect is below */}
+      </View>
+
+      {device && noReadings && (
+        <Text style={styles.hint}>{NO_READINGS_TIP}</Text>
       )}
 
-      {/* Add / Change Device */}
-      <Text style={[styles.sectionLabel, { marginTop: Spacing.md }]}>
-        {device ? 'Add Heart Rate Monitor' : 'Add Heart Rate Monitor'}
-      </Text>
-
+      {/* Connect / disconnect / searching button */}
       <TouchableOpacity
-        style={[styles.scanButton, scanning && styles.scanButtonActive]}
-        onPress={scanning ? () => finishScan('user') : startScan}
+        style={[
+          styles.connectButton,
+          scanning && styles.connectButtonActive,
+          device && !scanning && styles.disconnectButton,
+        ]}
+        onPress={
+          scanning
+            ? () => finishScan('user')
+            : device
+              ? forget
+              : startScan
+        }
         activeOpacity={0.7}
         accessibilityRole="button"
       >
         {scanning ? (
           <ActivityIndicator size="small" color={Colors.primary} />
         ) : (
-          <Ionicons name="bluetooth" size={18} color={Colors.primary} />
+          <Ionicons
+            name={device ? 'close-circle-outline' : 'bluetooth'}
+            size={18}
+            color={device ? Colors.textSecondary : Colors.primary}
+          />
         )}
-        <Text style={styles.scanText}>{scanning ? 'Searching\u2026 tap to stop' : 'Search for Monitors'}</Text>
-      </TouchableOpacity>
-
-      {!scanning && found.length === 0 && !scanEmpty && !accessIssue && !scanError && (
-        <Text style={styles.hint}>
-          Wear your strap or turn on heart rate broadcasting on your watch, then tap search.
+        <Text style={[styles.connectButtonText, device && !scanning && styles.disconnectButtonText]}>
+          {scanning
+            ? 'Searching\u2026 tap to stop'
+            : device
+              ? 'Disconnect'
+              : 'Connect monitor'}
         </Text>
-      )}
+      </TouchableOpacity>
 
       {accessIssue && (
         <View style={styles.issueBox}>
           <Text style={styles.issueText}>{ACCESS_MESSAGES[accessIssue]}</Text>
           {accessIssue === 'unauthorized' && (
             <TouchableOpacity onPress={() => Linking.openSettings()} accessibilityRole="link">
-              <Text style={styles.linkText}>Open Settings</Text>
+              <Text style={styles.linkText}>Open settings</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -339,7 +312,7 @@ export default function HeartRateSettingsScreen() {
           <Text style={styles.foundName} numberOfLines={1}>
             {d.name}
           </Text>
-          <Text style={styles.connectText}>Connect</Text>
+          <Text style={styles.pairText}>Connect</Text>
         </TouchableOpacity>
       ))}
 
@@ -354,269 +327,129 @@ export default function HeartRateSettingsScreen() {
           ))}
           <View style={styles.linkRow}>
             <TouchableOpacity onPress={startScan} accessibilityRole="button">
-              <Text style={styles.linkText}>Search Again</Text>
+              <Text style={styles.linkText}>Search again</Text>
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => openHeartRateHelp('scan_empty', 'troubleshooting')}
               accessibilityRole="link"
             >
-              <Text style={styles.linkText}>More Help</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => emailSupport('scan_empty')} accessibilityRole="button">
-              <Text style={styles.linkText}>Email Support</Text>
+              <Text style={styles.linkText}>More help</Text>
             </TouchableOpacity>
           </View>
-          <TouchableOpacity
-            style={styles.notListedBtn}
-            onPress={() => {
-              hapticTap();
-              Alert.prompt(
-                'What device do you have?',
-                'We\u2019ll use this to improve compatibility.',
-                [
-                  { text: 'Cancel', style: 'cancel' },
-                  {
-                    text: 'Send',
-                    onPress: (deviceName) => {
-                      if (!deviceName?.trim()) return;
-                      trackHr('hr_device_not_listed', {
-                        device_name: deviceName.trim(),
-                        device_type: guide?.kind === 'strap' ? 'strap' : guide?.kind === 'watch' ? 'watch' : 'unknown',
-                        guide: guide?.id ?? null,
-                      });
-                    },
-                  },
-                ],
-                'plain-text',
-                '',
-                'default',
-              );
-            }}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.notListedText}>Don{'\u2019'}t see your device? Tell us what you use</Text>
-          </TouchableOpacity>
         </View>
       )}
 
-      {/* ═══ DURING WORKOUTS ═══ */}
-      <Text style={styles.sectionTitle}>During Workouts</Text>
+      <Text style={styles.supportingText}>
+        Supports Bluetooth heart rate monitors and compatible watches.
+      </Text>
 
-      <View style={styles.settingRow}>
-        <View style={styles.settingBody}>
-          <Text style={styles.settingLabel}>Record heart rate</Text>
-          <Text style={styles.settingHint}>
-            Save readings for post-run analysis
-          </Text>
+      {/* ═══ TRACKING ═══ */}
+      <Text style={styles.sectionTitle}>TRACKING</Text>
+
+      <View style={styles.trackingCard}>
+        <View style={styles.trackingRow}>
+          <View style={styles.trackingBody}>
+            <Text style={styles.trackingLabel}>Record heart rate</Text>
+            <Text style={styles.trackingHint}>Save readings during workouts</Text>
+          </View>
+          <Switch
+            value={hrSettings.hrRecordEnabled}
+            onValueChange={toggleRecord}
+            trackColor={{ false: Colors.surfaceLight, true: Colors.primaryDim }}
+            thumbColor={Colors.white}
+            accessibilityLabel="Record heart rate"
+          />
         </View>
-        <Switch
-          value={isRecording}
-          onValueChange={toggleRecord}
-          trackColor={{ false: Colors.surfaceLight, true: Colors.primaryDim }}
-          thumbColor={Colors.white}
-          accessibilityLabel="Record heart rate"
-        />
+
+        {user && (
+          <>
+            <View style={styles.trackingDivider} />
+            <View style={styles.trackingRow}>
+              <View style={styles.trackingBody}>
+                <Text style={styles.trackingLabel}>Sync to account</Text>
+                <Text style={styles.trackingHint}>Back up readings across devices</Text>
+              </View>
+              <Switch
+                value={consent === 'granted'}
+                onValueChange={toggleCloudSaving}
+                disabled={consent == null}
+                trackColor={{ false: Colors.surfaceLight, true: Colors.primaryDim }}
+                thumbColor={Colors.white}
+                accessibilityLabel="Sync to account"
+              />
+            </View>
+          </>
+        )}
       </View>
 
-      <View style={[styles.settingRow, { marginTop: Spacing.sm }]}>
-        <View style={styles.settingBody}>
-          <Text style={[styles.settingLabel, !isRecording && styles.settingLabelDisabled]}>
-            Announce heart rate
-          </Text>
-          <Text style={styles.settingHint}>
-            Hear updates during workouts
-          </Text>
-        </View>
-        <Switch
-          value={isAnnouncing}
-          onValueChange={toggleAnnounce}
-          disabled={!isRecording}
-          trackColor={{ false: Colors.surfaceLight, true: Colors.primaryDim }}
-          thumbColor={Colors.white}
-          accessibilityLabel="Announce heart rate"
-        />
-      </View>
+      {/* ═══ TRAINING ZONES ═══ */}
+      <Text style={styles.sectionTitle}>TRAINING ZONES</Text>
 
-      {isAnnouncing && (
-        <View style={styles.freqSection}>
-          <Text style={styles.freqLabel}>Announce every</Text>
-          <View style={styles.freqRow}>
-            {HR_FREQ_OPTIONS.map((opt) => {
-              const isActive = hrSettings.hrAnnouncementFrequency === opt.value;
-              return (
-                <TouchableOpacity
-                  key={opt.value}
-                  style={[styles.freqChip, isActive && styles.freqChipActive]}
-                  onPress={() => {
-                    hapticTap();
-                    updateSettings({ hrAnnouncementFrequency: opt.value });
-                  }}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.freqChipText, isActive && styles.freqChipTextActive]}>
-                    {opt.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          <Text style={[styles.freqLabel, { marginTop: Spacing.md }]}>Announcement style</Text>
-          <View style={styles.freqRow}>
-            {HR_FORMAT_OPTIONS.map((opt) => {
-              const isActive = hrSettings.hrAnnouncementFormat === opt.value;
-              return (
-                <TouchableOpacity
-                  key={opt.value}
-                  style={[styles.freqChip, isActive && styles.freqChipActive]}
-                  onPress={() => {
-                    hapticTap();
-                    updateSettings({ hrAnnouncementFormat: opt.value });
-                  }}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.freqChipText, isActive && styles.freqChipTextActive]}>
-                    {opt.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-          <Text style={styles.previewText}>
-            {hrSettings.hrAnnouncementFormat === 'short'
-              ? '\u{1F50A} "Heart rate: 142"'
-              : '\u{1F50A} "Heart rate: 142 beats per minute"'}
-          </Text>
-        </View>
-      )}
-
-      {/* ─── Collapsible setup help ─── */}
+      {/* Heart rate zones card with colored bar preview */}
       <TouchableOpacity
-        onPress={() => { setHelpOpen((open) => !open); }}
-        style={styles.helpToggle}
+        style={styles.zonesCard}
+        onPress={() => { hapticTap(); router.push('/settings/heart-rate-zones' as any); }}
         activeOpacity={0.7}
         accessibilityRole="button"
       >
-        <Ionicons name="help-circle-outline" size={18} color={Colors.accent} />
-        <Text style={styles.helpToggleText}>
-          {helpOpen ? 'Hide setup help' : 'Need help connecting?'}
-        </Text>
-        <Ionicons
-          name={helpOpen ? 'chevron-up' : 'chevron-down'}
-          size={14}
-          color={Colors.accent}
-        />
-      </TouchableOpacity>
-
-      {helpOpen && (
-        <View style={styles.helpSection}>
-          <Text style={styles.stepLabel}>1. Choose your device</Text>
-          <View style={styles.tileGrid}>
-            {DEVICE_GUIDES.map((g) => {
-              const selected = guide?.id === g.id;
+        <View style={styles.zonesIconWrap}>
+          <Ionicons name="pulse-outline" size={22} color={Colors.textSecondary} />
+        </View>
+        <View style={styles.zonesBody}>
+          <Text style={styles.zonesLabel}>Heart rate zones</Text>
+          <Text style={styles.zonesHint}>Configure your 5 training zones</Text>
+          {/* Colored zone bar preview */}
+          <View style={styles.zoneBarRow}>
+            {zones.map((zone) => {
+              const width = barTotal > 0
+                ? ((zone.max - zone.min + 1) / (barTotal + 1)) * 100
+                : 20;
               return (
-                <TouchableOpacity
-                  key={g.id}
-                  style={[styles.tile, selected && styles.tileSelected]}
-                  onPress={() => selectGuide(g)}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                >
-                  <Text style={[styles.tileName, selected && styles.tileNameSelected]} numberOfLines={1}>
-                    {g.name}
-                  </Text>
-                  <Text style={styles.tileExamples} numberOfLines={1}>
-                    {g.examples}
-                  </Text>
-                </TouchableOpacity>
+                <View
+                  key={zone.id}
+                  style={[
+                    styles.zoneBarSegment,
+                    { width: `${width}%`, backgroundColor: zoneColor(zone.id) },
+                  ]}
+                />
               );
             })}
           </View>
-
-          {guide && (
-            <View style={styles.guideCard}>
-              {guide.kind === 'limited' && (
-                <View style={styles.limitedWarning}>
-                  <Ionicons name="alert-circle" size={16} color={Colors.warning} />
-                  <Text style={styles.limitedWarningText}>
-                    Most {guide.name} models don{'\u2019'}t broadcast heart rate over Bluetooth to other apps. A chest strap like the Polar H10 works with any running app including SplitCue.
-                  </Text>
-                </View>
-              )}
-              {guide.steps.map((step, i) => (
-                <View key={i} style={styles.guideStep}>
-                  <Text style={styles.guideStepNum}>{i + 1}</Text>
-                  <Text style={styles.guideStepText}>{step}</Text>
-                </View>
-              ))}
-              {guide.note && <Text style={styles.guideNote}>{guide.note}</Text>}
-              <TouchableOpacity
-                onPress={() => openHeartRateHelp('settings_guide', guide.id)}
-                accessibilityRole="link"
-              >
-                <Text style={styles.linkText}>Full {guide.name} guide</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-
-          <Text style={styles.stepLabel}>2. Tap &quot;Search for Monitors&quot; above</Text>
         </View>
-      )}
+        <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />
+      </TouchableOpacity>
 
-      {/* ═══ HEART RATE DATA ═══ */}
-      <Text style={styles.sectionTitle}>Heart Rate Data</Text>
-      {user ? (
-        <View style={styles.settingRow}>
-          <View style={styles.settingBody}>
-            <Text style={styles.settingLabel}>Save heart rate to my account</Text>
-            <Text style={styles.settingHint}>
-              Backs up each run{'\u2019'}s readings and shows your graphs on your other devices. Averages
-              and per-interval stats are saved with your runs either way.
-            </Text>
-          </View>
-          <Switch
-            value={consent === 'granted'}
-            onValueChange={toggleCloudSaving}
-            disabled={consent == null}
-            trackColor={{ false: Colors.surfaceLight, true: Colors.primaryDim }}
-            thumbColor={Colors.white}
-            accessibilityLabel="Save heart rate to my account"
-          />
-        </View>
-      ) : (
-        <Text style={styles.hint}>
-          Your heart rate readings are stored on this phone. Sign in to choose whether to back them
-          up to your account.
-        </Text>
-      )}
-      <Text style={styles.hint}>
-        Your heart rate is private and never used for advertising. Deleting a run deletes its heart
-        rate, on this phone and in your account.{' '}
+      {/* Heart rate announcements — navigate to audio settings */}
+      <TouchableOpacity
+        style={styles.navRow}
+        onPress={() => { hapticTap(); router.push('/settings/audio' as any); }}
+        activeOpacity={0.7}
+        accessibilityRole="link"
+      >
+        <Ionicons name="volume-medium-outline" size={20} color={Colors.accent} />
+        <Text style={styles.navRowText}>Heart rate announcements</Text>
+        <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />
+      </TouchableOpacity>
+
+      {/* Connection help — navigate to external help */}
+      <TouchableOpacity
+        style={styles.navRow}
+        onPress={() => { hapticTap(); openHeartRateHelp('settings'); }}
+        activeOpacity={0.7}
+        accessibilityRole="link"
+      >
+        <Ionicons name="help-circle-outline" size={20} color={Colors.accent} />
+        <Text style={styles.navRowText}>Connection help</Text>
+        <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />
+      </TouchableOpacity>
+
+      {/* Privacy footer */}
+      <Text style={styles.privacyText}>
+        Your heart rate data is private.{' '}
         <Text style={styles.linkText} onPress={() => Linking.openURL(PRIVACY_POLICY_URL)}>
-          Privacy Policy
+          Privacy policy
         </Text>
       </Text>
-
-      <View style={styles.infoBox}>
-        <Ionicons name="information-circle-outline" size={18} color={Colors.accent} />
-        <View style={styles.infoBody}>
-          <Text style={styles.infoText}>
-            Works with any Bluetooth heart rate monitor, plus watches that broadcast heart rate.
-            SplitCue remembers your monitor and reconnects before each run. Many monitors connect
-            to only one app at a time, so disconnect apps like Pulsoid or Zwift if yours doesn{'\u2019'}t
-            appear.
-          </Text>
-          <View style={styles.linkRow}>
-            <TouchableOpacity onPress={() => openHeartRateHelp('settings')} accessibilityRole="link">
-              <Text style={styles.linkText}>Heart Rate Help</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => emailSupport('settings')} accessibilityRole="button">
-              <Text style={styles.linkText}>Email Support</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </View>
     </ScrollView>
   );
 }
@@ -624,26 +457,18 @@ export default function HeartRateSettingsScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   content: { padding: Spacing.lg, paddingBottom: Spacing.xxl * 2 },
+
+  // Section headers
   sectionTitle: {
-    fontSize: FontSize.lg,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-    color: Colors.textPrimary,
+    color: Colors.textMuted,
+    letterSpacing: 0.5,
     marginTop: Spacing.lg,
     marginBottom: Spacing.sm,
   },
-  sectionLabel: {
-    fontSize: FontSize.sm,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-    marginBottom: Spacing.sm,
-  },
-  stepLabel: {
-    fontSize: FontSize.sm,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-    marginTop: Spacing.sm,
-    marginBottom: Spacing.sm,
-  },
+
+  // ── Device section ──
   deviceCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -651,6 +476,14 @@ const styles = StyleSheet.create({
     padding: Spacing.md,
     borderRadius: BorderRadius.md,
     gap: Spacing.md,
+  },
+  deviceIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: BorderRadius.sm,
+    backgroundColor: Colors.surfaceLight,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   deviceBody: { flex: 1 },
   deviceName: {
@@ -663,120 +496,7 @@ const styles = StyleSheet.create({
     color: Colors.textMuted,
     marginTop: 2,
   },
-  forgetButton: {
-    paddingVertical: Spacing.xs,
-    paddingHorizontal: Spacing.sm,
-  },
-  forgetText: {
-    fontSize: FontSize.sm,
-    fontWeight: '600',
-    color: Colors.danger,
-  },
-  hint: {
-    fontSize: FontSize.xs,
-    color: Colors.textMuted,
-    marginTop: Spacing.sm,
-    lineHeight: 18,
-  },
-  helpToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: Spacing.md,
-    marginBottom: Spacing.xs,
-    paddingVertical: Spacing.xs,
-  },
-  helpToggleText: {
-    flex: 1,
-    fontSize: 14,
-    color: Colors.accent,
-    fontWeight: '500',
-  },
-  helpSection: {
-    marginBottom: Spacing.md,
-  },
-  tileGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.sm,
-  },
-  tile: {
-    width: '48.5%',
-    flexGrow: 1,
-    backgroundColor: Colors.surface,
-    borderRadius: BorderRadius.md,
-    borderWidth: 1.5,
-    borderColor: Colors.surface,
-    paddingVertical: Spacing.sm,
-    paddingHorizontal: Spacing.md,
-  },
-  tileSelected: {
-    borderColor: Colors.primary,
-    backgroundColor: Colors.primary + '12',
-  },
-  tileName: {
-    fontSize: FontSize.sm,
-    fontWeight: '600',
-    color: Colors.textPrimary,
-  },
-  tileNameSelected: {
-    color: Colors.primary,
-  },
-  tileExamples: {
-    fontSize: FontSize.xs,
-    color: Colors.textMuted,
-    marginTop: 2,
-  },
-  guideCard: {
-    backgroundColor: Colors.surface,
-    borderRadius: BorderRadius.md,
-    padding: Spacing.md,
-    marginTop: Spacing.sm,
-    gap: Spacing.sm,
-  },
-  guideStep: {
-    flexDirection: 'row',
-    gap: Spacing.sm,
-  },
-  guideStepNum: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    overflow: 'hidden',
-    textAlign: 'center',
-    lineHeight: 20,
-    fontSize: FontSize.xs,
-    fontWeight: '700',
-    color: Colors.background,
-    backgroundColor: Colors.primary,
-  },
-  guideStepText: {
-    flex: 1,
-    fontSize: FontSize.sm,
-    color: Colors.textSecondary,
-    lineHeight: 20,
-  },
-  guideNote: {
-    fontSize: FontSize.xs,
-    color: Colors.textMuted,
-    lineHeight: 18,
-  },
-  limitedWarning: {
-    flexDirection: 'row',
-    backgroundColor: Colors.warning + '14',
-    borderRadius: BorderRadius.sm,
-    padding: Spacing.sm,
-    gap: Spacing.xs,
-    marginBottom: Spacing.xs,
-    alignItems: 'flex-start',
-  },
-  limitedWarningText: {
-    flex: 1,
-    fontSize: FontSize.xs,
-    color: Colors.textSecondary,
-    lineHeight: 18,
-  },
-  scanButton: {
+  connectButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -786,15 +506,32 @@ const styles = StyleSheet.create({
     borderColor: Colors.primary,
     borderRadius: BorderRadius.md,
     paddingVertical: Spacing.md,
+    marginTop: Spacing.sm,
   },
-  scanButtonActive: {
+  connectButtonActive: {
     backgroundColor: Colors.surface,
   },
-  scanText: {
+  disconnectButton: {
+    backgroundColor: Colors.surface,
+    borderColor: Colors.surfaceLight,
+  },
+  disconnectButtonText: {
+    color: Colors.textSecondary,
+  },
+  connectButtonText: {
     fontSize: FontSize.md,
     fontWeight: '600',
     color: Colors.primary,
   },
+
+  supportingText: {
+    fontSize: FontSize.xs,
+    color: Colors.textMuted,
+    marginTop: Spacing.sm,
+    lineHeight: 18,
+  },
+
+  // ── Issue / scan results ──
   issueBox: {
     backgroundColor: Colors.warning + '12',
     borderColor: Colors.warning + '33',
@@ -815,12 +552,6 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     lineHeight: 20,
   },
-  tipText: {
-    flex: 1,
-    fontSize: FontSize.sm,
-    color: Colors.textSecondary,
-    lineHeight: 20,
-  },
   tipRow: {
     flexDirection: 'row',
     gap: Spacing.xs,
@@ -830,25 +561,17 @@ const styles = StyleSheet.create({
     color: Colors.warning,
     lineHeight: 20,
   },
+  tipText: {
+    flex: 1,
+    fontSize: FontSize.sm,
+    color: Colors.textSecondary,
+    lineHeight: 20,
+  },
   linkRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: Spacing.lg,
     marginTop: Spacing.xs,
-  },
-  linkText: {
-    fontSize: FontSize.sm,
-    fontWeight: '600',
-    color: Colors.accent,
-  },
-  notListedBtn: {
-    marginTop: Spacing.sm,
-    paddingVertical: Spacing.xs,
-  },
-  notListedText: {
-    fontSize: FontSize.xs,
-    color: Colors.textMuted,
-    textDecorationLine: 'underline',
   },
   foundRow: {
     flexDirection: 'row',
@@ -864,12 +587,45 @@ const styles = StyleSheet.create({
     fontSize: FontSize.md,
     color: Colors.textPrimary,
   },
-  connectText: {
+  pairText: {
     fontSize: FontSize.sm,
     fontWeight: '600',
     color: Colors.primary,
   },
-  settingRow: {
+
+  // ── Tracking section ──
+  trackingCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.md,
+    overflow: 'hidden',
+  },
+  trackingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    paddingVertical: Spacing.md,
+    paddingHorizontal: Spacing.md,
+  },
+  trackingBody: { flex: 1 },
+  trackingLabel: {
+    fontSize: FontSize.md,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  trackingHint: {
+    fontSize: FontSize.xs,
+    color: Colors.textMuted,
+    marginTop: 2,
+    lineHeight: 18,
+  },
+  trackingDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: Colors.surfaceLight,
+    marginHorizontal: Spacing.md,
+  },
+
+  // ── Training Zones section ──
+  zonesCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.md,
@@ -877,78 +633,70 @@ const styles = StyleSheet.create({
     padding: Spacing.md,
     borderRadius: BorderRadius.md,
   },
-  settingBody: { flex: 1 },
-  settingLabel: {
+  zonesIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: BorderRadius.sm,
+    backgroundColor: Colors.surfaceLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  zonesBody: { flex: 1 },
+  zonesLabel: {
     fontSize: FontSize.md,
     fontWeight: '600',
     color: Colors.textPrimary,
   },
-  settingLabelDisabled: {
-    color: Colors.textMuted,
-  },
-  freqSection: {
-    backgroundColor: Colors.surface,
-    padding: Spacing.md,
-    borderRadius: BorderRadius.md,
-    marginTop: Spacing.sm,
-  },
-  freqLabel: {
-    fontSize: FontSize.sm,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-    marginBottom: Spacing.sm,
-  },
-  freqRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.sm,
-  },
-  freqChip: {
-    paddingVertical: Spacing.sm,
-    paddingHorizontal: Spacing.md,
-    borderRadius: BorderRadius.md,
-    borderWidth: 1.5,
-    borderColor: Colors.surfaceLight,
-    backgroundColor: Colors.background,
-  },
-  freqChipActive: {
-    borderColor: Colors.primary,
-    backgroundColor: Colors.primary + '18',
-  },
-  freqChipText: {
-    fontSize: FontSize.sm,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-  },
-  freqChipTextActive: { color: Colors.primary },
-  previewText: {
-    fontSize: FontSize.xs,
-    color: Colors.textMuted,
-    fontStyle: 'italic',
-    marginTop: Spacing.sm,
-    lineHeight: 18,
-  },
-  settingHint: {
+  zonesHint: {
     fontSize: FontSize.xs,
     color: Colors.textMuted,
     marginTop: 2,
+  },
+  zoneBarRow: {
+    flexDirection: 'row',
+    height: 6,
+    borderRadius: 3,
+    overflow: 'hidden',
+    gap: 2,
+    marginTop: Spacing.sm,
+  },
+  zoneBarSegment: {
+    height: 6,
+    borderRadius: 2,
+  },
+
+  // ── Navigation rows ──
+  navRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingVertical: Spacing.md,
+    paddingHorizontal: Spacing.xs,
+    marginTop: Spacing.xs,
+  },
+  navRowText: {
+    flex: 1,
+    fontSize: FontSize.md,
+    fontWeight: '500',
+    color: Colors.accent,
+  },
+
+  // ── Shared ──
+  hint: {
+    fontSize: FontSize.xs,
+    color: Colors.textMuted,
+    marginTop: Spacing.sm,
     lineHeight: 18,
   },
-  infoBox: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: Colors.accent + '12',
-    padding: Spacing.md,
-    borderRadius: BorderRadius.md,
-    marginTop: Spacing.lg,
-    gap: Spacing.sm,
-    borderWidth: 1,
-    borderColor: Colors.accent + '33',
-  },
-  infoBody: { flex: 1 },
-  infoText: {
+  linkText: {
     fontSize: FontSize.sm,
-    color: Colors.textSecondary,
-    lineHeight: 20,
+    fontWeight: '600',
+    color: Colors.accent,
+  },
+  privacyText: {
+    fontSize: FontSize.xs,
+    color: Colors.textMuted,
+    marginTop: Spacing.lg,
+    lineHeight: 18,
   },
 });

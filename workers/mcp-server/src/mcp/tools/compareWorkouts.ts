@@ -100,6 +100,7 @@ export function registerCompareWorkouts(server: McpServer, env: Env, userId: str
       metric: z.enum(['pace', 'distance', 'duration', 'consistency', 'heart_rate']).optional()
         .describe('Metric to compare. Default: pace.'),
     },
+    { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async ({ workout_ids, date_from, date_to, metric: metricInput }) => {
       const metric: Metric = metricInput ?? 'pace';
 

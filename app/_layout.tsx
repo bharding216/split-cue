@@ -33,7 +33,7 @@ import { AuthProvider, useAuth } from '../src/contexts/AuthContext';
 import { SubscriptionProvider, useSubscription } from '../src/contexts/SubscriptionContext';
 import { TrainingPlanProvider, useTrainingPlan } from '../src/contexts/TrainingPlanContext';
 import { initVoice, prepareUpcomingPlanWorkouts } from '../src/audio/prepareVoice';
-import { syncAll } from '../src/sync/cloudSync';
+import { syncAll, startRealtimeSync } from '../src/sync/cloudSync';
 import {
   maybePromptForFeatureUpdates,
   refreshPushToken,
@@ -183,7 +183,13 @@ function RootLayoutInner() {
       }
     });
 
-    return () => subscription.remove();
+    // Live-sync: pick up workouts created externally (e.g. via ChatGPT)
+    const stopRealtime = startRealtimeSync(user.id);
+
+    return () => {
+      subscription.remove();
+      stopRealtime();
+    };
   }, [user?.id]);
 
   // Offer a shared planned workout for the same date on the recipient's
@@ -436,8 +442,12 @@ function RootLayoutInner() {
           options={{ title: 'Edit Workout', presentation: 'modal' }}
         />
         <Stack.Screen
+          name="workout/preview/[id]"
+          options={{ title: 'Workout Preview' }}
+        />
+        <Stack.Screen
           name="workout/configure"
-          options={{ title: 'Configure Run', presentation: 'modal' }}
+          options={{ title: 'Configure Run', presentation: 'modal', headerShown: false }}
         />
         <Stack.Screen
           name="workout/new"
@@ -449,6 +459,20 @@ function RootLayoutInner() {
             title: '',
             headerShown: false,
             gestureEnabled: false,
+          }}
+        />
+        <Stack.Screen
+          name="recent-runs"
+          options={{
+            title: 'Recent workouts',
+            presentation: 'modal',
+          }}
+        />
+        <Stack.Screen
+          name="workout-types"
+          options={{
+            title: '',
+            presentation: 'modal',
           }}
         />
         <Stack.Screen
@@ -474,7 +498,7 @@ function RootLayoutInner() {
         onRun={async (workout) => {
           setIncomingShare(null);
           await saveImportedWorkout(workout, 'run_now');
-          router.push(`/workout/run/${workout.id}`);
+          router.push(`/workout/run/${workout.id}?autoStart=1`);
         }}
         onSave={async (workout) => {
           setIncomingShare(null);

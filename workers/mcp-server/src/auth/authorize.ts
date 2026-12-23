@@ -9,8 +9,30 @@
  */
 
 import type { Env } from '../index';
-import { sendOtp, verifyOtp } from '../data/supabase';
+import { sendOtp, verifyOtp, signInWithPassword } from '../data/supabase';
 import { generateToken, sha256Hex, computeS256Challenge } from './pkce';
+
+/**
+ * Exact registered redirect URIs. Reject anything not in this set.
+ *
+ * ChatGPT uses the stable redirect when the server advertises
+ * authorization_response_iss_parameter_supported: true (which we do).
+ * The callback-ID pattern is kept as a fallback in case ChatGPT
+ * uses it during initial connection setup.
+ */
+const REGISTERED_REDIRECT_URIS = new Set([
+  // Stable redirect (RFC 9207 issuer identification)
+  'https://chatgpt.com/connector_platform_oauth_redirect',
+]);
+
+/** Callback-ID redirect pattern: /connector/oauth/{callback_id} */
+const CALLBACK_ID_RE = /^https:\/\/chatgpt\.com\/connector\/oauth\/[a-zA-Z0-9_-]+$/;
+
+/** Returns true when the redirect_uri is an exact registered URI. */
+function isRedirectAllowed(uri: string): boolean {
+  if (REGISTERED_REDIRECT_URIS.has(uri)) return true;
+  return CALLBACK_ID_RE.test(uri);
+}
 
 interface AuthParams {
   client_id: string;
@@ -30,7 +52,7 @@ function parseAuthParams(url: URL): AuthParams {
     state: url.searchParams.get('state') ?? '',
     code_challenge: url.searchParams.get('code_challenge') ?? '',
     code_challenge_method: url.searchParams.get('code_challenge_method') ?? 'S256',
-    scope: url.searchParams.get('scope') ?? 'workouts:read',
+    scope: url.searchParams.get('scope') ?? 'workouts:read workouts:write',
     resource: url.searchParams.get('resource') ?? '',
     response_type: url.searchParams.get('response_type') ?? 'code',
   };
@@ -43,6 +65,10 @@ const COLORS = {
   chalk: '#F5F5EF',
   slate: '#75817B',
 };
+
+function scopeIncludes(scope: string, target: string): boolean {
+  return scope.split(' ').includes(target);
+}
 
 function consentPage(params: AuthParams, step: 'email' | 'otp', email?: string, error?: string): string {
   const rawQuery = new URLSearchParams();
@@ -62,6 +88,7 @@ function consentPage(params: AuthParams, step: 'email' | 'otp', email?: string, 
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
   <title>Connect SplitCue</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -83,10 +110,22 @@ function consentPage(params: AuthParams, step: 'email' | 'otp', email?: string, 
       width: 100%;
       box-shadow: 0 2px 8px rgba(0,0,0,0.08);
     }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      color: ${COLORS.slate};
+      text-transform: uppercase;
+      margin-bottom: 1rem;
+    }
+    .brand img { width: 28px; height: 28px; border-radius: 6px; }
     h1 { font-size: 1.25rem; margin-bottom: 0.5rem; }
     p { color: ${COLORS.slate}; font-size: 0.9rem; line-height: 1.5; margin-bottom: 1.25rem; }
     label { display: block; font-size: 0.85rem; font-weight: 500; margin-bottom: 0.375rem; }
-    input[type="email"], input[type="text"] {
+    input[type="email"], input[type="text"], input[type="password"] {
       width: 100%;
       padding: 0.625rem 0.75rem;
       border: 1px solid #ddd;
@@ -116,16 +155,23 @@ function consentPage(params: AuthParams, step: 'email' | 'otp', email?: string, 
       font-size: 0.9rem;
     }
     .scope-list li::before { content: "\\2713 "; color: ${COLORS.slate}; margin-right: 0.375rem; }
+    .privacy { font-size: 0.75rem; color: ${COLORS.slate}; text-align: center; margin-top: 1.25rem; }
+    .privacy a { color: ${COLORS.forest}; }
   </style>
 </head>
 <body>
   <div class="card">
-    <h1>Connect SplitCue to ChatGPT</h1>
-    <p>ChatGPT is requesting read-only access to your workout data.</p>
+    <div class="brand"><img src="https://splitcue.app/icon.png" alt="">SplitCue</div>
+    <h1>Connect to ChatGPT</h1>
+    <p>ChatGPT is requesting access to your workout data.</p>
     <ul class="scope-list">
       <li>View your completed workouts</li>
       <li>Read workout details, pace, and heart rate</li>
+      ${scopeIncludes(params.scope, 'workouts:write') ? `
+      <li>Create new workouts in your library</li>
+      ` : `
       <li>No ability to create, modify, or delete data</li>
+      `}
     </ul>
     ${error ? `<div class="error">${escapeHtml(error)}</div>` : ''}
     ${step === 'email' ? `
@@ -133,7 +179,8 @@ function consentPage(params: AuthParams, step: 'email' | 'otp', email?: string, 
       <input type="hidden" name="action" value="send_otp">
       <label for="email">SplitCue account email</label>
       <input type="email" id="email" name="email" placeholder="you@example.com" required autofocus>
-      <button type="submit">Send verification code</button>
+      <input type="password" id="password" name="password" placeholder="Password (optional)">
+      <button type="submit">Continue</button>
     </form>
     ` : `
     <form method="POST" action="/oauth/authorize?${escapeHtml(rawQuery.toString())}">
@@ -145,6 +192,7 @@ function consentPage(params: AuthParams, step: 'email' | 'otp', email?: string, 
       <button type="submit">Verify and connect</button>
     </form>
     `}
+    <p class="privacy">By connecting, you agree to the SplitCue <a href="https://splitcue.app/privacy">privacy policy</a>.</p>
   </div>
 </body>
 </html>`;
@@ -154,6 +202,11 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+const HTML_HEADERS = {
+  'Content-Type': 'text/html; charset=utf-8',
+  'Referrer-Policy': 'no-referrer',
+};
+
 export async function handleAuthorize(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const params = parseAuthParams(url);
@@ -162,14 +215,23 @@ export async function handleAuthorize(request: Request, env: Env): Promise<Respo
   if (!params.redirect_uri || !params.code_challenge || params.response_type !== 'code') {
     return new Response(consentPage(params, 'email', undefined, 'Invalid authorization request. Missing required parameters.'), {
       status: 400,
-      headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      headers: HTML_HEADERS,
+    });
+  }
+
+  // Validate redirect_uri against allowlist to prevent open-redirect attacks
+  if (!isRedirectAllowed(params.redirect_uri)) {
+    console.warn(`Rejected redirect_uri: ${params.redirect_uri}`);
+    return new Response(consentPage(params, 'email', undefined, 'Invalid redirect destination.'), {
+      status: 400,
+      headers: HTML_HEADERS,
     });
   }
 
   if (params.code_challenge_method !== 'S256') {
     return new Response(consentPage(params, 'email', undefined, 'Only S256 code challenge method is supported.'), {
       status: 400,
-      headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      headers: HTML_HEADERS,
     });
   }
 
@@ -178,7 +240,7 @@ export async function handleAuthorize(request: Request, env: Env): Promise<Respo
     const step = url.searchParams.get('step') === 'otp' ? 'otp' : 'email';
     const email = url.searchParams.get('email') ?? undefined;
     return new Response(consentPage(params, step, email), {
-      headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      headers: HTML_HEADERS,
     });
   }
 
@@ -194,17 +256,63 @@ export async function handleAuthorize(request: Request, env: Env): Promise<Respo
   if (action === 'send_otp') {
     if (!email) {
       return new Response(consentPage(params, 'email', undefined, 'Please enter your email.'), {
-        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        headers: HTML_HEADERS,
       });
     }
+
+    // If a password was provided, try password-based sign-in directly.
+    // This path exists for the OpenAI reviewer account which cannot use email OTP.
+    const password = (formData.get('password') as string) ?? '';
+    if (password) {
+      const result = await signInWithPassword(env, email, password);
+      if (!result) {
+        return new Response(consentPage(params, 'email', email, 'Invalid email or password.'), {
+          headers: HTML_HEADERS,
+        });
+      }
+
+      // Password verified — issue authorization code directly
+      try {
+        const code = generateToken(32);
+        const codeData = JSON.stringify({
+          user_id: result.user.id,
+          client_id: params.client_id,
+          redirect_uri: params.redirect_uri,
+          code_challenge: params.code_challenge,
+          code_challenge_method: params.code_challenge_method,
+          scope: params.scope,
+          resource: params.resource,
+          created_at: Date.now(),
+        });
+
+        await env.MCP_AUTH_CODES.put(`code:${code}`, codeData, { expirationTtl: 600 });
+
+        const redirectUrl = new URL(params.redirect_uri);
+        redirectUrl.searchParams.set('code', code);
+        redirectUrl.searchParams.set('state', params.state);
+        redirectUrl.searchParams.set('iss', env.MCP_ORIGIN);
+
+        return new Response(null, {
+          status: 302,
+          headers: { Location: redirectUrl.toString() },
+        });
+      } catch (err) {
+        console.error('Password auth post-verify error:', err instanceof Error ? err.message : err);
+        return new Response(consentPage(params, 'email', email, 'Something went wrong. Please try again.'), {
+          headers: HTML_HEADERS,
+        });
+      }
+    }
+
+    // No password — send OTP as usual
     const sent = await sendOtp(env, email);
     if (!sent) {
       return new Response(consentPage(params, 'email', email, 'Could not send verification code. Make sure this email has a SplitCue account.'), {
-        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        headers: HTML_HEADERS,
       });
     }
     return new Response(consentPage(params, 'otp', email), {
-      headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      headers: HTML_HEADERS,
     });
   }
 
@@ -212,7 +320,7 @@ export async function handleAuthorize(request: Request, env: Env): Promise<Respo
     const token = (formData.get('token') as string)?.trim();
     if (!email || !token) {
       return new Response(consentPage(params, 'otp', email, 'Please enter the verification code.'), {
-        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        headers: HTML_HEADERS,
       });
     }
 
@@ -222,13 +330,13 @@ export async function handleAuthorize(request: Request, env: Env): Promise<Respo
     } catch (err) {
       console.error('OTP verification threw:', err instanceof Error ? err.message : err);
       return new Response(consentPage(params, 'otp', email, 'Verification failed. Please try again.'), {
-        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        headers: HTML_HEADERS,
       });
     }
 
     if (!result) {
       return new Response(consentPage(params, 'otp', email, 'Invalid or expired code. Please try again.'), {
-        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        headers: HTML_HEADERS,
       });
     }
 
@@ -262,12 +370,13 @@ export async function handleAuthorize(request: Request, env: Env): Promise<Respo
     } catch (err) {
       console.error('Post-OTP error:', err instanceof Error ? err.message : err);
       return new Response(consentPage(params, 'otp', email, 'Something went wrong after verification. Please try again.'), {
-        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        headers: HTML_HEADERS,
       });
     }
   }
 
   return new Response(consentPage(params, 'email', undefined, 'Unknown action.'), {
-    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+    headers: HTML_HEADERS,
   });
 }
+

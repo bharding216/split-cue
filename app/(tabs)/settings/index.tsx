@@ -28,6 +28,7 @@ import { useFeedbackButton } from '../../../src/components/FeedbackHeaderButton'
 import { useHeartRateMonitor } from '../../../src/hooks/useHeartRateMonitor';
 import { shareSplitCue } from '../../../src/sharing/shareApp';
 import { PREMIUM_VOICES } from '../../../src/audio/voiceCatalog';
+import { CHATGPT_INTEGRATION_ENABLED } from '../../../src/chatgpt/useChatGpt';
 
 const APP_STORE_URL =
   'https://apps.apple.com/us/app/pacecue-interval-timer/id6809834816';
@@ -78,19 +79,16 @@ function audioDescription(s: AppSettings): string {
 }
 
 function paceDescription(s: AppSettings): string {
-  if (s.paceMode === 'off') return 'GPS off';
-  const window = `${s.paceWindow}s smoothing`;
-  return `GPS ${s.paceMode === 'announce' ? 'announce' : 'record'} \u00b7 ${window}`;
+  if (!s.paceTrackingEnabled) return 'GPS off';
+  return `GPS tracking \u00b7 ${s.paceWindow}s smoothing`;
 }
 
 function hrDescription(s: AppSettings, deviceName: string | null): string {
   const parts: string[] = [];
   if (deviceName) parts.push(deviceName);
-  if (s.hrMode === 'off') {
-    parts.push('Off');
-  } else {
-    parts.push(s.hrMode === 'announce' ? 'Record + Announce' : 'Record only');
-  }
+  else parts.push('No monitor');
+  if (s.hrRecordEnabled) parts.push('Recording');
+  else parts.push('Off');
   return parts.join(' \u00b7 ');
 }
 
@@ -144,7 +142,13 @@ export default function SettingsHubScreen() {
           icon: 'person-outline',
           title: 'Account',
           description: 'Profile, subscription, cloud sync',
-          route: '/(tabs)/settings/account',
+          route: '/settings/account',
+        },
+        {
+          icon: 'link-outline',
+          title: 'Connected apps',
+          description: CHATGPT_INTEGRATION_ENABLED ? 'Strava, ChatGPT' : 'Strava',
+          route: '/settings/connected-apps',
         },
       ],
     },
@@ -153,27 +157,27 @@ export default function SettingsHubScreen() {
       items: [
         {
           icon: 'volume-high-outline',
-          title: 'Audio & Cues',
-          description: () => audioDescription(settings),
-          route: '/(tabs)/settings/audio',
+          title: 'Audio Guidance',
+          description: 'Announcements, alerts, voice & sounds',
+          route: '/settings/audio',
         },
         {
           icon: 'speedometer-outline',
           title: 'Pace & Distance',
           description: () => paceDescription(settings),
-          route: '/(tabs)/settings/pace',
+          route: '/settings/pace',
         },
         {
           icon: 'heart-outline',
-          title: 'Heart Rate',
+          title: 'Heart Rate & Zones',
           description: () => hrDescription(settings, device?.name ?? null),
-          route: '/(tabs)/settings/heart-rate',
+          route: '/settings/heart-rate',
         },
         {
           icon: 'options-outline',
           title: 'Workout Preferences',
           description: () => workoutPrefsDescription(settings),
-          route: '/(tabs)/settings/workout-preferences',
+          route: '/settings/workout-preferences',
         },
       ],
     },
@@ -184,13 +188,13 @@ export default function SettingsHubScreen() {
         {
           icon: 'notifications-outline',
           title: 'Notifications',
-          route: '/(tabs)/settings/notifications',
+          route: '/settings/notifications',
           description: 'Feature updates',
         },
         {
           icon: 'cloud-outline',
           title: 'Data & Backup',
-          route: '/(tabs)/settings/data-backup',
+          route: '/settings/data-backup',
           description: 'Export and restore workouts',
         },
       ],
@@ -202,7 +206,7 @@ export default function SettingsHubScreen() {
           icon: 'chatbubble-ellipses-outline',
           title: 'Help & Feedback',
           description: 'Send feedback, get help',
-          route: '/(tabs)/settings/about',
+          route: '/settings/about',
         },
         { icon: 'star-outline', title: 'Rate SplitCue', onPress: handleRate },
         { icon: 'share-outline', title: 'Share SplitCue', onPress: handleShare },

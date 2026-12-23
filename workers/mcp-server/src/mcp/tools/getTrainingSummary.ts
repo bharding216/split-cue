@@ -42,6 +42,7 @@ export function registerGetTrainingSummary(server: McpServer, env: Env, userId: 
       date_from: z.string().describe('Start date, ISO 8601 (e.g. 2026-11-01). Required.'),
       date_to: z.string().describe('End date, ISO 8601 (e.g. 2026-12-01). Required.'),
     },
+    { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async ({ date_from, date_to }) => {
       try {
         const rows = await fetchHistory(env, userId, {

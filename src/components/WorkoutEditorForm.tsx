@@ -2,7 +2,7 @@
  * Universal workout editor form — flat ordered block list with segments and repeat groups.
  */
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -12,8 +12,13 @@ import {
   Alert,
   Animated,
   LayoutAnimation,
+  Modal,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
-import { ScrollView } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handler';
+import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
+import Reanimated, { runOnJS, useSharedValue, useAnimatedStyle } from 'react-native-reanimated';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   WorkoutDefinition,
@@ -40,6 +45,7 @@ import {
   SEGMENT_DEFAULTS,
   intensityToEffort,
   effortToIntensity,
+  workoutDurationDisplay,
 } from '../workout/workoutTypes';
 import { loadSettings } from '../workout/workoutStorage';
 import type { PaceUnit } from '../pace/paceTypes';
@@ -56,8 +62,10 @@ import {
 } from '../constants/theme';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { hapticTap } from '../audio/haptics';
+import { segmentAudioSummary, overrideCount } from '../audio/segmentAudioResolver';
 import { useLargeText, useScaledSize } from '../hooks/useLargeText';
 import { DraggableList } from './DraggableList';
+import { WorkoutSummary } from './WorkoutSummary';
 
 interface Props {
   initial: WorkoutDefinition;
@@ -70,11 +78,20 @@ interface Props {
   onAiEdit?: () => void;
   sessionMode?: boolean;
   onSessionChange?: (workout: WorkoutDefinition) => void;
+  /** Quick Start uses the workout type as the heading, so the name field stays hidden. */
+  hideName?: boolean;
+  /** Quick Start shows a duration/structure summary at the top instead of totals at the bottom. */
+  showSummary?: boolean;
+  /** Quick Start opens a block on its own page instead of expanding it in place. */
+  pushBlockEditor?: boolean;
+  onOpenBlock?: (blockId: string) => void;
+  /** Keep local fields in sync when the parent workout changes, such as after a block page edit. */
+  syncInitial?: boolean;
 }
 
 const EDIT_HINT_KEY = '@pacecue/edit_hint_shown';
 
-export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, autoSave, isPlanWorkout, onAiEdit, sessionMode, onSessionChange }: Props) {
+export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, autoSave, isPlanWorkout, onAiEdit, sessionMode, onSessionChange, hideName, showSummary, pushBlockEditor, onOpenBlock, syncInitial }: Props) {
   const [name, setName] = useState(initial.name);
   const [blocks, setBlocks] = useState<WorkoutBlock[]>(initial.blocks);
   const [targetDistance, setTargetDistance] = useState(initial.targetDistanceMeters ?? 0);
@@ -91,6 +108,7 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
   const isFirstRender = useRef(true);
   const initialSnapshot = useRef(initial);
   const scrollRef = useRef<ScrollView>(null);
+  const lastSwipeTimeRef = useRef(0);
 
   const effectiveAutoSave = autoSave && !isPlanWorkout;
 
@@ -119,6 +137,14 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
   }), [initial, name, blocks, targetDistance, category]);
 
   const current = buildCurrent();
+
+  useEffect(() => {
+    if (!syncInitial) return;
+    setName(initial.name);
+    setBlocks(initial.blocks);
+    setTargetDistance(initial.targetDistanceMeters ?? 0);
+    setCategory(initial.category);
+  }, [syncInitial, initial.name, initial.blocks, initial.targetDistanceMeters, initial.category]);
 
   // Auto-save with debounce
   useEffect(() => {
@@ -236,7 +262,12 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
   }, []);
 
   const toggleExpanded = (id: string) => {
+    if (Date.now() - lastSwipeTimeRef.current < 400) return;
     hapticTap();
+    if (pushBlockEditor && onOpenBlock) {
+      onOpenBlock(id);
+      return;
+    }
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setExpandedId((prev) => (prev === id ? null : id));
   };
@@ -245,18 +276,30 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
     hapticTap();
     const seg = createDefaultSegment(type);
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setBlocks((prev) => [...prev, seg]);
-    setExpandedId(seg.id);
+    const nextBlocks = [...blocks, seg];
+    setBlocks(nextBlocks);
     setAddPickerOpen(false);
+    if (pushBlockEditor && onOpenBlock) {
+      onSessionChange?.({ ...buildCurrent(), blocks: nextBlocks });
+      onOpenBlock(seg.id);
+      return;
+    }
+    setExpandedId(seg.id);
   };
 
   const addRepeatGroup = () => {
     hapticTap();
     const rg = createRepeatGroup();
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setBlocks((prev) => [...prev, rg]);
-    setExpandedId(rg.id);
+    const nextBlocks = [...blocks, rg];
+    setBlocks(nextBlocks);
     setAddPickerOpen(false);
+    if (pushBlockEditor && onOpenBlock) {
+      onSessionChange?.({ ...buildCurrent(), blocks: nextBlocks });
+      onOpenBlock(rg.id);
+      return;
+    }
+    setExpandedId(rg.id);
   };
 
   const convertToRepeatGroup = (index: number) => {
@@ -324,7 +367,7 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
   };
 
   return (
-    <View style={styles.container}>
+    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' ? 100 : 0}>
       {/* Auto-save header */}
       {effectiveAutoSave && !sessionMode && (
         <View style={styles.autoSaveHeader}>
@@ -396,20 +439,25 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
         </Animated.View>
       )}
 
-      <ScrollView ref={scrollRef} style={styles.scrollView} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        {/* Name */}
-        <Text style={styles.label}>Workout Name</Text>
-        <TextInput
-          style={styles.input}
-          value={name}
-          onChangeText={setName}
-          placeholder="e.g. 5K Speed"
-          placeholderTextColor={Colors.textMuted}
-        />
+      <ScrollView ref={scrollRef} style={styles.scrollView} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
+        {showSummary && <WorkoutSummary workout={current} paceUnit={paceUnit} />}
+        {!hideName && (
+          <>
+            <Text style={styles.label}>Workout name</Text>
+            <TextInput
+              style={styles.input}
+              value={name}
+              onChangeText={setName}
+              placeholder="e.g. 5K Speed"
+              placeholderTextColor={Colors.textMuted}
+              accessibilityLabel="Workout name"
+            />
+          </>
+        )}
 
         {/* Blocks */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Workout Blocks</Text>
+        <View style={[styles.sectionHeader, hideName && !showSummary && styles.sectionHeaderFirst]}>
+          <Text style={styles.sectionTitle}>{hideName ? 'Workout' : 'Workout Blocks'}</Text>
           {blocks.length > 1 && (
             <View style={styles.reorderHint}>
               <Ionicons name="reorder-three" size={16} color={Colors.textMuted} />
@@ -426,8 +474,8 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
           scrollRef={scrollRef}
           itemLabel={(b) => (b.blockType === 'segment' ? b.label || defaultSegmentLabel(b.segmentType) : `Repeat ${b.repetitions}×`)}
           renderItem={(block, bi, handle) => {
-            const isOpen = expandedId === block.id;
-            return (
+            const isOpen = !pushBlockEditor && expandedId === block.id;
+            const blockCard = (
               <View style={[styles.blockCard, isOpen && styles.blockCardOpen]}>
                 {block.blockType === 'segment' ? (
                   <SegmentSummaryRow
@@ -492,6 +540,23 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
                 )}
               </View>
             );
+
+            if (isOpen) return blockCard;
+
+            return (
+              <ReanimatedSwipeable
+                friction={2}
+                rightThreshold={40}
+                renderRightActions={() => (
+                  <SwipeDeleteAction onPress={() => removeBlock(bi)} />
+                )}
+                overshootRight={false}
+                containerStyle={styles.swipeableContainer}
+                onSwipeableWillOpen={() => { lastSwipeTimeRef.current = Date.now(); }}
+              >
+                {blockCard}
+              </ReanimatedSwipeable>
+            );
           }}
         />
 
@@ -507,57 +572,56 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
               <Ionicons name="add-outline" size={16} color={Colors.accent} />
               <Text style={styles.addBtnText}>Add Block</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.addBtn} onPress={addRepeatGroup}>
-              <Ionicons name="repeat-outline" size={16} color={Colors.accent} />
-              <Text style={styles.addBtnText}>Add Repeat Group</Text>
-            </TouchableOpacity>
           </View>
         )}
 
-        {/* Workout options — target distance + category */}
-        <WorkoutOptions
-          open={optionsOpen}
-          onToggle={() => {
-            hapticTap();
-            LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-            setOptionsOpen((o) => !o);
-          }}
-          targetDistance={targetDistance}
-          onChangeTargetDistance={setTargetDistance}
-          inferredCategory={categorizeWorkout({ ...current, category: undefined })}
-          category={category}
-          onChangeCategory={setCategory}
-          paceUnit={paceUnit}
-        />
+        {/* Workout options — target distance + category (hidden in session/Quick Start mode) */}
+        {!sessionMode && (
+          <WorkoutOptions
+            open={optionsOpen}
+            onToggle={() => {
+              hapticTap();
+              LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+              setOptionsOpen((o) => !o);
+            }}
+            targetDistance={targetDistance}
+            onChangeTargetDistance={setTargetDistance}
+            inferredCategory={categorizeWorkout({ ...current, category: undefined })}
+            category={category}
+            onChangeCategory={setCategory}
+            paceUnit={paceUnit}
+          />
+        )}
 
-        {/* Total */}
-        {(category ?? categorizeWorkout(current)) === 'race' ? (
-          totalWorkoutDistanceMeters(current) != null && (
-            <View style={styles.totalRow}>
-              <Text style={styles.totalLabel}>Target Distance</Text>
-              <Text style={[styles.totalValue, { color: Colors.accent }]} maxFontSizeMultiplier={MaxFontScale.display}>
-                {formatDistanceShort(totalWorkoutDistanceMeters(current)!, paceUnit)}
-              </Text>
-            </View>
-          )
-        ) : (
-          <>
-            <View style={styles.totalRow}>
-              <Text style={styles.totalLabel}>Total Duration</Text>
-              <Text style={styles.totalValue} maxFontSizeMultiplier={MaxFontScale.display}>
-                {formatTime(totalWorkoutSeconds(current))}
-              </Text>
-            </View>
-            {totalWorkoutDistanceMeters(current) != null && (
-              <View style={[styles.totalRow, { marginTop: Spacing.sm }]}>
+        {/* Total — Quick Start keeps this in the top summary instead. */}
+        {!showSummary && (() => {
+          const isRace = (category ?? categorizeWorkout(current)) === 'race';
+          if (isRace && totalWorkoutDistanceMeters(current) != null) {
+            return (
+              <View style={styles.totalRow}>
                 <Text style={styles.totalLabel}>Target Distance</Text>
                 <Text style={[styles.totalValue, { color: Colors.accent }]} maxFontSizeMultiplier={MaxFontScale.display}>
                   {formatDistanceShort(totalWorkoutDistanceMeters(current)!, paceUnit)}
                 </Text>
               </View>
-            )}
-          </>
-        )}
+            );
+          }
+          if (isRace) return null;
+          const duration = workoutDurationDisplay(current, paceUnit);
+          return (
+            <>
+              <View style={styles.totalRow}>
+                <Text style={styles.totalLabel}>{duration.label}</Text>
+                <Text style={styles.totalValue} maxFontSizeMultiplier={MaxFontScale.display}>
+                  {duration.value}
+                </Text>
+              </View>
+              {duration.subtitle != null && (
+                <Text style={styles.totalSubtitle}>{duration.subtitle}</Text>
+              )}
+            </>
+          );
+        })()}
 
         {/* Actions — new workout */}
         {!autoSave && !isPlanWorkout && !sessionMode && (
@@ -591,18 +655,19 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
           </View>
         )}
       </ScrollView>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
 // ── Segment Editor ───────────────────────────────────────────────────
 
 const SEGMENT_TYPES: { value: SegmentType; label: string }[] = [
-  { value: 'warmup', label: 'Warmup' },
+  { value: 'warmup', label: 'Warm Up' },
   { value: 'run', label: 'Run' },
+  { value: 'walk', label: 'Walk' },
   { value: 'recovery', label: 'Recovery' },
   { value: 'rest', label: 'Rest' },
-  { value: 'cooldown', label: 'Cooldown' },
+  { value: 'cooldown', label: 'Cool Down' },
 ];
 
 const INTENSITY_LEVELS: { value: Intensity; label: string; color: string }[] = [
@@ -652,15 +717,34 @@ function targetSummary(seg: Segment, paceUnit: PaceUnit): string {
 function summarizeSegment(seg: Segment, paceUnit: PaceUnit): string {
   const parts = [targetSummary(seg, paceUnit)];
   if (seg.targetPace != null) {
-    parts.push(formatPace(seg.targetPace, paceUnit));
+    const v = seg.paceVariationSeconds;
+    parts.push(v ? `${formatPace(seg.targetPace, paceUnit)} ±${v}s` : formatPace(seg.targetPace, paceUnit));
   }
-  if (seg.targetHeartRate != null) {
-    parts.push(`${seg.targetHeartRate} bpm`);
+  if (seg.hrTargetMode === 'zone' && seg.hrTargetZone != null) {
+    parts.push(`Zone ${seg.hrTargetZone}`);
+  } else if (seg.hrTargetMode === 'range' && seg.targetHeartRate != null && seg.hrTargetMax != null) {
+    parts.push(`${seg.targetHeartRate}\u2013${seg.hrTargetMax} bpm`);
+  } else if (seg.targetHeartRate != null) {
+    parts.push(seg.hrTargetMode === 'below' ? `< ${seg.targetHeartRate} bpm` : `${seg.targetHeartRate} bpm`);
   }
-  if (seg.targetPace != null || seg.targetHeartRate != null) return parts.join(' · ');
+  if (seg.targetPace != null || seg.targetHeartRate != null || seg.hrTargetZone != null) return parts.join(' · ');
   if (seg.intensity) parts.push(intensityLabel(seg.intensity));
   if (seg.effort != null && seg.effort !== intensityToEffort(seg.intensity)) parts.push(`Effort ${seg.effort}/10`);
   return parts.join(' · ');
+}
+
+function SwipeDeleteAction({ onPress }: { onPress: () => void }) {
+  return (
+    <TouchableOpacity
+      activeOpacity={0.7}
+      onPress={onPress}
+      style={sumStyles.swipeDelete}
+      accessibilityRole="button"
+      accessibilityLabel="Delete block"
+    >
+      <Ionicons name="trash-outline" size={22} color={Colors.white} />
+    </TouchableOpacity>
+  );
 }
 
 function SegmentSummaryRow({
@@ -753,22 +837,22 @@ function SegmentTypePicker({ onPick, onCancel }: { onPick: (t: SegmentType) => v
   return (
     <View style={sumStyles.pickerBox}>
       <View style={sumStyles.pickerHeader}>
-        <Text style={segStyles.sectionLabel}>ADD BLOCK</Text>
+        <Text style={segStyles.sectionLabel}>Add block</Text>
         <TouchableOpacity onPress={onCancel} hitSlop={8}>
           <Ionicons name="close" size={16} color={Colors.textMuted} />
         </TouchableOpacity>
       </View>
-      <View style={segStyles.typeRow}>
+      <View style={pickerTypeStyles.row}>
         {SEGMENT_TYPES.map((st) => {
           const c = intervalColor(segmentToIntervalType(st.value));
           return (
             <TouchableOpacity
               key={st.value}
-              style={[segStyles.typeChip, { borderColor: c + '66' }]}
+              style={[pickerTypeStyles.chip, { borderColor: c + '66' }]}
               onPress={() => onPick(st.value)}
               activeOpacity={0.7}
             >
-              <Text style={[segStyles.typeChipText, { color: c }]}>{st.label}</Text>
+              <Text style={[pickerTypeStyles.chipText, { color: c }]}>{st.label}</Text>
             </TouchableOpacity>
           );
         })}
@@ -777,107 +861,784 @@ function SegmentTypePicker({ onPick, onCancel }: { onPick: (t: SegmentType) => v
   );
 }
 
+const pickerTypeStyles = StyleSheet.create({
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginBottom: Spacing.sm },
+  chip: { paddingVertical: Spacing.xs, paddingHorizontal: Spacing.sm, borderRadius: BorderRadius.sm, borderWidth: 1.5, borderColor: Colors.surfaceLight, backgroundColor: Colors.surfaceLight },
+  chipText: { fontSize: FontSize.xs, fontWeight: '800', letterSpacing: 0.5, color: Colors.textMuted },
+});
+
+type HrMode = 'below' | 'range' | 'zone';
+
 function HeartRateTargetPicker({
-  targetHeartRate,
+  segment,
   onChange,
 }: {
-  targetHeartRate?: number;
-  onChange: (hr: number | undefined) => void;
+  segment: Segment;
+  onChange: (partial: Partial<Segment>) => void;
 }) {
-  const enabled = targetHeartRate != null;
+  const mode: HrMode = segment.hrTargetMode ?? 'below';
+  const [zones, setZones] = useState<import('../heartRate/hrZones').HeartRateZone[]>([]);
+  const [zonesSheetOpen, setZonesSheetOpen] = useState(false);
+
+  const refreshZones = useCallback(() => {
+    import('../heartRate/hrZones').then(({ loadZoneConfig }) =>
+      loadZoneConfig().then((c) => setZones(c.zones)),
+    );
+  }, []);
+
+  useEffect(() => { refreshZones(); }, [refreshZones]);
+
+  const setMode = (next: HrMode) => {
+    hapticTap();
+    if (next === 'below') {
+      onChange({ hrTargetMode: 'below', targetHeartRate: segment.targetHeartRate ?? 150, hrTargetMax: undefined, hrTargetZone: undefined });
+    } else if (next === 'range') {
+      const lo = segment.targetHeartRate ?? 130;
+      onChange({ hrTargetMode: 'range', targetHeartRate: lo, hrTargetMax: segment.hrTargetMax ?? lo + 20, hrTargetZone: undefined });
+    } else {
+      onChange({ hrTargetMode: 'zone', hrTargetZone: segment.hrTargetZone ?? 2, targetHeartRate: undefined, hrTargetMax: undefined });
+    }
+  };
+
   return (
-    <View style={{ marginTop: Spacing.sm }}>
-      <TouchableOpacity
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 6,
-          paddingVertical: Spacing.xs,
-        }}
-        onPress={() => {
-          hapticTap();
-          onChange(enabled ? undefined : 140);
-        }}
-        activeOpacity={0.7}
-      >
-        <Ionicons name="heart" size={16} color={enabled ? Colors.danger : Colors.textMuted} />
-        <Text style={{ color: enabled ? Colors.danger : Colors.textMuted, fontSize: FontSize.sm }}>
-          {enabled ? `Target HR: ${targetHeartRate} bpm` : 'Set heart rate target'}
-        </Text>
-      </TouchableOpacity>
-      {enabled && (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginTop: 4 }}>
-          <TouchableOpacity
-            onPress={() => {
-              hapticTap();
-              onChange(Math.max(40, (targetHeartRate ?? 140) - 5));
-            }}
-            hitSlop={8}
-          >
-            <Ionicons name="remove-circle-outline" size={28} color={Colors.textPrimary} />
-          </TouchableOpacity>
-          <TextInput
-            style={{
-              color: Colors.textPrimary,
-              fontSize: FontSize.lg,
-              fontWeight: '700',
-              textAlign: 'center',
-              minWidth: 56,
-              borderBottomWidth: 1,
-              borderBottomColor: Colors.danger + '44',
-              paddingVertical: 2,
-            }}
-            keyboardType="number-pad"
-            value={String(targetHeartRate ?? 140)}
-            onChangeText={(text) => {
-              const n = parseInt(text, 10);
-              if (!isNaN(n) && n >= 40 && n <= 220) onChange(n);
-            }}
-            maxLength={3}
-            returnKeyType="done"
+    <View style={hrStyles.container}>
+      <Text style={hrStyles.header}>Heart rate target</Text>
+
+      {/* Mode tabs */}
+      <View style={hrStyles.tabRow}>
+        {(['below', 'range', 'zone'] as HrMode[]).map((m) => {
+          const active = mode === m;
+          return (
+            <TouchableOpacity
+              key={m}
+              style={[hrStyles.tab, active && hrStyles.tabActive]}
+              onPress={() => setMode(m)}
+              activeOpacity={0.7}
+            >
+              <Text style={[hrStyles.tabText, active && hrStyles.tabTextActive]}>
+                {m.charAt(0).toUpperCase() + m.slice(1)}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {/* Below mode */}
+      {mode === 'below' && (
+        <View style={hrStyles.modeCard}>
+          <Text style={hrStyles.modeLabel}>Stay below</Text>
+          <HrStepper
+            value={segment.targetHeartRate ?? 150}
+            onChange={(v) => onChange({ targetHeartRate: v })}
           />
-          <TouchableOpacity
-            onPress={() => {
-              hapticTap();
-              onChange(Math.min(220, (targetHeartRate ?? 140) + 5));
-            }}
-            hitSlop={8}
-          >
-            <Ionicons name="add-circle-outline" size={28} color={Colors.textPrimary} />
-          </TouchableOpacity>
-          <Text style={{ color: Colors.textMuted, fontSize: FontSize.sm }}>bpm</Text>
         </View>
       )}
+
+      {/* Range mode */}
+      {mode === 'range' && (
+        <View style={hrStyles.modeCard}>
+          <View style={hrStyles.rangeRow}>
+            <View style={hrStyles.rangeCol}>
+              <Text style={hrStyles.modeLabel}>Min</Text>
+              <HrStepperCompact
+                value={segment.targetHeartRate ?? 130}
+                onChange={(v) => {
+                  const max = segment.hrTargetMax ?? v + 20;
+                  onChange({ targetHeartRate: v, hrTargetMax: Math.max(max, v + 1) });
+                }}
+              />
+            </View>
+            <Text style={hrStyles.rangeDash}>&ndash;</Text>
+            <View style={hrStyles.rangeCol}>
+              <Text style={hrStyles.modeLabel}>Max</Text>
+              <HrStepperCompact
+                value={segment.hrTargetMax ?? 150}
+                onChange={(v) => {
+                  const min = segment.targetHeartRate ?? 130;
+                  onChange({ hrTargetMax: v, targetHeartRate: Math.min(min, v - 1) });
+                }}
+              />
+            </View>
+          </View>
+        </View>
+      )}
+
+      {/* Zone mode */}
+      {mode === 'zone' && (
+        <View style={hrStyles.zoneList}>
+          {zones.length > 0 ? zones.map((zone) => {
+            const active = segment.hrTargetZone === zone.id;
+            const color = ZONE_META_COLORS[zone.id] ?? Colors.textMuted;
+            return (
+              <TouchableOpacity
+                key={zone.id}
+                style={[hrStyles.zoneRow, active && { borderColor: color + '66', backgroundColor: color + '0C' }]}
+                onPress={() => { hapticTap(); onChange({ hrTargetZone: zone.id }); }}
+                activeOpacity={0.7}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: active }}
+              >
+                <View style={[hrStyles.zoneDot, { backgroundColor: color }]} />
+                <View style={hrStyles.zoneBody}>
+                  <Text style={hrStyles.zoneName}>Zone {zone.id}</Text>
+                  <Text style={hrStyles.zoneLabel}>{zone.name}</Text>
+                </View>
+                <Text style={[hrStyles.zoneRange, { color }]}>
+                  {zone.min}&ndash;{zone.max} bpm
+                </Text>
+                {active && <Ionicons name="checkmark" size={18} color={color} />}
+              </TouchableOpacity>
+            );
+          }) : (
+            <Text style={hrStyles.zoneEmptyText}>Loading zones...</Text>
+          )}
+
+          <TouchableOpacity
+            style={hrStyles.manageLink}
+            onPress={() => { hapticTap(); setZonesSheetOpen(true); }}
+            activeOpacity={0.7}
+          >
+            <Ionicons name="settings-outline" size={14} color={Colors.accent} />
+            <Text style={hrStyles.manageLinkText}>Manage heart rate zones</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* Inline zone editor sheet */}
+      <Modal
+        visible={zonesSheetOpen}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setZonesSheetOpen(false)}
+      >
+        <HrZoneEditorSheet
+          onClose={() => { setZonesSheetOpen(false); refreshZones(); }}
+        />
+      </Modal>
     </View>
   );
 }
 
-function SegmentEditor({
+const ZONE_META_COLORS: Record<number, string> = {
+  1: '#94A3B8',
+  2: '#4ADE80',
+  3: '#60A5FA',
+  4: '#FBBF24',
+  5: '#F87171',
+};
+
+/** Full-size stepper for single-value modes (Below). Tap the number to type a precise value. */
+function HrStepper({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [editText, setEditText] = useState('');
+
+  const startEdit = () => { setEditText(value.toString()); setEditing(true); };
+  const commitEdit = () => {
+    const n = parseInt(editText, 10);
+    if (!isNaN(n) && n >= 40 && n <= 220) onChange(n);
+    setEditing(false);
+  };
+
+  return (
+    <View style={hrStyles.stepperRow}>
+      <TouchableOpacity
+        style={hrStyles.stepperBtn}
+        onPress={() => { hapticTap(); onChange(Math.max(40, value - 5)); }}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel="Decrease"
+      >
+        <Ionicons name="remove" size={20} color={Colors.textPrimary} />
+      </TouchableOpacity>
+      {editing ? (
+        <View style={hrStyles.stepperValue}>
+          <TextInput
+            style={hrStyles.stepperInput}
+            value={editText}
+            onChangeText={setEditText}
+            onBlur={commitEdit}
+            onSubmitEditing={commitEdit}
+            keyboardType="number-pad"
+            maxLength={3}
+            autoFocus
+            selectTextOnFocus
+            returnKeyType="done"
+            maxFontSizeMultiplier={MaxFontScale.display}
+            accessibilityLabel="Heart rate"
+          />
+          <Text style={hrStyles.stepperUnit}>bpm</Text>
+        </View>
+      ) : (
+        <TouchableOpacity style={hrStyles.stepperValue} onPress={startEdit} activeOpacity={0.7} accessibilityHint="Tap to enter a value">
+          <Text style={hrStyles.stepperText} maxFontSizeMultiplier={MaxFontScale.display}>
+            {value}
+          </Text>
+          <Text style={hrStyles.stepperUnit}>bpm</Text>
+        </TouchableOpacity>
+      )}
+      <TouchableOpacity
+        style={hrStyles.stepperBtn}
+        onPress={() => { hapticTap(); onChange(Math.min(220, value + 5)); }}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel="Increase"
+      >
+        <Ionicons name="add" size={20} color={Colors.textPrimary} />
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+/** Compact stepper for side-by-side range layout. Tap the number to type a precise value. */
+function HrStepperCompact({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [editText, setEditText] = useState('');
+
+  const startEdit = () => { setEditText(value.toString()); setEditing(true); };
+  const commitEdit = () => {
+    const n = parseInt(editText, 10);
+    if (!isNaN(n) && n >= 40 && n <= 220) onChange(n);
+    setEditing(false);
+  };
+
+  return (
+    <View style={hrStyles.compactCol}>
+      <View style={hrStyles.compactRow}>
+        <TouchableOpacity
+          style={hrStyles.compactBtn}
+          onPress={() => { hapticTap(); onChange(Math.max(40, value - 5)); }}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel="Decrease"
+        >
+          <Ionicons name="chevron-back" size={18} color={Colors.textPrimary} />
+        </TouchableOpacity>
+        {editing ? (
+          <TextInput
+            style={hrStyles.compactInput}
+            value={editText}
+            onChangeText={setEditText}
+            onBlur={commitEdit}
+            onSubmitEditing={commitEdit}
+            keyboardType="number-pad"
+            maxLength={3}
+            autoFocus
+            selectTextOnFocus
+            returnKeyType="done"
+            maxFontSizeMultiplier={MaxFontScale.display}
+            accessibilityLabel="Heart rate"
+          />
+        ) : (
+          <TouchableOpacity onPress={startEdit} activeOpacity={0.7} accessibilityHint="Tap to enter a value">
+            <Text style={hrStyles.compactValue} maxFontSizeMultiplier={MaxFontScale.display}>
+              {value}
+            </Text>
+          </TouchableOpacity>
+        )}
+        <TouchableOpacity
+          style={hrStyles.compactBtn}
+          onPress={() => { hapticTap(); onChange(Math.min(220, value + 5)); }}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel="Increase"
+        >
+          <Ionicons name="chevron-forward" size={18} color={Colors.textPrimary} />
+        </TouchableOpacity>
+      </View>
+      <Text style={hrStyles.compactUnit}>bpm</Text>
+    </View>
+  );
+}
+
+/** Inline zone editor sheet — same controls as the settings page, without navigation chrome. */
+function HrZoneEditorSheet({ onClose }: { onClose: () => void }) {
+  const [config, setConfig] = useState<import('../heartRate/hrZones').HeartRateZoneConfig | null>(null);
+  const [editingZone, setEditingZone] = useState<number | null>(null);
+  const [editMax, setEditMax] = useState('');
+  const [maxHrInput, setMaxHrInput] = useState('');
+  const [showCalc, setShowCalc] = useState(false);
+
+  useEffect(() => {
+    import('../heartRate/hrZones').then(({ loadZoneConfig }) =>
+      loadZoneConfig().then((c) => {
+        setConfig(c);
+        setMaxHrInput(c.maxHr.toString());
+      }),
+    );
+  }, []);
+
+  if (!config) return null;
+
+  const zones = config.zones;
+  const globalMin = zones[0]?.min ?? 100;
+  const globalMax = zones[zones.length - 1]?.max ?? 200;
+  const barTotal = globalMax - globalMin;
+
+  const updateZones = (nextZones: import('../heartRate/hrZones').HeartRateZone[]) => {
+    setConfig((prev) => prev ? { ...prev, zones: nextZones, source: 'manual' } : prev);
+  };
+
+  const handleEditZone = (zone: import('../heartRate/hrZones').HeartRateZone) => {
+    hapticTap();
+    if (editingZone === zone.id) { setEditingZone(null); return; }
+    setEditingZone(zone.id);
+    setEditMax(zone.max.toString());
+  };
+
+  const commitBoundary = (zoneId: number) => {
+    const val = parseInt(editMax, 10);
+    const zone = zones.find((z) => z.id === zoneId);
+    if (!zone || isNaN(val)) return;
+    const minAllowed = zone.min + 1;
+    const nextZone = zones.find((z) => z.id === zoneId + 1);
+    const maxAllowed = nextZone ? nextZone.max - 1 : globalMax;
+    const clamped = Math.min(maxAllowed, Math.max(minAllowed, val));
+    import('../heartRate/hrZones').then(({ setZoneUpperBound }) => {
+      updateZones(setZoneUpperBound(zones, zoneId, clamped));
+    });
+    setEditMax(clamped.toString());
+  };
+
+  const handleAutoCalc = () => {
+    const hr = parseInt(maxHrInput, 10);
+    if (isNaN(hr) || hr < 140 || hr > 230) return;
+    hapticTap();
+    import('../heartRate/hrZones').then(({ zonesFromMaxHr }) => {
+      setConfig({ zones: zonesFromMaxHr(hr), maxHr: hr, source: 'max_hr' });
+    });
+    setShowCalc(false);
+    setEditingZone(null);
+  };
+
+  const handleSave = async () => {
+    const { saveZoneConfig, validateZones } = await import('../heartRate/hrZones');
+    if (!validateZones(config.zones)) return;
+    await saveZoneConfig(config);
+    hapticTap();
+    onClose();
+  };
+
+  return (
+    <View style={zoneSheetStyles.container}>
+      {/* Handle bar + header */}
+      <View style={zoneSheetStyles.handleBar} />
+      <View style={zoneSheetStyles.header}>
+        <Text style={zoneSheetStyles.title}>Heart rate zones</Text>
+        <TouchableOpacity onPress={onClose} hitSlop={8}>
+          <Ionicons name="close" size={22} color={Colors.textMuted} />
+        </TouchableOpacity>
+      </View>
+
+      <ScrollView contentContainerStyle={zoneSheetStyles.scrollContent} keyboardShouldPersistTaps="handled">
+        {/* Zone bar */}
+        <View style={zoneSheetStyles.barRow}>
+          {zones.map((zone) => {
+            const width = barTotal > 0 ? ((zone.max - zone.min + 1) / (barTotal + 1)) * 100 : 20;
+            return (
+              <View
+                key={zone.id}
+                style={[zoneSheetStyles.barSegment, { width: `${width}%`, backgroundColor: ZONE_META_COLORS[zone.id] ?? Colors.textMuted }]}
+              />
+            );
+          })}
+        </View>
+        <View style={zoneSheetStyles.barLabels}>
+          <Text style={zoneSheetStyles.barLabel}>{globalMin} bpm</Text>
+          <Text style={zoneSheetStyles.barLabel}>{globalMax} bpm</Text>
+        </View>
+
+        {/* Zone rows */}
+        {zones.map((zone) => {
+          const color = ZONE_META_COLORS[zone.id] ?? Colors.textMuted;
+          const isEditing = editingZone === zone.id;
+          const isLast = zone.id === 5;
+          return (
+            <View key={zone.id}>
+              <TouchableOpacity
+                style={[zoneSheetStyles.zoneRow, isEditing && zoneSheetStyles.zoneRowActive]}
+                onPress={() => handleEditZone(zone)}
+                activeOpacity={0.7}
+              >
+                <View style={[zoneSheetStyles.badge, { backgroundColor: color + '22', borderColor: color }]}>
+                  <Text style={[zoneSheetStyles.badgeText, { color }]}>Z{zone.id}</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={zoneSheetStyles.zoneName}>{zone.name}</Text>
+                  <Text style={zoneSheetStyles.zoneSubtext}>Zone {zone.id}</Text>
+                </View>
+                <Text style={[zoneSheetStyles.zoneRange, { color }]}>{zone.min}&ndash;{zone.max}</Text>
+                <Ionicons name={isEditing ? 'chevron-down' : 'chevron-forward'} size={16} color={Colors.textMuted} />
+              </TouchableOpacity>
+
+              {isEditing && !isLast && (
+                <View style={zoneSheetStyles.editSection}>
+                  <Text style={zoneSheetStyles.editLabel}>Upper boundary</Text>
+                  <View style={zoneSheetStyles.editRow}>
+                    <TouchableOpacity
+                      style={zoneSheetStyles.editStepBtn}
+                      onPress={() => {
+                        hapticTap();
+                        const v = Math.max(zone.min + 1, parseInt(editMax, 10) - 1);
+                        setEditMax(v.toString());
+                        import('../heartRate/hrZones').then(({ setZoneUpperBound }) => {
+                          updateZones(setZoneUpperBound(zones, zone.id, v));
+                        });
+                      }}
+                      hitSlop={8}
+                    >
+                      <Ionicons name="remove" size={18} color={Colors.textPrimary} />
+                    </TouchableOpacity>
+                    <TextInput
+                      style={zoneSheetStyles.editInput}
+                      value={editMax}
+                      onChangeText={setEditMax}
+                      onBlur={() => commitBoundary(zone.id)}
+                      onSubmitEditing={() => commitBoundary(zone.id)}
+                      keyboardType="number-pad"
+                      maxLength={3}
+                      returnKeyType="done"
+                      maxFontSizeMultiplier={MaxFontScale.display}
+                    />
+                    <TouchableOpacity
+                      style={zoneSheetStyles.editStepBtn}
+                      onPress={() => {
+                        hapticTap();
+                        const nextZone = zones.find((z) => z.id === zone.id + 1);
+                        const maxAllowed = nextZone ? nextZone.max - 1 : globalMax;
+                        const v = Math.min(maxAllowed, parseInt(editMax, 10) + 1);
+                        setEditMax(v.toString());
+                        import('../heartRate/hrZones').then(({ setZoneUpperBound }) => {
+                          updateZones(setZoneUpperBound(zones, zone.id, v));
+                        });
+                      }}
+                      hitSlop={8}
+                    >
+                      <Ionicons name="add" size={18} color={Colors.textPrimary} />
+                    </TouchableOpacity>
+                    <Text style={zoneSheetStyles.editUnit}>bpm</Text>
+                  </View>
+                  <Text style={zoneSheetStyles.editHint}>
+                    Zone {zone.id + 1} starts at {parseInt(editMax, 10) + 1 || '...'} bpm
+                  </Text>
+                </View>
+              )}
+            </View>
+          );
+        })}
+
+        {/* Auto-calc toggle */}
+        <TouchableOpacity
+          style={zoneSheetStyles.calcToggle}
+          onPress={() => { hapticTap(); setShowCalc((o) => !o); }}
+          activeOpacity={0.7}
+        >
+          <Ionicons name="calculator-outline" size={16} color={Colors.accent} />
+          <Text style={zoneSheetStyles.calcToggleText}>
+            {showCalc ? 'Hide calculator' : 'Calculate from max heart rate'}
+          </Text>
+        </TouchableOpacity>
+
+        {showCalc && (
+          <View style={zoneSheetStyles.calcCard}>
+            <Text style={zoneSheetStyles.calcHint}>
+              A common estimate is 220 minus your age.
+            </Text>
+            <View style={zoneSheetStyles.calcInputRow}>
+              <TextInput
+                style={zoneSheetStyles.calcInput}
+                value={maxHrInput}
+                onChangeText={setMaxHrInput}
+                keyboardType="number-pad"
+                maxLength={3}
+                placeholder="195"
+                placeholderTextColor={Colors.textMuted}
+                returnKeyType="done"
+                maxFontSizeMultiplier={MaxFontScale.display}
+              />
+              <Text style={zoneSheetStyles.calcUnit}>bpm</Text>
+              <TouchableOpacity style={zoneSheetStyles.calcBtn} onPress={handleAutoCalc} activeOpacity={0.8}>
+                <Text style={zoneSheetStyles.calcBtnText}>Calculate</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        {/* Save */}
+        <TouchableOpacity style={zoneSheetStyles.saveBtn} onPress={handleSave} activeOpacity={0.8}>
+          <Text style={zoneSheetStyles.saveBtnText}>Save zones</Text>
+        </TouchableOpacity>
+      </ScrollView>
+    </View>
+  );
+}
+
+const zoneSheetStyles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: Colors.background },
+  handleBar: { width: 36, height: 4, borderRadius: 2, backgroundColor: Colors.surfaceLight, alignSelf: 'center', marginTop: Spacing.sm },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: Spacing.lg, paddingVertical: Spacing.md },
+  title: { fontSize: FontSize.lg, fontWeight: '800', color: Colors.textPrimary },
+  scrollContent: { paddingHorizontal: Spacing.lg, paddingBottom: Spacing.xxl * 2 },
+  barRow: { flexDirection: 'row', height: 10, borderRadius: 5, overflow: 'hidden', gap: 2, marginBottom: Spacing.xs },
+  barSegment: { height: 10, borderRadius: 3 },
+  barLabels: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: Spacing.md },
+  barLabel: { fontSize: FontSize.xs - 1, color: Colors.textMuted, fontWeight: '600' },
+  zoneRow: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
+    backgroundColor: Colors.surface, padding: Spacing.sm + 2, borderRadius: BorderRadius.md,
+    marginBottom: Spacing.xs, borderWidth: 1.5, borderColor: 'transparent',
+  },
+  zoneRowActive: { borderColor: Colors.surfaceLight },
+  badge: { width: 36, height: 36, borderRadius: BorderRadius.sm, borderWidth: 1.5, justifyContent: 'center', alignItems: 'center' },
+  badgeText: { fontSize: FontSize.xs, fontWeight: '800' },
+  zoneName: { fontSize: FontSize.sm, fontWeight: '700', color: Colors.textPrimary },
+  zoneSubtext: { fontSize: FontSize.xs - 1, color: Colors.textMuted, marginTop: 1 },
+  zoneRange: { fontSize: FontSize.sm, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  editSection: { backgroundColor: Colors.surface, marginTop: -Spacing.xs, marginBottom: Spacing.xs, paddingHorizontal: Spacing.sm + 2, paddingBottom: Spacing.sm, borderBottomLeftRadius: BorderRadius.md, borderBottomRightRadius: BorderRadius.md },
+  editLabel: { fontSize: FontSize.xs, fontWeight: '700', color: Colors.textSecondary, marginBottom: Spacing.xs },
+  editRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  editStepBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: Colors.surfaceLight, justifyContent: 'center', alignItems: 'center' },
+  editInput: { backgroundColor: Colors.background, color: Colors.textPrimary, fontSize: FontSize.lg, fontWeight: '800', fontVariant: ['tabular-nums'], width: 64, height: 40, borderRadius: BorderRadius.sm, textAlign: 'center', padding: 0, borderWidth: 1, borderColor: Colors.surfaceLight },
+  editUnit: { fontSize: FontSize.sm, color: Colors.textMuted, fontWeight: '600' },
+  editHint: { fontSize: FontSize.xs - 1, color: Colors.textMuted, marginTop: Spacing.xs },
+  calcToggle: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, paddingVertical: Spacing.sm, marginTop: Spacing.xs },
+  calcToggleText: { fontSize: FontSize.sm, color: Colors.accent, fontWeight: '600' },
+  calcCard: { backgroundColor: Colors.surface, borderRadius: BorderRadius.md, padding: Spacing.md, marginBottom: Spacing.sm },
+  calcHint: { fontSize: FontSize.xs, color: Colors.textMuted, lineHeight: 18, marginBottom: Spacing.sm },
+  calcInputRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  calcInput: { backgroundColor: Colors.background, color: Colors.textPrimary, fontSize: FontSize.lg, fontWeight: '800', fontVariant: ['tabular-nums'], width: 64, height: 40, borderRadius: BorderRadius.sm, textAlign: 'center', padding: 0, borderWidth: 1, borderColor: Colors.surfaceLight },
+  calcUnit: { fontSize: FontSize.sm, color: Colors.textMuted, fontWeight: '600' },
+  calcBtn: { flex: 1, backgroundColor: Colors.accent + '22', paddingVertical: Spacing.sm, borderRadius: BorderRadius.md, alignItems: 'center' },
+  calcBtnText: { fontSize: FontSize.sm, fontWeight: '700', color: Colors.accent },
+  saveBtn: { backgroundColor: Colors.primary, paddingVertical: Spacing.md, borderRadius: BorderRadius.md, alignItems: 'center', marginTop: Spacing.md },
+  saveBtnText: { fontSize: FontSize.md, fontWeight: '800', color: Colors.black },
+});
+
+const hrStyles = StyleSheet.create({
+  container: { backgroundColor: Colors.surface, borderRadius: BorderRadius.lg, padding: Spacing.md },
+  header: { fontSize: FontSize.sm, fontWeight: '600', color: Colors.textSecondary, textAlign: 'center', marginBottom: Spacing.md },
+  tabRow: { flexDirection: 'row', backgroundColor: Colors.background, borderRadius: BorderRadius.md, padding: 3, marginBottom: Spacing.md },
+  tab: { flex: 1, paddingVertical: Spacing.sm + 2, alignItems: 'center', borderRadius: BorderRadius.sm },
+  tabActive: { backgroundColor: Colors.surfaceLight },
+  tabText: { fontSize: FontSize.xs, fontWeight: '700', color: Colors.textMuted },
+  tabTextActive: { color: Colors.textPrimary, fontWeight: '800' },
+  modeCard: { paddingVertical: Spacing.xs },
+  modeLabel: { fontSize: FontSize.xs, fontWeight: '700', color: Colors.textSecondary, textAlign: 'center', marginBottom: Spacing.sm },
+  stepperRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.md },
+  stepperBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: Colors.surfaceLight, justifyContent: 'center', alignItems: 'center' },
+  stepperValue: { alignItems: 'center', minWidth: 80 },
+  stepperText: { fontSize: FontSize.xxl, fontWeight: '800', color: Colors.danger, fontVariant: ['tabular-nums'] },
+  stepperInput: { fontSize: FontSize.xxl, fontWeight: '800', color: Colors.danger, fontVariant: ['tabular-nums'], textAlign: 'center', minWidth: 80, padding: 0, borderBottomWidth: 2, borderBottomColor: Colors.danger + '44' },
+  stepperUnit: { fontSize: FontSize.xs, color: Colors.textMuted, fontWeight: '600', marginTop: 2 },
+  rangeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.md },
+  rangeCol: { alignItems: 'center', flex: 1 },
+  rangeDash: { fontSize: FontSize.xl, fontWeight: '700', color: Colors.textMuted },
+  compactCol: { alignItems: 'center', gap: 2 },
+  compactRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  compactBtn: { width: 28, height: 28, borderRadius: BorderRadius.sm, backgroundColor: Colors.surfaceLight, justifyContent: 'center', alignItems: 'center' },
+  compactValue: { fontSize: FontSize.xl, fontWeight: '800', color: Colors.danger, fontVariant: ['tabular-nums'] },
+  compactInput: { fontSize: FontSize.xl, fontWeight: '800', color: Colors.danger, fontVariant: ['tabular-nums'], textAlign: 'center', width: 56, padding: 0, borderBottomWidth: 2, borderBottomColor: Colors.danger + '44' },
+  compactUnit: { fontSize: FontSize.xs - 1, color: Colors.textMuted, fontWeight: '600' },
+  zoneList: {},
+  zoneRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingVertical: Spacing.sm + 2,
+    paddingHorizontal: Spacing.sm,
+    borderRadius: BorderRadius.md,
+    marginBottom: Spacing.xs,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+  },
+  zoneDot: { width: 8, height: 8, borderRadius: 4 },
+  zoneBody: { flex: 1 },
+  zoneName: { fontSize: FontSize.md, fontWeight: '700', color: Colors.textPrimary },
+  zoneLabel: { fontSize: FontSize.xs, color: Colors.textMuted, marginTop: 1 },
+  zoneRange: { fontSize: FontSize.sm, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  zoneEmptyText: { fontSize: FontSize.sm, color: Colors.textMuted, textAlign: 'center', paddingVertical: Spacing.md },
+  manageLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.xs,
+    paddingVertical: Spacing.sm,
+    marginTop: Spacing.xs,
+  },
+  manageLinkText: { fontSize: FontSize.sm, fontWeight: '600', color: Colors.accent },
+});
+
+// ── Effort slider ────────────────────────────────────────────────────
+
+const EFFORT_MIN = 1;
+const EFFORT_MAX = 10;
+const THUMB_SIZE = 28;
+
+function effortColor(n: number): string {
+  if (n <= 3) return Colors.accent;
+  if (n <= 6) return '#F59E0B';
+  return Colors.danger;
+}
+
+function EffortSlider({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  const trackWidthSV = useSharedValue(0);
+  const positionX = useSharedValue(0);
+  const isDragging = useSharedValue(false);
+  const discreteValue = useSharedValue(value);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  useEffect(() => {
+    discreteValue.value = value;
+    if (isDragging.value) return;
+    if (trackWidthSV.value > 0) {
+      positionX.value = ((value - EFFORT_MIN) / (EFFORT_MAX - EFFORT_MIN)) * trackWidthSV.value;
+    }
+  }, [value]);
+
+  const notifyChange = useCallback((next: number) => {
+    hapticTap();
+    onChangeRef.current(next);
+  }, []);
+
+  const pan = useMemo(
+    () =>
+      Gesture.Pan()
+        .minDistance(0)
+        .onBegin((e) => {
+          'worklet';
+          isDragging.value = true;
+          if (trackWidthSV.value <= 0) return;
+          const frac = Math.max(0, Math.min(1, e.x / trackWidthSV.value));
+          positionX.value = frac * trackWidthSV.value;
+          const next = Math.min(EFFORT_MAX, Math.max(EFFORT_MIN, Math.round(EFFORT_MIN + frac * (EFFORT_MAX - EFFORT_MIN))));
+          if (next !== discreteValue.value) {
+            discreteValue.value = next;
+            runOnJS(notifyChange)(next);
+          }
+        })
+        .onUpdate((e) => {
+          'worklet';
+          if (trackWidthSV.value <= 0) return;
+          const frac = Math.max(0, Math.min(1, e.x / trackWidthSV.value));
+          positionX.value = frac * trackWidthSV.value;
+          const next = Math.min(EFFORT_MAX, Math.max(EFFORT_MIN, Math.round(EFFORT_MIN + frac * (EFFORT_MAX - EFFORT_MIN))));
+          if (next !== discreteValue.value) {
+            discreteValue.value = next;
+            runOnJS(notifyChange)(next);
+          }
+        })
+        .onFinalize(() => {
+          'worklet';
+          isDragging.value = false;
+          if (trackWidthSV.value > 0) {
+            positionX.value = ((discreteValue.value - EFFORT_MIN) / (EFFORT_MAX - EFFORT_MIN)) * trackWidthSV.value;
+          }
+        }),
+    [notifyChange],
+  );
+
+  const fillAnimStyle = useAnimatedStyle(() => ({
+    width: positionX.value,
+  }));
+
+  const thumbAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: positionX.value - THUMB_SIZE / 2 }],
+  }));
+
+  const color = effortColor(value);
+  const label = effortToIntensity(value);
+  const displayLabel = label.charAt(0).toUpperCase() + label.slice(1);
+
+  return (
+    <View>
+      <View style={sliderStyles.header}>
+        <Text style={[sliderStyles.valueLabel, { color }]}>{value}/10</Text>
+        <Text style={sliderStyles.nameLabel}>{displayLabel}</Text>
+      </View>
+
+      <GestureDetector gesture={pan}>
+        <View
+          style={sliderStyles.trackContainer}
+          onLayout={(e) => {
+            const w = e.nativeEvent.layout.width;
+            trackWidthSV.value = w;
+            if (!isDragging.value) {
+              positionX.value = ((value - EFFORT_MIN) / (EFFORT_MAX - EFFORT_MIN)) * w;
+            }
+          }}
+        >
+          <View style={sliderStyles.track} />
+          <Reanimated.View style={[sliderStyles.trackFill, { backgroundColor: color }, fillAnimStyle]} />
+          <Reanimated.View style={[sliderStyles.thumb, { backgroundColor: color }, thumbAnimStyle]} />
+        </View>
+      </GestureDetector>
+
+      <View style={sliderStyles.scaleRow}>
+        <Text style={sliderStyles.scaleText}>Easy</Text>
+        <Text style={sliderStyles.scaleText}>All-out</Text>
+      </View>
+    </View>
+  );
+}
+
+const sliderStyles = StyleSheet.create({
+  header: { alignItems: 'center', marginBottom: Spacing.md },
+  valueLabel: { fontSize: FontSize.xl, fontWeight: '800' },
+  nameLabel: { fontSize: FontSize.sm, color: Colors.textSecondary, marginTop: 2 },
+  trackContainer: { height: THUMB_SIZE + 16, justifyContent: 'center', paddingHorizontal: THUMB_SIZE / 2 },
+  track: { height: 6, borderRadius: 3, backgroundColor: Colors.surfaceLight },
+  trackFill: { position: 'absolute', left: THUMB_SIZE / 2, height: 6, borderRadius: 3 },
+  thumb: { position: 'absolute', top: (THUMB_SIZE + 16 - THUMB_SIZE) / 2, left: 0, width: THUMB_SIZE, height: THUMB_SIZE, borderRadius: THUMB_SIZE / 2, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.3, shadowRadius: 4, elevation: 4 },
+  scaleRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: Spacing.xs },
+  scaleText: { fontSize: FontSize.xs - 1, color: Colors.textMuted, fontWeight: '600' },
+});
+
+/** Which intensity mode is active in the tabbed UI. */
+type IntensityMode = 'none' | 'effort' | 'pace' | 'hr';
+
+function getIntensityMode(seg: Segment): IntensityMode {
+  if (seg.targetPace != null) return 'pace';
+  if (seg.targetHeartRate != null) return 'hr';
+  if (seg.intensity || seg.effort) return 'effort';
+  return 'none';
+}
+
+/** Quick presets for time-based duration. */
+const TIME_PRESETS = [
+  { label: '5m', seconds: 300 },
+  { label: '10m', seconds: 600 },
+  { label: '15m', seconds: 900 },
+  { label: '20m', seconds: 1200 },
+  { label: '30m', seconds: 1800 },
+];
+
+export function SegmentEditor({
   segment,
   onChange,
   paceUnit,
+  onOpenAudio,
 }: {
   segment: Segment;
   onChange: (s: Segment) => void;
   paceUnit: PaceUnit;
+  onOpenAudio?: () => void;
 }) {
-  const usesPace = segment.targetPace != null;
-  const autoEffort = intensityToEffort(segment.intensity);
-  const hasCustomEffort = segment.effort != null && segment.effort !== autoEffort;
-  const [showMore, setShowMore] = useState(
-    segment.targetPace != null || !!segment.label || hasCustomEffort || segment.targetHeartRate != null,
-  );
-  const [showLabel, setShowLabel] = useState(!!segment.label);
+  const [typePickerOpen, setTypePickerOpen] = useState(false);
+  const [intensityMode, setIntensityMode] = useState<IntensityMode>(getIntensityMode(segment));
   const large = useLargeText();
+  const autoEffort = intensityToEffort(segment.intensity);
+  const currentEffort = segment.effort ?? autoEffort ?? 5;
 
   const update = (partial: Partial<Segment>) => onChange({ ...segment, ...partial });
 
   const changeType = (next: SegmentType) => {
+    setTypePickerOpen(false);
+    if (next === segment.segmentType) return;
     const prevDefault = SEGMENT_DEFAULTS[segment.segmentType].intensity;
     const untouched =
       segment.targetPace == null &&
       segment.intensity === prevDefault &&
-      !hasCustomEffort;
+      !(segment.effort != null && segment.effort !== autoEffort);
     if (untouched) {
       const nextIntensity = SEGMENT_DEFAULTS[next].intensity;
       update({ segmentType: next, intensity: nextIntensity, effort: intensityToEffort(nextIntensity) });
@@ -886,267 +1647,273 @@ function SegmentEditor({
     }
   };
 
-  return (
-    <View style={segStyles.container}>
-      {/* Segment type */}
-      <Text style={segStyles.sectionLabel}>TYPE</Text>
-      <View style={segStyles.typeRow}>
-        {SEGMENT_TYPES.map((st) => {
-          const isActive = segment.segmentType === st.value;
-          const c = intervalColor(segmentToIntervalType(st.value));
-          return (
-            <TouchableOpacity
-              key={st.value}
-              style={[segStyles.typeChip, isActive && { backgroundColor: c + '22', borderColor: c }]}
-              onPress={() => {
-                hapticTap();
-                changeType(st.value);
-              }}
-              activeOpacity={0.7}
-            >
-              <Text style={[segStyles.typeChipText, isActive && { color: c }]}>{st.label}</Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      {/* Duration */}
-      <Text style={segStyles.sectionLabel}>DURATION</Text>
-      <TargetEditor segment={segment} onChange={onChange} paceUnit={paceUnit} />
-
-      {/* Intensity */}
-      <View style={segStyles.intensityHeader}>
-        <Text style={segStyles.sectionLabel}>INTENSITY</Text>
-        {usesPace ? (
-          <Text style={segStyles.rpeHint}>Using target pace</Text>
-        ) : segment.effort != null || autoEffort != null ? (
-          <Text style={segStyles.rpeHint}>Effort {segment.effort ?? autoEffort}/10</Text>
-        ) : null}
-      </View>
-      <View style={segStyles.intensityRow}>
-        {INTENSITY_LEVELS.map((il) => {
-          const isActive = !usesPace && segment.intensity === il.value;
-          return (
-            <TouchableOpacity
-              key={il.value}
-              style={[segStyles.intensityChip, isActive && { backgroundColor: il.color + '22', borderColor: il.color }]}
-              onPress={() => {
-                hapticTap();
-                if (isActive) {
-                  update({ intensity: undefined, effort: undefined, targetPace: segment.targetPace });
-                } else {
-                  update({ intensity: il.value, effort: intensityToEffort(il.value), targetPace: undefined });
-                }
-              }}
-              activeOpacity={0.7}
-            >
-              <Text style={[segStyles.intensityText, isActive && { color: il.color }]}>{il.label}</Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      {/* More options — exact effort, target pace, custom label */}
-      <TouchableOpacity
-        style={segStyles.moreToggle}
-        onPress={() => {
-          hapticTap();
-          LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-          setShowMore((s) => !s);
-        }}
-        activeOpacity={0.7}
-      >
-        <Text style={segStyles.moreToggleText}>More options</Text>
-        <Ionicons name={showMore ? 'chevron-down' : 'chevron-forward'} size={14} color={Colors.textMuted} />
-      </TouchableOpacity>
-
-      {showMore && (
-        <View style={segStyles.moreBox}>
-          <Text style={segStyles.sectionLabel}>EXACT EFFORT</Text>
-          <View style={[segStyles.effortNumberRow, large && segStyles.effortNumberRowLarge]}>
-            {([1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const).map((n) => {
-              const currentEffort = usesPace ? undefined : segment.effort ?? autoEffort;
-              const isActive = currentEffort === n;
-              const effortColor = n <= 3 ? Colors.accent : n <= 6 ? '#F59E0B' : Colors.danger;
-              return (
-                <TouchableOpacity
-                  key={n}
-                  style={[
-                    segStyles.effortNumBtn,
-                    large && segStyles.effortNumBtnLarge,
-                    isActive && { backgroundColor: effortColor + '22', borderColor: effortColor },
-                  ]}
-                  onPress={() => {
-                    hapticTap();
-                    update({ effort: n, intensity: effortToIntensity(n), targetPace: undefined });
-                  }}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Effort ${n} out of 10`}
-                  accessibilityState={{ selected: isActive }}
-                >
-                  <Text style={[segStyles.effortNumText, isActive && { color: effortColor, fontWeight: '800' }]}>{n}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-          <View style={[segStyles.effortScaleRow, large && segStyles.effortScaleRowLarge]} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-            <Text style={segStyles.effortScaleText}>{large ? '1 = Easy' : 'Easy'}</Text>
-            <Text style={segStyles.effortScaleText}>{large ? '10 = All-out' : 'All-out'}</Text>
-          </View>
-
-          {/* Pace — alternative to named intensity */}
-          {(usesPace || (!segment.intensity && !segment.effort)) && (
-            <PacePicker
-              targetPace={segment.targetPace}
-              onChange={(p) => update({ targetPace: p })}
-              paceUnit={paceUnit}
-            />
-          )}
-          {(segment.intensity || segment.effort) && segment.targetPace == null && (
-            <TouchableOpacity
-              onPress={() => { hapticTap(); update({ intensity: undefined, effort: undefined }); }}
-              style={segStyles.paceSwitchBtn}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="speedometer-outline" size={16} color={Colors.accent} />
-              <Text style={segStyles.paceSwitchText}>Use target pace instead</Text>
-              <Ionicons name="chevron-forward" size={14} color={Colors.accent} />
-            </TouchableOpacity>
-          )}
-
-          {/* Heart Rate Target */}
-          <HeartRateTargetPicker
-            targetHeartRate={segment.targetHeartRate}
-            onChange={(hr) => update({ targetHeartRate: hr })}
-          />
-
-          {showLabel ? (
-            <View style={segStyles.labelRow}>
-              <TextInput
-                style={segStyles.labelInput}
-                value={segment.label ?? ''}
-                onChangeText={(text) => update({ label: text || undefined })}
-                placeholder={defaultSegmentLabel(segment.segmentType)}
-                placeholderTextColor={Colors.textMuted}
-                returnKeyType="done"
-              />
-              <TouchableOpacity
-                onPress={() => { update({ label: undefined }); setShowLabel(false); }}
-                hitSlop={8}
-              >
-                <Ionicons name="close-circle" size={18} color={Colors.textMuted} />
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <TouchableOpacity onPress={() => setShowLabel(true)} style={segStyles.addLabelBtn}>
-              <Ionicons name="pricetag-outline" size={12} color={Colors.textMuted} />
-              <Text style={segStyles.addLabelText}>Custom label</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-      )}
-    </View>
-  );
-}
-
-// ── Target Editor (time / distance / manual) ─────────────────────────
-
-function TargetEditor({
-  segment,
-  onChange,
-  paceUnit,
-}: {
-  segment: Segment;
-  onChange: (s: Segment) => void;
-  paceUnit: PaceUnit;
-}) {
-  const color = segmentColor(segment);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const current = segment.target.type;
-
-  const selectType = (tt: TargetType) => {
+  const switchIntensityMode = (mode: IntensityMode) => {
     hapticTap();
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setMenuOpen(false);
-    if (tt === current) return;
-    if (tt === 'time') {
-      onChange({ ...segment, target: { type: 'time', durationSeconds: segment.target.durationSeconds ?? SEGMENT_DEFAULTS[segment.segmentType].durationSeconds } });
-    } else if (tt === 'distance') {
-      onChange({ ...segment, target: { type: 'distance', distanceMeters: segment.target.distanceMeters ?? metersPerUnit(paceUnit) } });
-    } else {
-      onChange({ ...segment, target: { type: 'manual' } });
+    setIntensityMode(mode);
+    if (mode === 'none') {
+      update({ intensity: undefined, effort: undefined, targetPace: undefined, paceVariationSeconds: undefined, targetHeartRate: undefined, hrTargetMode: undefined, hrTargetMax: undefined, hrTargetZone: undefined });
+    } else if (mode === 'effort') {
+      const eff = segment.effort ?? autoEffort ?? 5;
+      update({ targetPace: undefined, paceVariationSeconds: undefined, targetHeartRate: undefined, hrTargetMode: undefined, hrTargetMax: undefined, hrTargetZone: undefined, effort: eff, intensity: effortToIntensity(eff) });
+    } else if (mode === 'pace') {
+      update({ intensity: undefined, effort: undefined, targetHeartRate: undefined, hrTargetMode: undefined, hrTargetMax: undefined, hrTargetZone: undefined, targetPace: segment.targetPace ?? (paceUnit === 'minPerKm' ? 5 : 8), paceVariationSeconds: segment.paceVariationSeconds ?? 15 });
+    } else if (mode === 'hr') {
+      update({ intensity: undefined, effort: undefined, targetPace: undefined, paceVariationSeconds: undefined, targetHeartRate: segment.targetHeartRate ?? 150, hrTargetMode: segment.hrTargetMode ?? 'below' });
     }
   };
 
+  const setEffort = (n: number) => {
+    update({ effort: n, intensity: effortToIntensity(n), targetPace: undefined, targetHeartRate: undefined });
+  };
+
+  const color = segmentColor(segment);
+  const typeDot = intervalColor(segmentToIntervalType(segment.segmentType));
+  const typeLabel = SEGMENT_TYPES.find((t) => t.value === segment.segmentType)?.label ?? defaultSegmentLabel(segment.segmentType);
+  const current = segment.target.type;
+  const divisor = paceUnit === 'minPerMile' ? METERS_PER_MILE : METERS_PER_KM;
+  const unitLabel = paceUnit === 'minPerMile' ? 'mi' : 'km';
+
   return (
-    <View style={targetStyles.container}>
-      <View style={targetStyles.row}>
-        {current === 'time' && (
-          <DurationPicker
-            seconds={segment.target.durationSeconds ?? 180}
-            onChange={(s) => onChange({ ...segment, target: { type: 'time', durationSeconds: s } })}
-            color={color}
-          />
-        )}
-        {current === 'distance' && (
-          <DistancePicker
-            meters={segment.target.distanceMeters ?? metersPerUnit(paceUnit)}
-            onChange={(m) => onChange({ ...segment, target: { type: 'distance', distanceMeters: m } })}
-            color={color}
-            paceUnit={paceUnit}
-          />
-        )}
-        {current === 'manual' && (
-          <View style={targetStyles.manualPill}>
-            <Text style={targetStyles.manualHint}>{TARGET_DESCRIPTIONS.manual}</Text>
-          </View>
-        )}
+    <View style={segStyles.container}>
+      {/* ── Segment type ── */}
+      <Text style={segStyles.sectionLabel}>Segment type</Text>
+      <TouchableOpacity
+        style={segStyles.typeDropdown}
+        onPress={() => { hapticTap(); setTypePickerOpen((o) => !o); }}
+        activeOpacity={0.7}
+      >
+        <View style={[segStyles.typeDot, { backgroundColor: typeDot }]} />
+        <Text style={segStyles.typeDropdownText}>{typeLabel}</Text>
+        <Ionicons name={typePickerOpen ? 'chevron-up' : 'chevron-down'} size={16} color={Colors.textMuted} />
+      </TouchableOpacity>
 
-        <TouchableOpacity
-          style={targetStyles.typePill}
-          onPress={() => {
-            hapticTap();
-            LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-            setMenuOpen((o) => !o);
-          }}
-          activeOpacity={0.7}
-        >
-          <Ionicons name={TARGET_ICONS[current]} size={14} color={Colors.primary} />
-          <Text style={targetStyles.typePillText}>{TARGET_LABELS[current]}</Text>
-          <Ionicons name={menuOpen ? 'chevron-up' : 'chevron-down'} size={12} color={Colors.textMuted} />
-        </TouchableOpacity>
-      </View>
-
-      {menuOpen && (
-        <View style={targetStyles.menu}>
-          {(['time', 'distance', 'manual'] as TargetType[]).map((tt) => {
-            const isActive = current === tt;
+      {typePickerOpen && (
+        <View style={segStyles.typeMenu}>
+          {SEGMENT_TYPES.map((st) => {
+            const isActive = segment.segmentType === st.value;
+            const c = intervalColor(segmentToIntervalType(st.value));
             return (
               <TouchableOpacity
-                key={tt}
-                style={[targetStyles.menuItem, isActive && targetStyles.menuItemActive]}
-                onPress={() => selectType(tt)}
+                key={st.value}
+                style={[segStyles.typeMenuItem, isActive && segStyles.typeMenuItemActive]}
+                onPress={() => { hapticTap(); changeType(st.value); }}
                 activeOpacity={0.7}
               >
-                <Ionicons name={TARGET_ICONS[tt]} size={16} color={isActive ? Colors.primary : Colors.textMuted} />
-                <View style={{ flex: 1 }}>
-                  <Text style={[targetStyles.menuLabel, isActive && { color: Colors.primary }]}>{TARGET_LABELS[tt]}</Text>
-                  <Text style={targetStyles.menuDesc}>{TARGET_DESCRIPTIONS[tt]}</Text>
-                </View>
-                {isActive && <Ionicons name="checkmark" size={16} color={Colors.primary} />}
+                {isActive && <Ionicons name="checkmark" size={16} color={c} style={{ marginRight: 4 }} />}
+                <Text style={[segStyles.typeMenuText, isActive && { color: c, fontWeight: '800' }]}>{st.label}</Text>
               </TouchableOpacity>
             );
           })}
         </View>
       )}
+
+      {/* ── Duration ── */}
+      <Text style={[segStyles.sectionLabel, { marginTop: Spacing.lg }]}>Duration</Text>
+      <View style={segStyles.tabRow}>
+        {(['time', 'distance', 'manual'] as TargetType[]).map((tt) => {
+          const active = current === tt;
+          return (
+            <TouchableOpacity
+              key={tt}
+              style={[segStyles.tab, active && segStyles.tabActive]}
+              onPress={() => {
+                hapticTap();
+                if (tt === current) return;
+                if (tt === 'time') {
+                  onChange({ ...segment, target: { type: 'time', durationSeconds: segment.target.durationSeconds ?? SEGMENT_DEFAULTS[segment.segmentType].durationSeconds } });
+                } else if (tt === 'distance') {
+                  onChange({ ...segment, target: { type: 'distance', distanceMeters: segment.target.distanceMeters ?? metersPerUnit(paceUnit) } });
+                } else {
+                  onChange({ ...segment, target: { type: 'manual' } });
+                }
+              }}
+              activeOpacity={0.7}
+            >
+              <Text style={[segStyles.tabText, active && segStyles.tabTextActive]}>{TARGET_LABELS[tt]}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {current === 'time' && (
+        <View style={segStyles.durationCard}>
+          <View style={segStyles.stepperRow}>
+            <TouchableOpacity
+              style={segStyles.stepperBtn}
+              onPress={() => { hapticTap(); onChange({ ...segment, target: { type: 'time', durationSeconds: Math.max(5, (segment.target.durationSeconds ?? 180) - 60) } }); }}
+              hitSlop={8}
+            >
+              <Ionicons name="remove" size={22} color={Colors.textPrimary} />
+            </TouchableOpacity>
+            <View style={segStyles.stepperValue}>
+              <Text style={[segStyles.stepperBigText, { color }]} maxFontSizeMultiplier={MaxFontScale.display}>
+                {formatTime(segment.target.durationSeconds ?? 180)}
+              </Text>
+              <Text style={segStyles.stepperSubtext}>Minutes</Text>
+            </View>
+            <TouchableOpacity
+              style={segStyles.stepperBtn}
+              onPress={() => { hapticTap(); onChange({ ...segment, target: { type: 'time', durationSeconds: (segment.target.durationSeconds ?? 180) + 60 } }); }}
+              hitSlop={8}
+            >
+              <Ionicons name="add" size={22} color={Colors.textPrimary} />
+            </TouchableOpacity>
+          </View>
+          <View style={segStyles.presetRow}>
+            {TIME_PRESETS.map((p) => {
+              const active = segment.target.durationSeconds === p.seconds;
+              return (
+                <TouchableOpacity
+                  key={p.label}
+                  style={[segStyles.presetChip, active && segStyles.presetChipActive]}
+                  onPress={() => { hapticTap(); onChange({ ...segment, target: { type: 'time', durationSeconds: p.seconds } }); }}
+                  activeOpacity={0.7}
+                >
+                  <Text style={[segStyles.presetText, active && segStyles.presetTextActive]}>{p.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+      )}
+
+      {current === 'distance' && (
+        <DistanceEditor
+          meters={segment.target.distanceMeters ?? metersPerUnit(paceUnit)}
+          onChange={(m) => onChange({ ...segment, target: { type: 'distance', distanceMeters: m } })}
+          paceUnit={paceUnit}
+        />
+      )}
+
+      {current === 'manual' && (
+        <View style={segStyles.manualCard}>
+          <Text style={segStyles.manualText}>Continue until you manually advance to the next segment.</Text>
+        </View>
+      )}
+
+      {/* ── Intensity target ── */}
+      <Text style={[segStyles.sectionLabel, { marginTop: Spacing.lg }]}>Intensity target</Text>
+      <View style={segStyles.tabRow}>
+        {([
+          { key: 'none' as IntensityMode, label: 'None' },
+          { key: 'effort' as IntensityMode, label: 'Effort' },
+          { key: 'pace' as IntensityMode, label: 'Pace' },
+          { key: 'hr' as IntensityMode, label: 'HR' },
+        ]).map((tab) => {
+          const active = intensityMode === tab.key;
+          return (
+            <TouchableOpacity
+              key={tab.key}
+              style={[segStyles.tab, active && segStyles.tabActive]}
+              onPress={() => switchIntensityMode(tab.key)}
+              activeOpacity={0.7}
+            >
+              <Text style={[segStyles.tabText, active && segStyles.tabTextActive]}>{tab.label}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {intensityMode === 'none' && (
+        <View style={segStyles.intensityNoneCard}>
+          <Ionicons name="fitness-outline" size={28} color={Colors.primary} />
+          <View style={{ flex: 1 }}>
+            <Text style={segStyles.intensityNoneTitle}>Run freely</Text>
+            <Text style={segStyles.intensityNoneDesc}>No specific intensity target.</Text>
+          </View>
+        </View>
+      )}
+
+      {intensityMode === 'effort' && (
+        <View style={segStyles.effortCard}>
+          <EffortSlider value={currentEffort} onChange={setEffort} />
+        </View>
+      )}
+
+      {intensityMode === 'pace' && (
+        <PacePicker
+          targetPace={segment.targetPace ?? (paceUnit === 'minPerKm' ? 5 : 8)}
+          onChange={(p) => update({ targetPace: p })}
+          paceVariationSeconds={segment.paceVariationSeconds ?? 15}
+          onChangeVariation={(s) => update({ paceVariationSeconds: s })}
+          paceUnit={paceUnit}
+        />
+      )}
+
+      {intensityMode === 'hr' && (
+        <HeartRateTargetPicker
+          segment={segment}
+          onChange={(partial) => update(partial)}
+        />
+      )}
+
+      {/* ── Audio Guidance ── */}
+      {onOpenAudio && (
+        <>
+          <Text style={[segStyles.sectionLabel, { marginTop: Spacing.lg }]}>Guidance</Text>
+          <TouchableOpacity
+            style={segStyles.audioGuidanceRow}
+            onPress={() => { hapticTap(); onOpenAudio(); }}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="Audio guidance settings"
+          >
+            <Ionicons name="volume-medium-outline" size={20} color={Colors.textSecondary} />
+            <View style={{ flex: 1 }}>
+              <Text style={segStyles.audioGuidanceTitle}>Audio Guidance</Text>
+              <Text style={segStyles.audioGuidanceSub}>{segmentAudioSummary(segment.audioOverrides)}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />
+          </TouchableOpacity>
+        </>
+      )}
     </View>
   );
 }
 
+/** Inline distance editor with numeric input and unit label. */
+function DistanceEditor({ meters, onChange, paceUnit }: { meters: number; onChange: (m: number) => void; paceUnit: PaceUnit }) {
+  const divisor = paceUnit === 'minPerMile' ? METERS_PER_MILE : METERS_PER_KM;
+  const unitLabel = paceUnit === 'minPerMile' ? 'mi' : 'km';
+  const [editValue, setEditValue] = useState((meters / divisor).toFixed(2));
+  const inputWidth = useScaledSize(100, MaxFontScale.display);
+  const inputHeight = useScaledSize(44, MaxFontScale.display);
+
+  useEffect(() => {
+    setEditValue((meters / divisor).toFixed(2));
+  }, [meters, divisor]);
+
+  const commitEdit = () => {
+    const val = parseFloat(editValue);
+    if (!isNaN(val) && val > 0) {
+      onChange(Math.round(val * divisor));
+    }
+  };
+
+  return (
+    <View style={segStyles.distanceCard}>
+      <Text style={segStyles.distanceLabel}>Distance ({unitLabel})</Text>
+      <TextInput
+        style={[segStyles.distanceInput, { width: inputWidth, height: inputHeight }]}
+        value={editValue}
+        onChangeText={setEditValue}
+        onBlur={commitEdit}
+        onSubmitEditing={commitEdit}
+        keyboardType="decimal-pad"
+        maxLength={6}
+        returnKeyType="done"
+        maxFontSizeMultiplier={MaxFontScale.display}
+        accessibilityLabel={`Distance in ${unitLabel}`}
+      />
+    </View>
+  );
+}
+
+// ── (Target editor integrated into SegmentEditor tabs) ──────────────
+
 // ── Repeat Group Editor ──────────────────────────────────────────────
 
-function RepeatGroupEditor({
+export function RepeatGroupEditor({
   group,
   onChangeReps,
   onUpdateInner,
@@ -1155,6 +1922,7 @@ function RepeatGroupEditor({
   onMoveInner,
   paceUnit,
   scrollRef,
+  onOpenInner,
 }: {
   group: RepeatGroup;
   onChangeReps: (n: number) => void;
@@ -1164,12 +1932,20 @@ function RepeatGroupEditor({
   onMoveInner: (from: number, to: number) => void;
   paceUnit: PaceUnit;
   scrollRef: React.RefObject<any>;
+  /** When set, tapping an inner segment opens it instead of expanding in place. */
+  onOpenInner?: (segmentId: string) => void;
 }) {
   const [expandedInnerId, setExpandedInnerId] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const innerSwipeTimeRef = useRef(0);
 
   const toggleInner = (id: string) => {
+    if (Date.now() - innerSwipeTimeRef.current < 400) return;
     hapticTap();
+    if (onOpenInner) {
+      onOpenInner(id);
+      return;
+    }
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setExpandedInnerId((prev) => (prev === id ? null : id));
   };
@@ -1177,8 +1953,12 @@ function RepeatGroupEditor({
   const addInner = (type: SegmentType) => {
     const seg = createDefaultSegment(type);
     onAddInner(seg);
-    setExpandedInnerId(seg.id);
     setPickerOpen(false);
+    if (onOpenInner) {
+      onOpenInner(seg.id);
+      return;
+    }
+    setExpandedInnerId(seg.id);
   };
 
   return (
@@ -1225,8 +2005,8 @@ function RepeatGroupEditor({
               </View>
             );
           }
-          const isOpen = expandedInnerId === inner.id;
-          return (
+          const isOpen = !onOpenInner && expandedInnerId === inner.id;
+          const innerCard = (
             <View style={rgStyles.innerBlock}>
               <SegmentSummaryRow
                 segment={inner}
@@ -1257,6 +2037,23 @@ function RepeatGroupEditor({
               )}
             </View>
           );
+
+          if (isOpen || group.blocks.length <= 1) return innerCard;
+
+          return (
+            <ReanimatedSwipeable
+              friction={2}
+              rightThreshold={40}
+              renderRightActions={() => (
+                <SwipeDeleteAction onPress={() => onRemoveInner(ii)} />
+              )}
+              overshootRight={false}
+              containerStyle={styles.swipeableContainer}
+              onSwipeableWillOpen={() => { innerSwipeTimeRef.current = Date.now(); }}
+            >
+              {innerCard}
+            </ReanimatedSwipeable>
+          );
         }}
       />
 
@@ -1274,107 +2071,414 @@ function RepeatGroupEditor({
 
 // ── Pace picker ──────────────────────────────────────────────────────
 
+const PACE_STEP_SECONDS = 5;
+
+const VARIATION_PRESETS = [
+  { label: '±5s', seconds: 5 },
+  { label: '±10s', seconds: 10 },
+  { label: '±15s', seconds: 15 },
+  { label: '±30s', seconds: 30 },
+];
+
 function PacePicker({
   targetPace,
   onChange,
+  paceVariationSeconds,
+  onChangeVariation,
   paceUnit,
 }: {
-  /** Stored in min/mile; shown and edited in `paceUnit`. */
-  targetPace?: number;
-  onChange: (p: number | undefined) => void;
+  /** Stored as min/mile decimal; displayed in the runner's chosen unit. */
+  targetPace: number;
+  onChange: (p: number) => void;
+  paceVariationSeconds: number;
+  onChangeVariation: (s: number) => void;
   paceUnit: PaceUnit;
 }) {
-  const [editing, setEditing] = useState(false);
+  const [pickerVisible, setPickerVisible] = useState(false);
   const [editMins, setEditMins] = useState('');
   const [editSecs, setEditSecs] = useState('');
-  const inputSize = useScaledSize(36, MaxFontScale.display);
+  const secsRef = useRef<TextInput>(null);
 
-  const startEdit = () => {
-    if (targetPace != null) {
-      const { min, sec } = splitPace(paceToUnit(targetPace, paceUnit));
-      setEditMins(min.toString());
-      setEditSecs(sec.toString().padStart(2, '0'));
-    } else {
-      setEditMins(paceUnit === 'minPerKm' ? '5' : '8');
-      setEditSecs('00');
-    }
-    setEditing(true);
+  const displayPace = paceToUnit(targetPace, paceUnit);
+  const { min, sec } = splitPace(displayPace);
+
+  const adjustPace = (deltaSeconds: number) => {
+    hapticTap();
+    const next = displayPace + deltaSeconds / 60;
+    if (next < 1 / 60) return;
+    onChange(paceFromUnit(next, paceUnit));
   };
 
-  const confirm = () => {
+  const openPicker = () => {
+    setEditMins(min.toString());
+    setEditSecs(sec.toString().padStart(2, '0'));
+    setPickerVisible(true);
+  };
+
+  const confirmPicker = () => {
     const m = parseInt(editMins, 10) || 0;
     const s = parseInt(editSecs, 10) || 0;
-    if (m === 0 && s === 0) {
-      onChange(undefined);
-    } else {
-      onChange(paceFromUnit(m + Math.min(59, s) / 60, paceUnit));
-    }
-    setEditing(false);
+    const total = m + Math.min(59, s) / 60;
+    if (total > 0) onChange(paceFromUnit(total, paceUnit));
+    setPickerVisible(false);
   };
 
+  const rangeLow = splitPace(Math.max(0, displayPace - paceVariationSeconds / 60));
+  const rangeHigh = splitPace(displayPace + paceVariationSeconds / 60);
+  const unitSuffix = paceUnit === 'minPerMile' ? '/mi' : '/km';
+
   return (
-    <View style={styles.toggleGroupBox}>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Text style={styles.toggleGroupLabel}>TARGET PACE</Text>
-        {targetPace == null && !editing && (
-          <TouchableOpacity onPress={startEdit} activeOpacity={0.7}>
-            <Text style={{ fontSize: FontSize.xs, color: Colors.accent, fontWeight: '600' }}>+ Set pace</Text>
-          </TouchableOpacity>
-        )}
-      </View>
-      {editing ? (
-        <View style={ipStyles.paceEditRow}>
-          <TextInput
-            style={[ipStyles.paceInput, { width: inputSize, height: inputSize }]}
-            maxFontSizeMultiplier={MaxFontScale.display}
-            value={editMins}
-            onChangeText={setEditMins}
-            keyboardType="number-pad"
-            maxLength={2}
-            selectTextOnFocus
-            autoFocus
-            placeholder="M"
-            placeholderTextColor={Colors.textMuted}
-            accessibilityLabel="Pace minutes"
-          />
-          <Text style={ipStyles.paceColon} maxFontSizeMultiplier={MaxFontScale.display}>:</Text>
-          <TextInput
-            style={[ipStyles.paceInput, { width: inputSize, height: inputSize }]}
-            maxFontSizeMultiplier={MaxFontScale.display}
-            value={editSecs}
-            onChangeText={setEditSecs}
-            keyboardType="number-pad"
-            maxLength={2}
-            selectTextOnFocus
-            placeholder="SS"
-            placeholderTextColor={Colors.textMuted}
-            accessibilityLabel="Pace seconds"
-          />
-          <Text style={ipStyles.paceUnit}>{paceSuffix(paceUnit)}</Text>
+    <View style={ppStyles.container}>
+      <Text style={ppStyles.header}>Target pace</Text>
+
+      {/* Stepper row */}
+      <View style={ppStyles.stepperRow}>
+        <View style={ppStyles.stepperCol}>
           <TouchableOpacity
-            onPress={confirm}
-            style={ipStyles.paceDoneBtn}
+            style={ppStyles.stepperBtn}
+            onPress={() => adjustPace(-PACE_STEP_SECONDS)}
             hitSlop={8}
             accessibilityRole="button"
-            accessibilityLabel="Set pace"
+            accessibilityLabel="Faster pace"
           >
-            <Ionicons name="checkmark" size={18} color={Colors.primary} />
+            <Ionicons name="remove" size={22} color={Colors.textPrimary} />
           </TouchableOpacity>
+          <Text style={ppStyles.stepperHint}>Faster</Text>
         </View>
-      ) : targetPace != null ? (
-        <View style={ipStyles.paceDisplayRow}>
-          <Ionicons name="speedometer-outline" size={14} color={Colors.accent} />
-          <TouchableOpacity onPress={startEdit} activeOpacity={0.7}>
-            <Text style={ipStyles.paceValue}>{formatPace(targetPace, paceUnit)}</Text>
+
+        <TouchableOpacity
+          onPress={openPicker}
+          activeOpacity={0.7}
+          style={ppStyles.valueCol}
+          accessibilityRole="button"
+          accessibilityHint="Tap to set pace precisely"
+        >
+          <Text style={ppStyles.valueText} maxFontSizeMultiplier={MaxFontScale.display}>
+            {min}:{sec.toString().padStart(2, '0')}
+          </Text>
+          <Text style={ppStyles.unitText}>
+            {paceUnit === 'minPerMile' ? 'min / mile' : 'min / km'}
+          </Text>
+        </TouchableOpacity>
+
+        <View style={ppStyles.stepperCol}>
+          <TouchableOpacity
+            style={ppStyles.stepperBtn}
+            onPress={() => adjustPace(PACE_STEP_SECONDS)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Slower pace"
+          >
+            <Ionicons name="add" size={22} color={Colors.textPrimary} />
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => onChange(undefined)} hitSlop={8}>
-            <Ionicons name="close-circle" size={16} color={Colors.textMuted} />
-          </TouchableOpacity>
+          <Text style={ppStyles.stepperHint}>Slower</Text>
         </View>
-      ) : null}
+      </View>
+
+      {/* Variation */}
+      <View style={ppStyles.divider} />
+      <Text style={ppStyles.variationLabel}>Allowed variation</Text>
+      <View style={ppStyles.variationRow}>
+        {VARIATION_PRESETS.map((p) => {
+          const active = paceVariationSeconds === p.seconds;
+          return (
+            <TouchableOpacity
+              key={p.seconds}
+              style={ppStyles.variationChip}
+              onPress={() => { hapticTap(); onChangeVariation(p.seconds); }}
+              activeOpacity={0.7}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: active }}
+            >
+              <View style={[ppStyles.radio, active && ppStyles.radioActive]}>
+                {active && <View style={ppStyles.radioDot} />}
+              </View>
+              <Text style={[ppStyles.variationChipText, active && ppStyles.variationChipTextActive]}>
+                {p.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {/* Target range */}
+      <View style={ppStyles.rangeCard}>
+        <Text style={ppStyles.rangeTitle}>Target range</Text>
+        <Text style={ppStyles.rangeValue} maxFontSizeMultiplier={MaxFontScale.display}>
+          {rangeLow.min}:{rangeLow.sec.toString().padStart(2, '0')} – {rangeHigh.min}:{rangeHigh.sec.toString().padStart(2, '0')} {unitSuffix}
+        </Text>
+      </View>
+
+      {/* Precision picker modal */}
+      <Modal
+        visible={pickerVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPickerVisible(false)}
+      >
+        <View style={ppStyles.backdrop}>
+          <View style={ppStyles.modalCard}>
+            <Text style={ppStyles.modalTitle}>Set pace</Text>
+            <View style={ppStyles.modalInputRow}>
+              <TextInput
+                style={ppStyles.modalInput}
+                value={editMins}
+                onChangeText={(t) => {
+                  setEditMins(t);
+                  if (t.length >= 2) secsRef.current?.focus();
+                }}
+                keyboardType="number-pad"
+                maxLength={2}
+                selectTextOnFocus
+                autoFocus
+                placeholder="M"
+                placeholderTextColor={Colors.textMuted}
+                accessibilityLabel="Minutes"
+                maxFontSizeMultiplier={MaxFontScale.display}
+              />
+              <Text style={ppStyles.modalColon} maxFontSizeMultiplier={MaxFontScale.display}>:</Text>
+              <TextInput
+                ref={secsRef}
+                style={ppStyles.modalInput}
+                value={editSecs}
+                onChangeText={setEditSecs}
+                onSubmitEditing={confirmPicker}
+                keyboardType="number-pad"
+                maxLength={2}
+                selectTextOnFocus
+                placeholder="SS"
+                placeholderTextColor={Colors.textMuted}
+                accessibilityLabel="Seconds"
+                returnKeyType="done"
+                maxFontSizeMultiplier={MaxFontScale.display}
+              />
+              <Text style={ppStyles.modalUnit}>{unitSuffix}</Text>
+            </View>
+            <View style={ppStyles.modalActions}>
+              <TouchableOpacity
+                onPress={() => setPickerVisible(false)}
+                style={ppStyles.modalCancelBtn}
+                activeOpacity={0.7}
+              >
+                <Text style={ppStyles.modalCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={confirmPicker}
+                style={ppStyles.modalSetBtn}
+                activeOpacity={0.8}
+              >
+                <Text style={ppStyles.modalSetText}>Set</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
+
+const ppStyles = StyleSheet.create({
+  container: {
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.lg,
+    padding: Spacing.md,
+  },
+  header: {
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+    textAlign: 'center',
+    marginBottom: Spacing.md,
+  },
+  stepperRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+    gap: Spacing.lg,
+  },
+  stepperCol: {
+    alignItems: 'center',
+    gap: Spacing.xs,
+    paddingTop: Spacing.sm,
+  },
+  stepperBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: Colors.surfaceLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  stepperHint: {
+    fontSize: FontSize.xs - 1,
+    fontWeight: '600',
+    color: Colors.textMuted,
+  },
+  valueCol: {
+    alignItems: 'center',
+    minWidth: 120,
+  },
+  valueText: {
+    fontSize: 44,
+    fontWeight: '800',
+    color: Colors.primary,
+    fontVariant: ['tabular-nums'],
+    letterSpacing: -1,
+  },
+  unitText: {
+    fontSize: FontSize.xs,
+    color: Colors.textMuted,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  divider: {
+    height: 1,
+    backgroundColor: Colors.surfaceLight,
+    marginVertical: Spacing.md,
+  },
+  variationLabel: {
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+    marginBottom: Spacing.sm,
+  },
+  variationRow: {
+    flexDirection: 'row',
+    gap: Spacing.md,
+    marginBottom: Spacing.md,
+  },
+  variationChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs + 2,
+  },
+  radio: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 2,
+    borderColor: Colors.textMuted,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  radioActive: {
+    borderColor: Colors.primary,
+  },
+  radioDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: Colors.primary,
+  },
+  variationChipText: {
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Colors.textMuted,
+  },
+  variationChipTextActive: {
+    color: Colors.textPrimary,
+  },
+  rangeCard: {
+    backgroundColor: Colors.primary + '14',
+    borderRadius: BorderRadius.md,
+    paddingVertical: Spacing.sm + 2,
+    paddingHorizontal: Spacing.md,
+    alignItems: 'center',
+  },
+  rangeTitle: {
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Colors.textSecondary,
+    marginBottom: 4,
+  },
+  rangeValue: {
+    fontSize: FontSize.md,
+    fontWeight: '800',
+    color: Colors.primary,
+    fontVariant: ['tabular-nums'],
+  },
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: Spacing.lg,
+  },
+  modalCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.xl,
+    padding: Spacing.lg,
+    width: '100%',
+    maxWidth: 320,
+  },
+  modalTitle: {
+    fontSize: FontSize.lg,
+    fontWeight: '800',
+    color: Colors.textPrimary,
+    textAlign: 'center',
+    marginBottom: Spacing.lg,
+  },
+  modalInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    marginBottom: Spacing.lg,
+  },
+  modalInput: {
+    backgroundColor: Colors.surfaceLight,
+    color: Colors.textPrimary,
+    fontSize: FontSize.xxl,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+    width: 64,
+    height: 64,
+    borderRadius: BorderRadius.md,
+    textAlign: 'center',
+    padding: 0,
+    borderWidth: 2,
+    borderColor: Colors.surfaceLight,
+  },
+  modalColon: {
+    color: Colors.textSecondary,
+    fontSize: FontSize.xxl,
+    fontWeight: '800',
+  },
+  modalUnit: {
+    fontSize: FontSize.sm,
+    color: Colors.textMuted,
+    fontWeight: '600',
+    marginLeft: Spacing.xs,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
+  },
+  modalCancelBtn: {
+    flex: 1,
+    paddingVertical: Spacing.sm + 4,
+    borderRadius: BorderRadius.md,
+    backgroundColor: Colors.surfaceLight,
+    alignItems: 'center',
+  },
+  modalCancelText: {
+    fontSize: FontSize.md,
+    fontWeight: '700',
+    color: Colors.textSecondary,
+  },
+  modalSetBtn: {
+    flex: 1,
+    paddingVertical: Spacing.sm + 4,
+    borderRadius: BorderRadius.md,
+    backgroundColor: Colors.primary,
+    alignItems: 'center',
+  },
+  modalSetText: {
+    fontSize: FontSize.md,
+    fontWeight: '800',
+    color: Colors.black,
+  },
+});
 
 // ── Workout options (target distance + category) ────────────────────
 
@@ -1636,33 +2740,58 @@ function DistancePicker({ meters, onChange, color, paceUnit }: { meters: number;
 
 const segStyles = StyleSheet.create({
   container: {},
-  sectionLabel: { fontSize: FontSize.xs - 1, fontWeight: '800', color: Colors.textMuted, letterSpacing: 1.2, marginBottom: 2 },
-  typeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginBottom: Spacing.sm },
-  typeChip: { paddingVertical: Spacing.xs, paddingHorizontal: Spacing.sm, borderRadius: BorderRadius.sm, borderWidth: 1.5, borderColor: Colors.surfaceLight, backgroundColor: Colors.surfaceLight },
-  typeChipText: { fontSize: FontSize.xs, fontWeight: '800', letterSpacing: 0.5, color: Colors.textMuted },
-  intensityRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: Spacing.sm },
-  intensityChip: { paddingVertical: 3, paddingHorizontal: 8, borderRadius: BorderRadius.sm, borderWidth: 1.5, borderColor: Colors.surfaceLight, backgroundColor: Colors.surfaceLight },
-  intensityText: { fontSize: FontSize.xs - 1, fontWeight: '700', color: Colors.textMuted },
-  effortNumberRow: { flexDirection: 'row', gap: 3, marginTop: Spacing.sm },
-  effortNumberRowLarge: { flexWrap: 'wrap', gap: Spacing.sm },
-  effortNumBtn: { flex: 1, aspectRatio: 1, maxWidth: 32, borderRadius: BorderRadius.sm, borderWidth: 1.5, borderColor: Colors.surfaceLight, backgroundColor: Colors.surfaceLight, justifyContent: 'center', alignItems: 'center' },
-  effortNumBtnLarge: { flex: 0, aspectRatio: undefined, maxWidth: undefined, minWidth: 48, minHeight: 48, paddingHorizontal: Spacing.xs },
-  effortNumText: { fontSize: FontSize.xs, fontWeight: '600', color: Colors.textMuted },
-  // maxWidth matches 10 effortNumBtns (32 each) plus 9 gaps (3 each) so labels sit under 1 and 10
-  effortScaleRow: { flexDirection: 'row', justifyContent: 'space-between', maxWidth: 10 * 32 + 9 * 3, marginTop: 2 },
-  effortScaleRowLarge: { maxWidth: undefined, marginTop: Spacing.xs },
-  effortScaleText: { fontSize: FontSize.xs - 1, color: Colors.textMuted, fontWeight: '600' },
-  labelRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginTop: Spacing.sm },
-  labelInput: { flex: 1, backgroundColor: Colors.surfaceLight, color: Colors.textPrimary, fontSize: FontSize.sm, paddingVertical: Spacing.xs, paddingHorizontal: Spacing.sm, borderRadius: BorderRadius.sm },
-  addLabelBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: Spacing.xs, paddingVertical: 2 },
-  addLabelText: { fontSize: FontSize.xs - 1, color: Colors.textMuted, fontWeight: '600' },
-  paceSwitchBtn: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginTop: Spacing.md, paddingVertical: Spacing.sm + 2, paddingHorizontal: Spacing.md, borderRadius: BorderRadius.md, borderWidth: 1.5, borderColor: Colors.accent + '55', backgroundColor: Colors.accent + '14' },
-  paceSwitchText: { flex: 1, fontSize: FontSize.sm, fontWeight: '700', color: Colors.accent },
-  intensityHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: Spacing.sm, marginTop: Spacing.md },
-  rpeHint: { fontSize: FontSize.xs - 1, color: Colors.textMuted, fontWeight: '600' },
-  moreToggle: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: Spacing.md, paddingVertical: 2, alignSelf: 'flex-start' },
-  moreToggleText: { fontSize: FontSize.xs, color: Colors.textSecondary, fontWeight: '700' },
-  moreBox: { marginTop: Spacing.sm, padding: Spacing.sm, borderRadius: BorderRadius.md, backgroundColor: Colors.background },
+  sectionLabel: { fontSize: FontSize.xs, fontWeight: '700', color: Colors.textSecondary, letterSpacing: 0.5, marginBottom: Spacing.xs },
+
+  // Type dropdown
+  typeDropdown: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, backgroundColor: Colors.surface, borderRadius: BorderRadius.md, paddingVertical: Spacing.sm + 2, paddingHorizontal: Spacing.md, borderWidth: 1, borderColor: Colors.surfaceLight },
+  typeDot: { width: 10, height: 10, borderRadius: 5 },
+  typeDropdownText: { flex: 1, fontSize: FontSize.md, fontWeight: '700', color: Colors.textPrimary },
+  typeMenu: { marginTop: Spacing.xs, borderRadius: BorderRadius.md, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.surfaceLight, overflow: 'hidden' },
+  typeMenuItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: Spacing.sm, paddingHorizontal: Spacing.md },
+  typeMenuItemActive: { backgroundColor: Colors.primary + '10' },
+  typeMenuText: { fontSize: FontSize.sm, fontWeight: '600', color: Colors.textPrimary },
+
+  // Tabs
+  tabRow: { flexDirection: 'row', backgroundColor: Colors.surface, borderRadius: BorderRadius.md, padding: 3, marginBottom: Spacing.sm },
+  tab: { flex: 1, paddingVertical: Spacing.sm + 2, alignItems: 'center', borderRadius: BorderRadius.sm },
+  tabActive: { backgroundColor: Colors.primary },
+  tabText: { fontSize: FontSize.xs, fontWeight: '700', color: Colors.textMuted },
+  tabTextActive: { color: Colors.background, fontWeight: '800' },
+
+  // Duration card
+  durationCard: { backgroundColor: Colors.surface, borderRadius: BorderRadius.md, padding: Spacing.md },
+  stepperRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.lg },
+  stepperBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: Colors.surfaceLight, justifyContent: 'center', alignItems: 'center' },
+  stepperValue: { alignItems: 'center', minWidth: 100 },
+  stepperBigText: { fontSize: FontSize.xxl, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  stepperSubtext: { fontSize: FontSize.xs, color: Colors.textMuted, marginTop: 2 },
+  presetRow: { flexDirection: 'row', justifyContent: 'center', gap: Spacing.xs, marginTop: Spacing.md },
+  presetChip: { paddingVertical: Spacing.xs, paddingHorizontal: Spacing.sm + 2, borderRadius: BorderRadius.md, backgroundColor: Colors.surfaceLight },
+  presetChipActive: { backgroundColor: Colors.primary + '22' },
+  presetText: { fontSize: FontSize.xs, fontWeight: '700', color: Colors.textMuted },
+  presetTextActive: { color: Colors.primary },
+
+  // Manual card
+  manualCard: { backgroundColor: Colors.surface, borderRadius: BorderRadius.md, padding: Spacing.md },
+  manualText: { fontSize: FontSize.sm, color: Colors.textSecondary, fontStyle: 'italic' },
+
+  // Distance editor
+  distanceCard: { backgroundColor: Colors.surface, borderRadius: BorderRadius.md, padding: Spacing.md },
+  distanceLabel: { fontSize: FontSize.xs, fontWeight: '700', color: Colors.textMuted, marginBottom: Spacing.xs },
+  distanceInput: { backgroundColor: Colors.surfaceLight, color: Colors.textPrimary, fontSize: FontSize.xl, fontWeight: '800', fontVariant: ['tabular-nums'], borderRadius: BorderRadius.sm, textAlign: 'center', padding: 0, borderWidth: 1, borderColor: Colors.surfaceLight },
+
+  // Intensity - none
+  intensityNoneCard: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, backgroundColor: Colors.surface, borderRadius: BorderRadius.md, padding: Spacing.md },
+  intensityNoneTitle: { fontSize: FontSize.md, fontWeight: '700', color: Colors.textPrimary },
+  intensityNoneDesc: { fontSize: FontSize.xs, color: Colors.textMuted, marginTop: 2 },
+
+  // Effort card
+  effortCard: { backgroundColor: Colors.surface, borderRadius: BorderRadius.md, padding: Spacing.md },
+
+  // Audio guidance row
+  audioGuidanceRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, backgroundColor: Colors.surface, borderRadius: BorderRadius.md, padding: Spacing.md, borderWidth: 1, borderColor: Colors.surfaceLight },
+  audioGuidanceTitle: { fontSize: FontSize.md, fontWeight: '700', color: Colors.textPrimary },
+  audioGuidanceSub: { fontSize: FontSize.xs, color: Colors.textMuted, marginTop: 2 },
 });
 
 const sumStyles = StyleSheet.create({
@@ -1678,6 +2807,7 @@ const sumStyles = StyleSheet.create({
   innerText: { flex: 1, fontSize: FontSize.sm, fontWeight: '600', color: Colors.textPrimary },
   pickerBox: { backgroundColor: Colors.surface, borderRadius: BorderRadius.lg, padding: Spacing.md, marginBottom: Spacing.lg },
   pickerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: Spacing.sm },
+  swipeDelete: { width: 72, justifyContent: 'center', alignItems: 'center', backgroundColor: Colors.danger, borderTopRightRadius: BorderRadius.lg, borderBottomRightRadius: BorderRadius.lg },
 });
 
 const targetStyles = StyleSheet.create({
@@ -1711,15 +2841,6 @@ const rgStyles = StyleSheet.create({
 });
 
 
-const ipStyles = StyleSheet.create({
-  paceEditRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginTop: Spacing.xs },
-  paceInput: { backgroundColor: Colors.surfaceLight, color: Colors.textPrimary, fontSize: FontSize.lg, fontWeight: '700', fontVariant: ['tabular-nums'], width: 36, height: 36, borderRadius: BorderRadius.sm, textAlign: 'center', padding: 0, borderWidth: 1, borderColor: Colors.accent },
-  paceColon: { color: Colors.textSecondary, fontSize: FontSize.lg, fontWeight: '700' },
-  paceUnit: { fontSize: FontSize.xs, color: Colors.textMuted, fontWeight: '600' },
-  paceDoneBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: Colors.primary + '22', justifyContent: 'center', alignItems: 'center', marginLeft: 2 },
-  paceDisplayRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginTop: Spacing.xs },
-  paceValue: { fontSize: FontSize.sm, fontWeight: '700', color: Colors.accent, fontVariant: ['tabular-nums'] },
-});
 
 const catStyles = StyleSheet.create({
   container: { marginTop: Spacing.sm, marginBottom: Spacing.md },
@@ -1784,9 +2905,11 @@ const styles = StyleSheet.create({
   label: { fontSize: FontSize.sm, color: Colors.textSecondary, fontWeight: '600', marginBottom: Spacing.xs, textTransform: 'uppercase', letterSpacing: 1 },
   input: { backgroundColor: Colors.surface, color: Colors.textPrimary, fontSize: FontSize.lg, padding: Spacing.md, borderRadius: BorderRadius.md, marginBottom: Spacing.lg, borderWidth: 1, borderColor: Colors.surfaceLight },
   sectionHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.xs, marginTop: Spacing.md, marginBottom: Spacing.sm },
+  sectionHeaderFirst: { marginTop: 0 },
   sectionTitle: { fontSize: FontSize.lg, fontWeight: '700', color: Colors.textPrimary },
   reorderHint: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   reorderHintText: { fontSize: FontSize.xs, color: Colors.textMuted, fontWeight: '600' },
+  swipeableContainer: { borderRadius: BorderRadius.lg, overflow: 'hidden' },
   blockCard: { backgroundColor: Colors.surface, borderRadius: BorderRadius.lg, padding: Spacing.md, borderWidth: 1, borderColor: 'transparent' },
   blockCardOpen: { borderColor: Colors.surfaceLight },
   blockBody: { marginTop: Spacing.md, paddingTop: Spacing.md, borderTopWidth: 1, borderTopColor: Colors.surfaceLight },
@@ -1803,6 +2926,7 @@ const styles = StyleSheet.create({
   totalRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs, justifyContent: 'space-between', alignItems: 'center', marginTop: Spacing.lg, padding: Spacing.md, backgroundColor: Colors.surface, borderRadius: BorderRadius.md },
   totalLabel: { fontSize: FontSize.md, color: Colors.textSecondary, fontWeight: '600' },
   totalValue: { fontSize: FontSize.xl, color: Colors.primary, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  totalSubtitle: { fontSize: FontSize.sm, color: Colors.textMuted, marginTop: Spacing.xs, paddingHorizontal: Spacing.md },
   actions: { marginTop: Spacing.xl, gap: Spacing.md },
   saveBtn: { flexDirection: 'row', backgroundColor: Colors.primary, paddingVertical: Spacing.md, borderRadius: BorderRadius.lg, alignItems: 'center', justifyContent: 'center', gap: Spacing.sm },
   saveBtnText: { color: Colors.black, fontSize: FontSize.lg, fontWeight: '800' },
@@ -1811,6 +2935,4 @@ const styles = StyleSheet.create({
   cancelBtn: { paddingVertical: Spacing.md, alignItems: 'center' },
   cancelBtnText: { color: Colors.textMuted, fontSize: FontSize.md, fontWeight: '600' },
   targetDistHint: { fontSize: FontSize.xs, color: Colors.textMuted, marginBottom: Spacing.sm },
-  toggleGroupBox: { marginTop: Spacing.sm, backgroundColor: Colors.background, borderRadius: BorderRadius.md, padding: Spacing.sm },
-  toggleGroupLabel: { fontSize: FontSize.xs - 1, fontWeight: '800', color: Colors.textMuted, letterSpacing: 1.2, marginBottom: Spacing.xs },
 });

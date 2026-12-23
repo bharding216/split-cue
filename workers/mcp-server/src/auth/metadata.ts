@@ -16,7 +16,7 @@ export function handleProtectedResource(env: Env): Response {
   return Response.json({
     resource: origin,
     authorization_servers: [origin],
-    scopes_supported: ['workouts:read'],
+    scopes_supported: ['workouts:read', 'workouts:write'],
     resource_documentation: 'https://splitcue.app',
     resource_policy_uri: 'https://splitcue.app/privacy',
   }, {
@@ -37,7 +37,7 @@ export function handleOAuthMetadata(env: Env): Response {
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none'],
     client_id_metadata_document_supported: true,
-    scopes_supported: ['workouts:read'],
+    scopes_supported: ['workouts:read', 'workouts:write'],
     authorization_response_iss_parameter_supported: true,
   }, {
     headers: { 'Cache-Control': 'public, max-age=3600' },

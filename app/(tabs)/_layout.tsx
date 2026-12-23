@@ -1,7 +1,7 @@
 import { Tabs } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { Colors } from '../../src/constants/theme';
-import { FeedbackHeaderButton } from '../../src/components/FeedbackHeaderButton';
 
 export default function TabLayout() {
   return (
@@ -30,10 +30,9 @@ export default function TabLayout() {
         name="index"
         options={{
           title: 'Run',
-          headerRight: () => <FeedbackHeaderButton screen="home" />,
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons
-              name={focused ? 'play-circle' : 'play-circle-outline'}
+          tabBarIcon: ({ color }) => (
+            <MaterialCommunityIcons
+              name="run"
               size={22}
               color={color}
             />
@@ -43,11 +42,24 @@ export default function TabLayout() {
       <Tabs.Screen
         name="training"
         options={{
-          title: 'Calendar',
+          title: 'Workouts',
           headerShown: false,
+          tabBarIcon: ({ color }) => (
+            <MaterialCommunityIcons
+              name="clipboard-list-outline"
+              size={22}
+              color={color}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="activity"
+        options={{
+          title: 'Activity',
           tabBarIcon: ({ color, focused }) => (
             <Ionicons
-              name={focused ? 'calendar' : 'calendar-outline'}
+              name={focused ? 'bar-chart' : 'bar-chart-outline'}
               size={22}
               color={color}
             />
@@ -68,6 +80,9 @@ export default function TabLayout() {
           ),
         }}
       />
+      {/* Hidden — merged into Activity tab */}
+      <Tabs.Screen name="history" options={{ href: null }} />
+      <Tabs.Screen name="stats" options={{ href: null }} />
     </Tabs>
   );
 }

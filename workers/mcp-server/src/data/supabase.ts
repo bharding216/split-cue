@@ -103,6 +103,7 @@ export interface WorkoutDefinitionData {
   blocks: WorkoutBlockData[];
   targetDistanceMeters?: number;
   category?: string;
+  /** Where this workout came from: 'chatgpt', 'ai_voice', 'imported', etc. */
   origin?: string;
   createdAt: number;
   updatedAt: number;
@@ -316,6 +317,27 @@ export async function findConnectionByRefresh(
   return rows[0] ?? null;
 }
 
+/** Update last_used_at on the user's active connection (fire-and-forget after MCP tool execution). */
+export async function touchConnectionUsage(
+  env: Env,
+  userId: string,
+): Promise<void> {
+  const url = `${env.SUPABASE_URL}/rest/v1/mcp_connections?user_id=eq.${userId}&revoked_at=is.null`;
+  const res = await fetch(url, {
+    method: 'PATCH',
+    headers: {
+      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ last_used_at: new Date().toISOString() }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Failed to touch connection usage: ${text}`);
+  }
+}
+
 /** Revoke a connection. */
 export async function revokeConnection(
   env: Env,
@@ -376,6 +398,34 @@ export async function verifyOtp(
   return { user: { id, email: userEmail } };
 }
 
+/** Insert a new workout definition for a user. */
+export async function insertWorkout(
+  env: Env,
+  userId: string,
+  workout: WorkoutDefinitionData,
+): Promise<void> {
+  const url = `${env.SUPABASE_URL}/rest/v1/cloud_workouts`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+      'Content-Type': 'application/json',
+      Prefer: 'resolution=merge-duplicates',
+    },
+    body: JSON.stringify({
+      user_id: userId,
+      workout_id: workout.id,
+      data: workout,
+      updated_at: new Date(workout.updatedAt).toISOString(),
+    }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Failed to insert workout: ${text}`);
+  }
+}
+
 /** Send an OTP to an email address. */
 export async function sendOtp(env: Env, email: string): Promise<boolean> {
   const url = `${env.SUPABASE_URL}/auth/v1/otp`;
@@ -388,4 +438,29 @@ export async function sendOtp(env: Env, email: string): Promise<boolean> {
     body: JSON.stringify({ email }),
   });
   return res.ok;
+}
+
+/**
+ * Sign in with email + password. Used only for the OpenAI reviewer
+ * account which cannot use email OTP during plugin review.
+ */
+export async function signInWithPassword(
+  env: Env,
+  email: string,
+  password: string,
+): Promise<{ user: { id: string; email: string } } | null> {
+  const url = `${env.SUPABASE_URL}/auth/v1/token?grant_type=password`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ email, password }),
+  });
+  if (!res.ok) return null;
+  const data = await res.json() as Record<string, unknown>;
+  const user = data.user as Record<string, unknown> | undefined;
+  if (!user?.id) return null;
+  return { user: { id: user.id as string, email: (user.email as string) ?? email } };
 }

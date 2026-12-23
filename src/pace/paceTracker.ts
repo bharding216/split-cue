@@ -109,6 +109,38 @@ export function advanceOdometer(
   };
 }
 
+/** Same as `advanceOdometer` but returns the speed-integration and position-check components separately. */
+export function advanceOdometerDetailed(
+  odo: Odometer,
+  sample: GpsSample,
+): {
+  odometer: Odometer;
+  meters: number;
+  /** Distance from speed integration or Haversine fallback. */
+  speedMeters: number;
+  /** Extra distance added by the position-check backstop. */
+  checkExtra: number;
+  /** Whether speed integration (not Haversine fallback) was used for this sample. */
+  usedSpeed: boolean;
+} {
+  const step = advanceFix(odo, sample);
+  const { check, extra } = advancePositionCheck(odo.check, sample, step.meters);
+  const usedSpeed =
+    step.speedReported &&
+    odo.prev != null &&
+    sample.timestamp - odo.prev.timestamp > 0 &&
+    sample.timestamp - odo.prev.timestamp <= MAX_SPEED_GAP_MS &&
+    hasSpeed(odo.prev) &&
+    hasSpeed(sample);
+  return {
+    odometer: { prev: sample, anchor: step.anchor, speedReported: step.speedReported, check },
+    meters: step.meters + extra,
+    speedMeters: step.meters,
+    checkExtra: extra,
+    usedSpeed,
+  };
+}
+
 function advanceFix(
   odo: Odometer,
   sample: GpsSample,
