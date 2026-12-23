@@ -16,6 +16,7 @@
  *   /llms.txt                                 → LLM-readable summary
  *   /delete-account                            → account deletion info (Google Play requirement)
  *   /help/heart-rate-monitors                 → heart rate monitor setup help (linked from the app)
+ *   /chatgpt                                  → ChatGPT MCP setup guide (linked from the app)
  *   /w/<code>                                 → proxy to Supabase share Edge Function
  *   POST /w/<code>/e?t=store_click&p=<os>     → landing page store tap beacon
  *   /.well-known/apple-app-site-association   → iOS Universal Links config
@@ -36,6 +37,7 @@ import { paceCalculatorPage } from './pages/pace-calculator';
 import { beginnerRunWalkPage } from './pages/beginner-run-walk';
 import { audioVsWatchesPage } from './pages/audio-vs-watches';
 import { deleteAccountPage } from './pages/delete-account';
+import { chatGptPage } from './pages/chatgpt';
 import { fetchConfirmedHrDevices, helpHeartRatePage } from './pages/help-heart-rate';
 import { robotsTxt, sitemapXml, llmsTxt } from './static';
 
@@ -164,6 +166,7 @@ const PAGE_ROUTES: Record<string, () => string> = {
   '/compare/pacecue-vs-runna': compareRunnaPage,
   '/tools/pace-calculator': paceCalculatorPage,
   '/delete-account': deleteAccountPage,
+  '/chatgpt': chatGptPage,
 };
 
 // ── Worker ───────────────────────────────────────────────────────────

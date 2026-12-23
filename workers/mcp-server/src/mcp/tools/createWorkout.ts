@@ -83,9 +83,7 @@ function sanitizeBlocks(blocks: BlockInput[]): WorkoutBlockData[] {
   });
 }
 
-export function registerCreateWorkout(server: McpServer, env: Env, userId: string, scopes: string[]): void {
-  if (!scopes.includes('workouts:write')) return;
-
+export function registerCreateWorkout(server: McpServer, env: Env, userId: string, _scopes: string[]): void {
   server.tool(
     'create_workout',
     'Create a new structured workout in the user\'s SplitCue library. The workout will sync to their app automatically. Use this to build interval workouts, tempo runs, easy runs, or any structured session. The workout appears in the user\'s workout list ready to run.',
@@ -99,6 +97,7 @@ export function registerCreateWorkout(server: McpServer, env: Env, userId: strin
         'Total workout auto-finish distance in meters. Only for race-distance workouts (e.g. 5000 for 5K).',
       ),
     },
+    { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     async ({ name, category, blocks, targetDistanceMeters }) => {
       try {
         const now = Date.now();
