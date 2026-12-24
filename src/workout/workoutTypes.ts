@@ -192,6 +192,8 @@ export interface FlatInterval {
   effort?: number;
   targetPace?: number;
   targetHeartRate?: number;
+  hrTargetMode?: 'below' | 'range' | 'zone';
+  hrTargetMax?: number;
   index: number;
   blockName?: string;
   blockNumber: number;
@@ -697,6 +699,8 @@ function flattenBlockTree(
         effort: seg.effort ?? (seg.intensity ? intensityToEffort(seg.intensity) : undefined),
         targetPace: seg.targetPace,
         targetHeartRate: seg.targetHeartRate,
+        hrTargetMode: seg.hrTargetMode,
+        hrTargetMax: seg.hrTargetMax,
         index: idx++,
         blockName: undefined,
         blockNumber: blockNum,
@@ -730,6 +734,8 @@ function flattenBlockTree(
               effort: seg.effort ?? (seg.intensity ? intensityToEffort(seg.intensity) : undefined),
               targetPace: seg.targetPace,
               targetHeartRate: seg.targetHeartRate,
+              hrTargetMode: seg.hrTargetMode,
+              hrTargetMax: seg.hrTargetMax,
               index: idx++,
               blockName: rg.name,
               blockNumber: blockNum,

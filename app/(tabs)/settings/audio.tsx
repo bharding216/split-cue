@@ -794,9 +794,31 @@ export default function AudioSettingsScreen() {
         </>
       )}
 
-      {/* Target Alerts — planned for a future build. Settings fields
-         (paceAlertEnabled, hrAlertEnabled) are retained in the data model
-         so they're ready when the engine is implemented. */}
+      {/* ── Target Alerts ── */}
+      <Text style={styles.sectionTitle}>TARGET ALERTS</Text>
+      <CollapsibleSection
+        title="Heart rate alerts"
+        icon="heart-outline"
+        summary={settings.hrAlertEnabled ? 'On' : 'Off'}
+      >
+        <View style={[styles.nestedToggle, { marginTop: 0 }]}>
+          <View style={{ flex: 1, marginRight: Spacing.md }}>
+            <Text style={styles.nestedToggleLabel}>Heart rate alerts</Text>
+            <Text style={styles.nestedToggleHint}>
+              Get notified when you exceed your heart rate target and when you're back within it.
+            </Text>
+          </View>
+          <Switch
+            value={settings.hrAlertEnabled}
+            onValueChange={(v) => {
+              hapticTap();
+              update({ hrAlertEnabled: v });
+            }}
+            trackColor={{ false: Colors.surfaceLight, true: Colors.primaryDim }}
+            thumbColor={Colors.white}
+          />
+        </View>
+      </CollapsibleSection>
     </ScrollView>
   );
 }

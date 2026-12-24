@@ -48,6 +48,7 @@ import {
 } from '../workout/workoutEngine';
 import {
   playCue,
+  playHrAlertCue,
   configureAudio,
   speak,
   speakCuePhrases,
@@ -65,6 +66,9 @@ import {
   timeSplitCue,
   paceCue,
   heartRateCue,
+  hrAboveTargetCue,
+  hrStillAboveTargetCue,
+  hrBackInTargetCue,
   GPS_OFF_CUE_TEXT,
   WORKOUT_COMPLETE_CONTINUE_TEXT,
   RIDE_COMPLETE_CONTINUE_TEXT,
@@ -73,6 +77,13 @@ import {
 } from '../audio/cuePhrases';
 import { cueDistanceMeters, nextCueMark, distanceProgressCuesNeedGps } from '../audio/cueSchedule';
 import { usePaceTracker, type PaceTrackerResult } from './usePaceTracker';
+import {
+  createHrAlertState,
+  evaluateHrAlert,
+  resolveHrCeiling,
+  type HrAlertState,
+} from '../heartRate/heartRateAlertEngine';
+import { resolveSegmentAudio } from '../audio/segmentAudioResolver';
 import { useHeartRate } from './useHeartRate';
 import {
   downsampleHeartRate,
@@ -367,6 +378,8 @@ export function useWorkoutRunner(
   const lastDistanceCalloutMark = useRef(0);
   /** Last announced step for total-time callouts (seconds). */
   const lastTimeCalloutMark = useRef(0);
+  /** Heart rate alert engine state. */
+  const hrAlertStateRef = useRef<HrAlertState>(createHrAlertState());
   /** Running time in the current interval, excluding pauses. Used when the interval has no duration. */
   const intervalElapsedMsRef = useRef(resumeFrom?.intervalElapsedMs ?? 0);
   const lastRunningTickAtRef = useRef(0);
@@ -972,8 +985,36 @@ export function useWorkoutRunner(
             }
           }
 
-          // Heart-rate announcements (workout-level elapsed time, not interval time)
-          if (settingsNow.hrMode === 'announce') {
+          // Heart-rate threshold alerts (evaluated before periodic announcements
+          // so an alert suppresses the redundant periodic cue on the same tick)
+          let hrAlertFired = false;
+          {
+            const hrBpm = heartRateRef.current.currentBpm;
+            const segAudio = resolveSegmentAudio(settingsNow, ci.audioOverrides);
+            const ceiling = resolveHrCeiling(ci.targetHeartRate, ci.hrTargetMode, ci.hrTargetMax);
+            const { state: nextAlertState, event } = evaluateHrAlert(
+              hrAlertStateRef.current,
+              {
+                bpm: hrBpm,
+                ceilingBpm: ceiling,
+                enabled: segAudio.hrAlertEnabled && settingsNow.audioCueMode !== 'silent',
+                timestamp: nowMs,
+              },
+            );
+            hrAlertStateRef.current = nextAlertState;
+            if (event) {
+              hrAlertFired = true;
+              const alertPhrase =
+                event.type === 'above_target' ? hrAboveTargetCue(event.bpm)
+                : event.type === 'still_above_target' ? hrStillAboveTargetCue(event.bpm)
+                : hrBackInTargetCue(event.bpm);
+              playHrAlertCue(alertPhrase, settingsNow.audioCueMode);
+            }
+          }
+
+          // Heart-rate announcements (workout-level elapsed time, not interval time).
+          // Suppressed on the same tick as a threshold alert to avoid redundant speech.
+          if (!hrAlertFired && settingsNow.hrMode === 'announce') {
             const hrBpm = heartRateRef.current.currentBpm;
             if (hrBpm != null) {
               const workoutSec = Math.floor(workoutElapsedAt(nowMs) / 1000);
@@ -1247,6 +1288,7 @@ export function useWorkoutRunner(
     }
     lastHrAnnounceMark.current = 0;
     lastDistanceCalloutMark.current = 0;
+    hrAlertStateRef.current = createHrAlertState(Date.now());
     heartRateRef.current.reset();
     if (settingsRef.current.hrMode !== 'off') heartRateRef.current.start().then(() => {
       if (heartRateRef.current.getDeviceName() == null) return;

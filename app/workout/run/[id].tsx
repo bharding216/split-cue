@@ -46,7 +46,7 @@ import { suggestNextRun, suggestNextPlannedRun, getLastWorkoutForRepeat } from '
 import { NextRunSuggestionCard, type SuggestionStatus } from '../../../src/components/NextRunSuggestionCard';
 import { addWorkoutToCalendar } from '../../../src/ai/planService';
 import { useAuth } from '../../../src/contexts/AuthContext';
-import type { PaceCueFrequency } from '../../../src/pace/paceTypes';
+import type { PaceCueFrequency, HrAnnouncementFrequency } from '../../../src/pace/paceTypes';
 import { paceCuesEnabled, distanceProgressCuesNeedGps, cueDistanceLabel } from '../../../src/audio/cueSchedule';
 import {
   CueBasisToggle,
@@ -1481,6 +1481,12 @@ const AUDIO_MODES: {
 
 const WARNING_OPTIONS = [3, 5, 10, 15, 30];
 
+const HR_ANNOUNCE_OPTIONS: { value: HrAnnouncementFrequency; label: string }[] = [
+  { value: 60, label: '1 min' },
+  { value: 120, label: '2 min' },
+  { value: 300, label: '5 min' },
+];
+
 const PACE_CUE_OPTIONS: { value: PaceCueFrequency; label: string }[] = [
   { value: 0, label: 'Off' },
   { value: 15, label: '15s' },
@@ -1886,6 +1892,82 @@ function MidRunSettingsSheet({
               )}
             </CollapsibleSection>}
 
+            {/* ── Heart rate ── */}
+            <CollapsibleSection
+              title="Heart rate"
+              icon="heart-outline"
+              summary={
+                settings.hrMode === 'off'
+                  ? 'Off'
+                  : [
+                      settings.hrAnnounceEnabled ? 'Announcements' : null,
+                      settings.hrAlertEnabled ? 'Alerts' : null,
+                    ].filter(Boolean).join(' · ') || 'Recording'
+              }
+            >
+              <View style={sheetStyles.toggleRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={sheetStyles.toggleLabel}>Periodic announcements</Text>
+                  <Text style={sheetStyles.toggleHint}>
+                    Hear your current heart rate at regular intervals.
+                  </Text>
+                </View>
+                <Switch
+                  value={settings.hrAnnounceEnabled}
+                  onValueChange={(v) => {
+                    hapticTap();
+                    onUpdate({ hrAnnounceEnabled: v });
+                  }}
+                  trackColor={{ false: Colors.surfaceLight, true: Colors.primaryDim }}
+                  thumbColor={Colors.white}
+                />
+              </View>
+              {settings.hrAnnounceEnabled && (
+                <View style={sheetStyles.chipRow}>
+                  {HR_ANNOUNCE_OPTIONS.map((opt) => (
+                    <TouchableOpacity
+                      key={opt.value}
+                      style={[
+                        sheetStyles.chip,
+                        settings.hrAnnouncementFrequency === opt.value && sheetStyles.chipActive,
+                      ]}
+                      onPress={() => {
+                        hapticTap();
+                        onUpdate({ hrAnnouncementFrequency: opt.value });
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      <Text
+                        style={[
+                          sheetStyles.chipLabel,
+                          settings.hrAnnouncementFrequency === opt.value && sheetStyles.chipLabelActive,
+                        ]}
+                      >
+                        {opt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
+              <View style={sheetStyles.toggleRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={sheetStyles.toggleLabel}>Threshold alerts</Text>
+                  <Text style={sheetStyles.toggleHint}>
+                    Get notified when you exceed your heart rate target and when you're back within it.
+                  </Text>
+                </View>
+                <Switch
+                  value={settings.hrAlertEnabled}
+                  onValueChange={(v) => {
+                    hapticTap();
+                    onUpdate({ hrAlertEnabled: v });
+                  }}
+                  trackColor={{ false: Colors.surfaceLight, true: Colors.primaryDim }}
+                  thumbColor={Colors.white}
+                />
+              </View>
+            </CollapsibleSection>
+
             {/* ── Display ── */}
             <CollapsibleSection
               title="Display"
@@ -2011,6 +2093,11 @@ const sheetStyles = StyleSheet.create({
     color: Colors.textPrimary,
     flex: 1,
     marginRight: Spacing.md,
+  },
+  toggleHint: {
+    fontSize: FontSize.xs,
+    color: Colors.textMuted,
+    marginTop: 2,
   },
 });
 

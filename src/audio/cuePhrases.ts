@@ -462,6 +462,26 @@ function hrBpmClip(bpm: number): Clip {
   return { text: String(bpm), previousText: 'Heart rate:', nextText: 'beats per minute.' };
 }
 
+// ── Heart rate alert phrases ─────────────────────────────────────────
+
+/** Initial above-target warning: "Above target heart rate. 152 beats per minute." */
+export function hrAboveTargetCue(bpm: number): CuePhrase {
+  const text = `Above target heart rate. ${bpm} beats per minute.`;
+  return { clips: ['Above target heart rate.', hrBpmClip(bpm), 'beats per minute.'], text };
+}
+
+/** Continued above-target reminder: "Still above target. 153 beats per minute." */
+export function hrStillAboveTargetCue(bpm: number): CuePhrase {
+  const text = `Still above target. ${bpm} beats per minute.`;
+  return { clips: ['Still above target.', hrBpmClip(bpm), 'beats per minute.'], text };
+}
+
+/** Recovery announcement: "Back within target. 142 beats per minute." */
+export function hrBackInTargetCue(bpm: number): CuePhrase {
+  const text = `Back within target. ${bpm} beats per minute.`;
+  return { clips: ['Back within target.', hrBpmClip(bpm), 'beats per minute.'], text };
+}
+
 /** Standalone heart-rate announcement (periodic during run). */
 export function heartRateCue(bpm: number, format: HrAnnouncementFormat = 'long'): CuePhrase {
   if (format === 'short') {
@@ -541,6 +561,7 @@ export function globalPackClips(unit: PaceUnit): Clip[] {
   }
 
   clips.push('Heart rate:', 'beats per minute.');
+  clips.push('Above target heart rate.', 'Still above target.', 'Back within target.');
   for (let bpm = 40; bpm <= 220; bpm++) {
     clips.push(hrBpmClip(bpm));
   }
@@ -611,6 +632,14 @@ export function enumerateWorkoutClips(workout: WorkoutDefinition, settings: AppS
   if (settings.hrMode === 'announce') {
     for (let bpm = 40; bpm <= 220; bpm++) {
       add(heartRateCue(bpm, settings.hrAnnouncementFormat));
+    }
+  }
+
+  if (settings.hrAlertEnabled) {
+    for (let bpm = 40; bpm <= 220; bpm++) {
+      add(hrAboveTargetCue(bpm));
+      add(hrStillAboveTargetCue(bpm));
+      add(hrBackInTargetCue(bpm));
     }
   }
 

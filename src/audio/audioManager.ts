@@ -486,3 +486,32 @@ export async function playCue(
   // fires (e.g. countdown).
   scheduleRestore(willSpeak || (mode === 'beeps' && cue === 'warning') ? 2000 : 500);
 }
+
+/**
+ * Play a heart rate threshold alert with appropriate beep and voice.
+ * Uses 'transition' priority so alerts interrupt routine cues (progress,
+ * pace, periodic HR) but can be interrupted by interval transitions.
+ */
+export async function playHrAlertCue(
+  phrase: CuePhrase,
+  mode: AudioCueMode,
+): Promise<void> {
+  if (mode === 'silent') return;
+
+  await activateInterruption();
+
+  if (mode === 'beeps' || mode === 'both') {
+    await playBeep('warning');
+  }
+
+  if (mode === 'voice' || mode === 'both') {
+    const delay = mode === 'both' ? 300 : 0;
+    if (delay > 0) {
+      setTimeout(() => say(phrase.clips, phrase.text, 'transition'), delay);
+    } else {
+      say(phrase.clips, phrase.text, 'transition');
+    }
+  }
+
+  scheduleRestore(mode === 'voice' || mode === 'both' ? 2000 : 500);
+}

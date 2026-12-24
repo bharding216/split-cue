@@ -79,6 +79,7 @@ export default function IndoorBikeScreen() {
   const [config, setConfig] = useState<IndoorBikeConfig>({ duration: 'open' });
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [loaded, setLoaded] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [customDurationText, setCustomDurationText] = useState('');
   const [customHrText, setCustomHrText] = useState('');
   const [hrSelection, setHrSelection] = useState<HrTargetSelection>(undefined);
@@ -86,33 +87,47 @@ export default function IndoorBikeScreen() {
   const hrInputRef = useRef<TextInput>(null);
 
   useEffect(() => {
-    Promise.all([loadIndoorBikeConfig(), loadSettings()]).then(([c, s]) => {
-      setConfig(c);
-      // Resolve effective cycling settings for the audio summary
-      setSettings(resolveCyclingSettings(s, c));
-      // Restore custom UI state from persisted config
-      if (c.duration === 'custom' && c.customMinutes) {
-        setCustomDurationText(String(c.customMinutes));
-      }
-      if (c.targetHeartRate != null) {
-        // Check if the target matches a preset
-        const isPreset = HR_TARGET_OPTIONS.some(
-          (o) => typeof o.value === 'number' && o.value === c.targetHeartRate,
-        );
-        if (isPreset) {
-          setHrSelection(c.targetHeartRate);
-        } else {
-          setHrSelection('custom');
-          setCustomHrText(String(c.targetHeartRate));
+    Promise.all([loadIndoorBikeConfig(), loadSettings()])
+      .then(([c, s]) => {
+        setConfig(c);
+        // Resolve effective cycling settings for the audio summary
+        setSettings(resolveCyclingSettings(s, c));
+        // Restore custom UI state from persisted config
+        if (c.duration === 'custom' && c.customMinutes) {
+          setCustomDurationText(String(c.customMinutes));
         }
-      }
-      setLoaded(true);
-    });
+        if (c.targetHeartRate != null) {
+          // Check if the target matches a preset
+          const isPreset = HR_TARGET_OPTIONS.some(
+            (o) => typeof o.value === 'number' && o.value === c.targetHeartRate,
+          );
+          if (isPreset) {
+            setHrSelection(c.targetHeartRate);
+          } else {
+            setHrSelection('custom');
+            setCustomHrText(String(c.targetHeartRate));
+          }
+        }
+      })
+      .catch(() => {
+        // Defaults are already set via useState — just allow the user to proceed
+      })
+      .finally(() => setLoaded(true));
   }, []);
 
   const handleDuration = useCallback((value: IndoorBikeDuration) => {
     hapticTap();
-    setConfig((prev) => ({ ...prev, duration: value }));
+    setConfig((prev) => {
+      if (value === 'custom') {
+        // Sync the visible text with any previously stored custom value
+        setCustomDurationText(
+          prev.customMinutes != null && prev.customMinutes > 0
+            ? String(prev.customMinutes)
+            : '',
+        );
+      }
+      return { ...prev, duration: value };
+    });
     if (value === 'custom') {
       setTimeout(() => durationInputRef.current?.focus(), 100);
     }
@@ -138,7 +153,10 @@ export default function IndoorBikeScreen() {
       // but only if it was valid — otherwise leave undefined so validation fires.
       setConfig((prev) => {
         const restored = prev.customHeartRate;
-        return { ...prev, targetHeartRate: (restored != null && restored >= 60 && restored <= 220) ? restored : undefined };
+        const isValid = restored != null && restored >= 60 && restored <= 220;
+        // Sync the visible text with the restored value
+        setCustomHrText(isValid ? String(restored) : '');
+        return { ...prev, targetHeartRate: isValid ? restored : undefined };
       });
       setTimeout(() => hrInputRef.current?.focus(), 100);
     } else if (value === undefined) {
@@ -168,6 +186,8 @@ export default function IndoorBikeScreen() {
     [config, hrSelection],
   );
 
+  const canStart = loaded && validation.valid && !starting;
+
   /** Summary of which audio cues will be active during the ride. */
   const audioSummary = useMemo(() => {
     const parts: string[] = [];
@@ -183,21 +203,27 @@ export default function IndoorBikeScreen() {
   }, [settings.audioCueMode, settings.timeCalloutEnabled, settings.timeCalloutStep, settings.hrMode]);
 
   const handleStart = useCallback(async () => {
-    if (!validation.valid) return;
-    hapticTap();
-    await saveIndoorBikeConfig(config);
+    if (!canStart) return;
+    setStarting(true);
+    try {
+      hapticTap();
+      await saveIndoorBikeConfig(config);
 
-    const draft = indoorBikeWorkout(config);
-    setTempWorkout(draft, { source: 'quick_start' });
+      const draft = indoorBikeWorkout(config);
+      setTempWorkout(draft, { source: 'quick_start' });
 
-    track('indoor_bike_started', {
-      duration: config.duration,
-      hr_record_enabled: settings.hrRecordEnabled,
-      hr_target: config.targetHeartRate ?? null,
-    });
+      track('indoor_bike_started', {
+        duration: config.duration,
+        hr_record_enabled: settings.hrRecordEnabled,
+        hr_target: config.targetHeartRate ?? null,
+      });
 
-    router.push(`/workout/run/${draft.id}?autoStart=1` as any);
-  }, [config, settings, router]);
+      router.push(`/workout/run/${draft.id}?autoStart=1` as any);
+    } catch {
+      // Allow retry on failure
+      setStarting(false);
+    }
+  }, [canStart, config, settings, router]);
 
   return (
     <>
@@ -277,7 +303,9 @@ export default function IndoorBikeScreen() {
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Heart rate ceiling</Text>
             <Text style={styles.sectionHint}>
-              Optional. Recorded in your workout summary and splits.
+              {settings.hrAlertEnabled && settings.audioCueMode !== 'silent'
+                ? 'Get an alert when your heart rate stays above this limit.'
+                : 'Recorded in your workout summary and splits.'}
             </Text>
             <View style={styles.chipRow}>
               {HR_TARGET_OPTIONS.map((opt) => {
@@ -356,15 +384,15 @@ export default function IndoorBikeScreen() {
         {/* Start button */}
         <View style={styles.footer}>
           <TouchableOpacity
-            style={[styles.startBtn, !validation.valid && styles.startBtnDisabled]}
+            style={[styles.startBtn, !canStart && styles.startBtnDisabled]}
             onPress={handleStart}
-            activeOpacity={validation.valid ? 0.8 : 1}
-            disabled={!validation.valid}
+            activeOpacity={canStart ? 0.8 : 1}
+            disabled={!canStart}
             accessibilityRole="button"
             accessibilityLabel="Start ride"
           >
-            <Ionicons name="play" size={20} color={validation.valid ? Colors.black : Colors.textMuted} />
-            <Text style={[styles.startBtnText, !validation.valid && styles.startBtnTextDisabled]}>
+            <Ionicons name="play" size={20} color={canStart ? Colors.black : Colors.textMuted} />
+            <Text style={[styles.startBtnText, !canStart && styles.startBtnTextDisabled]}>
               Start ride
             </Text>
           </TouchableOpacity>

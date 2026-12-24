@@ -4,6 +4,7 @@ import {
   resolveIndoorBikeDuration,
   validateIndoorBikeConfig,
   resolveCyclingSettings,
+  indoorBikeWorkout,
   type IndoorBikeConfig,
 } from './indoorBikeHelpers';
 
@@ -237,4 +238,70 @@ test('config screen and execution screen use same resolver', () => {
   const fromConfig = resolveCyclingSettings(global, bike);
   const fromExec = resolveCyclingSettings(global, bike);
   assert.deepEqual(fromConfig, fromExec);
+});
+
+// ── indoorBikeWorkout factory ────────────────────────────────────────
+
+test('35-minute custom ride has a 2100-second timed segment', () => {
+  const w = indoorBikeWorkout({ duration: 'custom', customMinutes: 35 });
+  assert.equal(w.blocks.length, 1);
+  const seg = w.blocks[0];
+  assert.equal(seg.blockType, 'segment');
+  if (seg.blockType !== 'segment') throw new Error('expected segment');
+  assert.equal(seg.target.type, 'time');
+  if (seg.target.type !== 'time') throw new Error('expected time target');
+  assert.equal(seg.target.durationSeconds, 2100);
+  assert.equal(w.name, '35 min ride');
+});
+
+test('custom 145 bpm target appears on the segment', () => {
+  const w = indoorBikeWorkout({
+    duration: 'open',
+    targetHeartRate: 145,
+    customHeartRate: 145,
+  });
+  const seg = w.blocks[0];
+  assert.equal(seg.blockType, 'segment');
+  if (seg.blockType !== 'segment') throw new Error('expected segment');
+  assert.equal(seg.targetHeartRate, 145);
+});
+
+test('selecting None clears target despite remembered customHeartRate', () => {
+  const w = indoorBikeWorkout({
+    duration: 'open',
+    targetHeartRate: undefined,
+    customHeartRate: 145,
+  });
+  const seg = w.blocks[0];
+  assert.equal(seg.blockType, 'segment');
+  if (seg.blockType !== 'segment') throw new Error('expected segment');
+  assert.equal(seg.targetHeartRate, undefined);
+});
+
+test('factory output has indoor_cycling activityType', () => {
+  const w = indoorBikeWorkout({ duration: 'open' });
+  assert.equal(w.activityType, 'indoor_cycling');
+});
+
+test('open-ended ride uses a manual target', () => {
+  const w = indoorBikeWorkout({ duration: 'open' });
+  const seg = w.blocks[0];
+  if (seg.blockType !== 'segment') throw new Error('expected segment');
+  assert.equal(seg.target.type, 'manual');
+  assert.equal(w.name, 'Indoor bike');
+});
+
+test('preset 30-minute ride has correct duration', () => {
+  const w = indoorBikeWorkout({ duration: 30 });
+  const seg = w.blocks[0];
+  if (seg.blockType !== 'segment') throw new Error('expected segment');
+  assert.equal(seg.target.type, 'time');
+  if (seg.target.type !== 'time') throw new Error('expected time target');
+  assert.equal(seg.target.durationSeconds, 1800);
+});
+
+test('factory generates unique ids', () => {
+  const a = indoorBikeWorkout({ duration: 'open' });
+  const b = indoorBikeWorkout({ duration: 'open' });
+  assert.notEqual(a.id, b.id);
 });

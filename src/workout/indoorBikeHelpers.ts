@@ -5,7 +5,8 @@
  * no side effects and no native module imports.
  */
 
-import type { AppSettings } from './workoutTypes';
+import type { AppSettings, WorkoutDefinition, Segment, SegmentTarget, SegmentType, Intensity, WorkoutBlock } from './workoutTypes';
+import { generateId } from './workoutTypes';
 
 // ── Types (re-exported from quickStartDefaults) ──────────────────────
 
@@ -103,4 +104,57 @@ export function resolveCyclingSettings(
 ): AppSettings {
   if (!bikeConfig.audioSettings) return globalSettings;
   return { ...globalSettings, ...bikeConfig.audioSettings };
+}
+
+// ── Workout factory ──────────────────────────────────────────────────
+
+function bikeSeg(
+  segmentType: SegmentType,
+  target: SegmentTarget,
+  opts?: { label?: string; intensity?: Intensity; targetHeartRate?: number },
+): Segment {
+  return {
+    id: generateId(),
+    blockType: 'segment',
+    segmentType,
+    target,
+    label: opts?.label,
+    intensity: opts?.intensity,
+    ...(opts?.targetHeartRate != null ? { targetHeartRate: opts.targetHeartRate } : {}),
+  };
+}
+
+function timeTarget(seconds: number): SegmentTarget {
+  return { type: 'time', durationSeconds: seconds };
+}
+
+export const DEFAULT_INDOOR_BIKE_CONFIG: IndoorBikeConfig = {
+  duration: 'open',
+};
+
+/** Build a WorkoutDefinition for an indoor cycling session. */
+export function indoorBikeWorkout(config: IndoorBikeConfig = DEFAULT_INDOOR_BIKE_CONFIG): WorkoutDefinition {
+  const now = Date.now();
+  const durationMinutes = resolveIndoorBikeDuration(config);
+
+  // targetHeartRate is the sole authority. customHeartRate only
+  // remembers the UI text field and is never used by the factory.
+  const segOpts: { label: string; intensity: Intensity; targetHeartRate?: number } = {
+    label: 'Ride',
+    intensity: 'easy',
+    ...(config.targetHeartRate != null ? { targetHeartRate: config.targetHeartRate } : {}),
+  };
+
+  const blocks: WorkoutBlock[] = durationMinutes
+    ? [bikeSeg('run', timeTarget(durationMinutes * 60), segOpts)]
+    : [bikeSeg('run', { type: 'manual' }, segOpts)];
+
+  return {
+    id: generateId(),
+    name: durationMinutes ? `${durationMinutes} min ride` : 'Indoor bike',
+    blocks,
+    createdAt: now,
+    updatedAt: now,
+    activityType: 'indoor_cycling',
+  };
 }
