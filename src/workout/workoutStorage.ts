@@ -475,6 +475,10 @@ export function normalizeSettings(raw: Partial<AppSettings> | null | undefined):
     parsed.distanceAlgorithm = DEFAULT_SETTINGS.distanceAlgorithm;
   }
 
+  if (typeof parsed.workoutCompleteNotification !== 'boolean') {
+    parsed.workoutCompleteNotification = DEFAULT_SETTINGS.workoutCompleteNotification;
+  }
+
   return parsed;
 }
 

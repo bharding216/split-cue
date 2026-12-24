@@ -235,15 +235,20 @@ export function registerGetWorkout(server: McpServer, env: Env, userId: string):
           structure = data.configuration.blocks.map((b) => describeBlock(b));
         }
 
-        // Average pace across all splits
-        const paceValues = (data.splits ?? []).filter((s) => s.avgPaceMinPerMile != null).map((s) => s.avgPaceMinPerMile!);
-        const avgPace = paceValues.length > 0 ? paceValues.reduce((a, b) => a + b, 0) / paceValues.length : null;
-
-        const paceKmValues = (data.splits ?? []).filter((s) => s.avgPaceMinPerKm != null).map((s) => s.avgPaceMinPerKm!);
-        const avgPaceKm = paceKmValues.length > 0 ? paceKmValues.reduce((a, b) => a + b, 0) / paceKmValues.length : null;
+        // Average pace from total distance and duration (not an arithmetic
+        // mean of split paces, which overweights slow recovery/warmup splits).
+        const METERS_PER_MILE = 1609.344;
+        const METERS_PER_KM = 1000;
+        const dist = data.totalDistanceMeters;
+        const dur = data.totalDurationMs;
+        const avgPace = dist && dist >= 100 && dur > 0
+          ? (dur / 60_000) / (dist / METERS_PER_MILE)
+          : null;
+        const avgPaceKm = dist && dist >= 100 && dur > 0
+          ? (dur / 60_000) / (dist / METERS_PER_KM)
+          : null;
 
         // Active time is the sum of split durations (excludes pauses).
-        // Elapsed time (totalDurationMs) includes paused time.
         const activeTimeMs = data.splits?.length
           ? data.splits.reduce((sum, s) => sum + s.actualDurationMs, 0)
           : null;

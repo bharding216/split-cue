@@ -1,10 +1,11 @@
 /**
- * HeartRateSection — Run Details heart rate: overall average and max plus
- * the heart rate graph for everyone, and per-interval analysis for Pro.
+ * HeartRateSection — Run Details heart rate: overall stats, the heart rate
+ * graph, and per-interval breakdown (average, max, recovery drop) for every
+ * runner.
  *
- * Free runners see a preview of the interval table with the values hidden.
- * Per-interval stats are saved with every run, so upgrading reveals them for
- * past runs too.
+ * Pro features (cardiac drift, recovery analysis, interval consistency) are
+ * surfaced with a contextual card when the workout type makes them relevant.
+ * Philosophy: free users get their data, Pro users get help interpreting it.
  */
 
 import React, { useState } from 'react';
@@ -25,13 +26,77 @@ interface Props {
   onUpgrade: () => void;
 }
 
-const HIDDEN = '•••';
 const CELL_FONT_SCALE = MaxFontScale.display;
+
+// ── Contextual Pro analysis teasers ──────────────────────────────────
+
+interface AnalysisTeaser {
+  title: string;
+  description: string;
+  cta: string;
+}
+
+/**
+ * Pick the most relevant Pro analysis for this workout, or null if none fits.
+ *
+ * IMPORTANT: each branch must only be enabled when ALL of these are true:
+ *   1. The analysis calculation is implemented and tested.
+ *   2. A visualization / screen exists and is reachable from this card.
+ *   3. Pro users see the actual analysis (not just the absence of a teaser).
+ *   4. The work segments have valid heart rate data (avgHr is not null).
+ *
+ * Suppress any teaser whose feature hasn't shipped — the worst outcome is
+ * someone purchasing Pro to see an analysis that doesn't exist.
+ */
+function getAnalysisTeaser(_splits: IntervalSplit[]): AnalysisTeaser | null {
+  // ── Heart rate drift (steady-state workouts) ──────────────────────
+  // TODO: Implement cardiac drift calculation (first-half vs second-half HR
+  // of the main segment, controlling for pace/power when available; label as
+  // "heart rate change" when no workload data contextualizes the result).
+  // TODO: Build a visualization screen reachable from this card.
+  // TODO: Ensure Pro users see the analysis inline, not just the absence of
+  // the teaser.
+  //
+  // Criteria: one work segment ≥ 10 min with valid HR data.
+  // Suggested copy:
+  //   title: 'How steady was your effort?'
+  //   description: 'Compare your heart rate across the first and second
+  //     halves of your main segment to see how your effort changed.'
+  //   cta: 'View heart rate drift'
+
+  // ── Recovery trend (interval workouts with recoveries) ────────────
+  // TODO: Implement cross-interval recovery analysis (did recovery drop
+  // deteriorate across intervals?). The per-interval recoveryDrop exists
+  // in hrStats.ts but no trend analysis or visualization exists.
+  //
+  // Criteria: ≥ 3 work segments + ≥ 2 recovery segments, all with HR data.
+  // Suggested copy:
+  //   title: 'Did your recovery hold up?'
+  //   description: 'See whether your heart rate recovered as quickly in
+  //     your last interval as your first across N recoveries.'
+  //   cta: 'View recovery analysis'
+
+  // ── Interval consistency (multiple work reps) ─────────────────────
+  // NOTE: computeIntervalConsistency exists but measures PACE consistency,
+  // not heart rate. It is not Pro-gated and has no visualization in run
+  // details. Enable this teaser only after building an HR-aware consistency
+  // view that is reachable from this card and visible to Pro users.
+  //
+  // Criteria: ≥ 3 work segments with valid HR data.
+  // Suggested copy:
+  //   title: 'How consistent were your efforts?'
+  //   description: 'Compare heart rate and effort across your N work
+  //     intervals to find where you faded or surged.'
+  //   cta: 'View interval analysis'
+
+  return null;
+}
 
 export function HeartRateSection({ heartRate, samples, splits, width, isPro, onUpgrade }: Props) {
   const intervalRows = (splits ?? []).filter((s) => s.avgHr != null);
   const showIntervals = intervalRows.length > 1;
   const [dropInfoVisible, setDropInfoVisible] = useState(false);
+  const analysisTeaser = !isPro ? getAnalysisTeaser(splits ?? []) : null;
 
   return (
     <View>
@@ -55,11 +120,6 @@ export function HeartRateSection({ heartRate, samples, splits, width, isPro, onU
         <View style={styles.tableCard}>
           <View style={styles.tableTitleRow}>
             <Text style={styles.tableTitle}>By Interval</Text>
-            {!isPro && (
-              <View style={styles.proBadge}>
-                <Text style={styles.proBadgeText}>PRO</Text>
-              </View>
-            )}
           </View>
           <View style={styles.row}>
             <Text style={[styles.headCell, styles.segmentCell]}>Segment</Text>
@@ -76,45 +136,46 @@ export function HeartRateSection({ heartRate, samples, splits, width, isPro, onU
               <Ionicons name="information-circle-outline" size={13} color={Colors.textMuted} />
             </TouchableOpacity>
           </View>
-          <View style={!isPro && styles.lockedRows}>
-            {(isPro ? intervalRows : intervalRows.slice(0, 4)).map((s, i) => (
-              <View key={i} style={styles.row}>
-                <View style={[styles.segmentCell, styles.segmentLabel]}>
-                  <View style={[styles.dot, { backgroundColor: intervalColor(s.type) }]} />
-                  <Text style={styles.cellText} numberOfLines={1}>
-                    {s.label}
-                  </Text>
-                </View>
-                <Text style={styles.valueCell} maxFontSizeMultiplier={CELL_FONT_SCALE}>
-                  {isPro ? s.avgHr : HIDDEN}
-                </Text>
-                <Text style={styles.valueCell} maxFontSizeMultiplier={CELL_FONT_SCALE}>
-                  {isPro ? s.maxHr : HIDDEN}
-                </Text>
-                <Text style={styles.valueCell} maxFontSizeMultiplier={CELL_FONT_SCALE}>
-                  {s.hrRecoveryDrop == null ? '' : isPro ? `−${s.hrRecoveryDrop}` : HIDDEN}
+          {intervalRows.map((s, i) => (
+            <View key={i} style={styles.row}>
+              <View style={[styles.segmentCell, styles.segmentLabel]}>
+                <View style={[styles.dot, { backgroundColor: intervalColor(s.type) }]} />
+                <Text style={styles.cellText} numberOfLines={1}>
+                  {s.label}
                 </Text>
               </View>
-            ))}
-          </View>
-          {isPro ? null : (
-            <View style={styles.upsell}>
-              <Text style={styles.upsellTitle}>Unlock detailed interval analysis with SplitCue Pro</Text>
-              <Text style={styles.upsellText}>
-                See how your heart rate responds to each effort and recovery across your{' '}
-                {intervalRows.length} intervals.
+              <Text style={styles.valueCell} maxFontSizeMultiplier={CELL_FONT_SCALE}>
+                {s.avgHr}
               </Text>
-              <TouchableOpacity
-                style={styles.upsellButton}
-                onPress={onUpgrade}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-              >
-                <Ionicons name="lock-open-outline" size={16} color={Colors.background} />
-                <Text style={styles.upsellButtonText}>See Interval Heart Rate</Text>
-              </TouchableOpacity>
+              <Text style={styles.valueCell} maxFontSizeMultiplier={CELL_FONT_SCALE}>
+                {s.maxHr}
+              </Text>
+              <Text style={styles.valueCell} maxFontSizeMultiplier={CELL_FONT_SCALE}>
+                {s.hrRecoveryDrop == null ? '' : `−${s.hrRecoveryDrop}`}
+              </Text>
             </View>
-          )}
+          ))}
+        </View>
+      )}
+
+      {analysisTeaser && (
+        <View style={styles.analysisCard}>
+          <View style={styles.analysisTitleRow}>
+            <Text style={styles.analysisTitle}>{analysisTeaser.title}</Text>
+            <View style={styles.proBadge}>
+              <Text style={styles.proBadgeText}>PRO</Text>
+            </View>
+          </View>
+          <Text style={styles.analysisDescription}>{analysisTeaser.description}</Text>
+          <TouchableOpacity
+            style={styles.analysisButton}
+            onPress={onUpgrade}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+          >
+            <Text style={styles.analysisButtonText}>{analysisTeaser.cta}</Text>
+            <Ionicons name="arrow-forward" size={15} color={Colors.accent} />
+          </TouchableOpacity>
         </View>
       )}
 
@@ -318,37 +379,38 @@ const styles = StyleSheet.create({
     color: Colors.textPrimary,
     fontVariant: ['tabular-nums'],
   },
-  lockedRows: {
-    opacity: 0.45,
-  },
-  upsell: {
-    marginTop: Spacing.md,
+  analysisCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.md,
+    padding: Spacing.md,
+    marginTop: Spacing.sm,
     gap: Spacing.xs,
   },
-  upsellTitle: {
+  analysisTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  analysisTitle: {
     fontSize: FontSize.md,
     fontWeight: '700',
     color: Colors.textPrimary,
   },
-  upsellText: {
+  analysisDescription: {
     fontSize: FontSize.sm,
     color: Colors.textSecondary,
     lineHeight: 20,
   },
-  upsellButton: {
+  analysisButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     gap: Spacing.xs,
-    backgroundColor: Colors.accent,
-    borderRadius: BorderRadius.md,
-    paddingVertical: Spacing.sm + 2,
-    marginTop: Spacing.sm,
+    marginTop: Spacing.xs,
   },
-  upsellButtonText: {
+  analysisButtonText: {
     fontSize: FontSize.sm,
     fontWeight: '700',
-    color: Colors.background,
+    color: Colors.accent,
   },
 
   // Drop info sheet

@@ -13,6 +13,7 @@ import * as Notifications from 'expo-notifications';
 import { getAnonymousId } from '../analytics/track';
 import { supabase } from '../analytics/supabaseClient';
 import { getUnseenAnnouncement } from '../announcements/announcementService';
+import { WORKOUT_COMPLETE_PREFIX } from './workoutComplete';
 
 const ENABLED_KEY = '@pacecue/push_enabled';
 const TOKEN_KEY = '@pacecue/expo_push_token';
@@ -28,13 +29,19 @@ let lastOpenedNotificationId: string | null = null;
 
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      // Android drops the banner when sound is disabled.
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-      shouldShowBanner: true,
-      shouldShowList: true,
-    }),
+    handleNotification: async (notification) => {
+      // Workout-complete notifications are only meant for the lock screen /
+      // notification shade; suppress the in-app banner if the user returns
+      // to the foreground before the notification is delivered.
+      const isWorkoutComplete = notification.request.identifier?.startsWith(WORKOUT_COMPLETE_PREFIX);
+      return {
+        // Android drops the banner when sound is disabled.
+        shouldPlaySound: !isWorkoutComplete,
+        shouldSetBadge: false,
+        shouldShowBanner: !isWorkoutComplete,
+        shouldShowList: true,
+      };
+    },
   });
 }
 

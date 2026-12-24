@@ -13,19 +13,22 @@ import { formatPace, formatPaceKm, formatDuration, metersToMiles, metersToKm, fo
 
 const WORKOUT_TYPES = ['easy', 'tempo', 'intervals', 'long_run', 'race', 'other'] as const;
 
-function summarizeWorkout(data: CompletedWorkoutData, historyId: string) {
-  const paceSplits = (data.splits ?? []).filter((s) => s.avgPaceMinPerMile != null);
-  const avgPace = paceSplits.length > 0
-    ? paceSplits.reduce((sum, s) => sum + s.avgPaceMinPerMile!, 0) / paceSplits.length
-    : null;
+const METERS_PER_MILE = 1609.344;
+const METERS_PER_KM = 1000;
 
-  const paceKmSplits = (data.splits ?? []).filter((s) => s.avgPaceMinPerKm != null);
-  const avgPaceKm = paceKmSplits.length > 0
-    ? paceKmSplits.reduce((sum, s) => sum + s.avgPaceMinPerKm!, 0) / paceKmSplits.length
+function summarizeWorkout(data: CompletedWorkoutData, historyId: string) {
+  // Compute average pace from total distance and duration (not an arithmetic
+  // mean of split paces, which overweights slow recovery/warmup splits).
+  const dist = data.totalDistanceMeters;
+  const dur = data.totalDurationMs;
+  const avgPace = dist && dist >= 100 && dur > 0
+    ? (dur / 60_000) / (dist / METERS_PER_MILE)
+    : null;
+  const avgPaceKm = dist && dist >= 100 && dur > 0
+    ? (dur / 60_000) / (dist / METERS_PER_KM)
     : null;
 
   // Active time is the sum of split durations (excludes pauses).
-  // Elapsed time (totalDurationMs) includes paused time.
   const activeTimeMs = data.splits?.length
     ? data.splits.reduce((sum, s) => sum + s.actualDurationMs, 0)
     : null;

@@ -17,6 +17,7 @@ import {
   OnboardingFunnelSection,
   RunLadderSection,
   FitnessBenchmarksSection,
+  PreWorkoutUXSection,
   TrendsSection,
   DrilldownsSection,
   CardGridSkeleton,
@@ -90,6 +91,11 @@ export default async function DashboardPage() {
       {/* ── Fitness Benchmarks ────────────────────────────── */}
       <Suspense fallback={<SectionSkeleton />}>
         <FitnessBenchmarksSection />
+      </Suspense>
+
+      {/* ── Pre-Workout UX ────────────────────────────────── */}
+      <Suspense fallback={<CardGridSkeleton cols={5} count={5} />}>
+        <PreWorkoutUXSection />
       </Suspense>
 
       {/* ── Sharing ───────────────────────────────────────── */}

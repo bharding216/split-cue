@@ -32,6 +32,11 @@ import {
   getCohortRetention,
   getQualifiedCompletionRate,
   getWarStickiness,
+  getTimeToStartStats,
+  getScreensBeforeStartStats,
+  getConfigAbandonmentStats,
+  getNewUserFirstCompletion,
+  getScreenErrorStats,
 } from '@/lib/queries';
 import HeartRateFeatureSection from '@/components/HeartRateFeatureSection';
 import SharingSection from '@/components/SharingSection';
@@ -468,6 +473,64 @@ export async function FitnessBenchmarksSection() {
           label="Paywall-Ready"
           value={war.consecutive3wkRunners}
           detail="2+ runs/wk for 3+ consecutive weeks"
+        />
+      </section>
+    </>
+  );
+}
+
+/* ── Pre-Workout UX ────────────────────────────────────────── */
+
+function formatMs(ms: number): string {
+  if (ms <= 0) return '—';
+  const totalSec = ms / 1000;
+  if (totalSec < 60) return `${Math.round(totalSec)}s`;
+  const minutes = Math.floor(totalSec / 60);
+  const seconds = Math.round(totalSec % 60);
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+}
+
+export async function PreWorkoutUXSection() {
+  const [timeToStart, screens, abandon, firstCompletion, errors] = await Promise.all([
+    getTimeToStartStats(30),
+    getScreensBeforeStartStats(30),
+    getConfigAbandonmentStats(30),
+    getNewUserFirstCompletion(30),
+    getScreenErrorStats(30),
+  ]);
+
+  return (
+    <>
+      <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500">
+        Pre-Workout UX
+      </h2>
+      <section className="mb-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+        <StatCard
+          label="Time to Start"
+          value={formatMs(timeToStart.medianMs)}
+          detail={`Median · p75 ${formatMs(timeToStart.p75Ms)} · p90 ${formatMs(timeToStart.p90Ms)} (${timeToStart.sampleCount} runs)`}
+        />
+        <StatCard
+          label="Screens Before Start"
+          value={screens.medianScreens}
+          detail={`Median · p75 ${screens.p75Screens} · p90 ${screens.p90Screens} (${screens.sampleCount} runs)`}
+        />
+        <StatCard
+          label="Config Abandonment"
+          value={abandon.abandonmentRate}
+          format="percent"
+          detail={`${abandon.configAbandons}/${abandon.configEntries} sessions · median ${formatMs(abandon.medianTimeInConfigMs)} in config`}
+        />
+        <StatCard
+          label="New User Completion"
+          value={firstCompletion.completionRate}
+          format="percent"
+          detail={`${firstCompletion.completedFirst}/${firstCompletion.newUsers} new users completed a workout (${firstCompletion.startRate}% started)`}
+        />
+        <StatCard
+          label="Errors / DAU"
+          value={errors.errorsPerDau}
+          detail={`${errors.totalErrors} total · ${errors.edgeRetries} edge retries · ${errors.orphanedSessions} orphaned sessions`}
         />
       </section>
     </>

@@ -71,13 +71,12 @@ export function registerGetTrainingSummary(server: McpServer, env: Env, userId: 
         const totalDistanceMeters = workouts.reduce((sum, w) => sum + (w.totalDistanceMeters ?? 0), 0);
         const workoutsWithDistance = workouts.filter((w) => w.totalDistanceMeters != null && w.totalDistanceMeters > 0);
 
-        // Average pace across all runs with distance
+        // Average pace from aggregate distance and duration (not an arithmetic
+        // mean of split paces, which overweights slow recovery/warmup splits).
+        const METERS_PER_MILE = 1609.344;
         let avgPace: number | null = null;
-        const allPaces = workouts.flatMap((w) =>
-          (w.splits ?? []).filter((s) => s.avgPaceMinPerMile != null).map((s) => s.avgPaceMinPerMile!),
-        );
-        if (allPaces.length > 0) {
-          avgPace = allPaces.reduce((a, b) => a + b, 0) / allPaces.length;
+        if (totalDistanceMeters >= 100 && totalDurationMs > 0) {
+          avgPace = (totalDurationMs / 60_000) / (totalDistanceMeters / METERS_PER_MILE);
         }
 
         // Weekly mileage breakdown

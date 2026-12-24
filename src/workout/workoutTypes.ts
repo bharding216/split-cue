@@ -415,6 +415,10 @@ export interface AppSettings {
   /** Whether heart rate target alerts are enabled during workouts. */
   hrAlertEnabled: boolean;
 
+  // ── Notifications ──
+  /** Show a local notification when a workout finishes in the background. */
+  workoutCompleteNotification: boolean;
+
   // ── Other ──
   stravaAutoUpload: boolean;
   splitDistance: SplitDistancePreset;
@@ -472,6 +476,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // Target alerts
   paceAlertEnabled: true,
   hrAlertEnabled: true,
+  // Notifications
+  workoutCompleteNotification: true,
   // Other
   stravaAutoUpload: false,
   splitDistance: 'full',

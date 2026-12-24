@@ -14,6 +14,7 @@ import {
 } from '../src/announcements/announcementService';
 import { appInfo, flushQueuedEvents, track } from '../src/analytics/track';
 import { orphanedSessionProps } from '../src/analytics/workoutContext';
+import { resetJourney, recordScreenVisit } from '../src/analytics/sessionJourney';
 import { reportDevice } from '../src/analytics/deviceReport';
 import {
   decodeWorkoutLink,
@@ -112,10 +113,16 @@ function RootLayoutInner() {
     prepareUpcomingPlanWorkouts(planWorkouts);
   }, [planWorkouts]);
 
-  // Track app open
+  // Track app open and reset the pre-workout journey timer.
   useEffect(() => {
+    resetJourney();
     track('app_opened');
   }, []);
+
+  // Record each screen visit for journey analytics.
+  useEffect(() => {
+    if (pathname) recordScreenVisit(pathname);
+  }, [pathname]);
 
   // Resend events queued while offline, e.g. during a run without signal.
   useEffect(() => {

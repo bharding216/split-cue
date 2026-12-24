@@ -31,12 +31,17 @@ const TIME_LABEL_WIDTH = 32;
 /** Readings on each side averaged into each drawn point; monitors report about once a second. */
 const SMOOTH_RADIUS = 2;
 
-const LEGEND: { type: IntervalType; label: string }[] = [
-  { type: 'warmup', label: 'Warm-up' },
-  { type: 'hard', label: 'Effort' },
-  { type: 'easy', label: 'Recovery' },
-  { type: 'cooldown', label: 'Cool-down' },
-];
+/** Build a legend from the actual split labels, so an easy-intensity "Run"
+ *  isn't mislabeled "Recovery" just because they share an IntervalType. */
+function buildLegend(splits: IntervalSplit[] | undefined): { type: IntervalType; label: string }[] {
+  const seen = new Map<IntervalType, string>();
+  for (const s of splits ?? []) {
+    if (s.startElapsedMs != null && s.endElapsedMs != null && !seen.has(s.type)) {
+      seen.set(s.type, s.label);
+    }
+  }
+  return seen.size > 1 ? Array.from(seen, ([type, label]) => ({ type, label })) : [];
+}
 
 function smooth(run: HrSample[]): number[] {
   return run.map((_, i) => {
@@ -98,8 +103,7 @@ export function HeartRateChart({ samples, splits, avg, width, height = 140 }: Pr
         width: Math.max(x(s.endElapsedMs!) - x(s.startElapsedMs!), 0.5),
         color: intervalColor(s.type),
       }));
-    const bandTypes = new Set(bands.map((b) => b.type));
-    const legend = bandTypes.size > 1 ? LEGEND.filter((l) => bandTypes.has(l.type)) : [];
+    const legend = buildLegend(splits);
 
     // Minute labels, aiming for about four
     const totalMin = totalMs / 60_000;

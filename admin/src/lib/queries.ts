@@ -1035,3 +1035,132 @@ export async function getWorkoutNewReturningStats(days = 7): Promise<WorkoutNewR
     returningCompletedPeriod: row?.returning_completed_period ?? 0,
   };
 }
+
+// ── Pre-Workout UX Metrics ───────────────────────────────────
+
+export type TimeToStartStats = {
+  medianMs: number;
+  p75Ms: number;
+  p90Ms: number;
+  sampleCount: number;
+};
+
+/**
+ * Time from app open to workout start (median + percentiles).
+ * Only counts sessions with time_to_start_ms on the workout_started event.
+ */
+export async function getTimeToStartStats(days = 30): Promise<TimeToStartStats> {
+  const supabase = createServiceClient();
+
+  const { data, error } = await supabase.rpc('time_to_start_stats', { num_days: days });
+  if (error) console.error('time_to_start_stats failed:', error.message);
+  const row = Array.isArray(data) ? data[0] : data;
+  return {
+    medianMs: Number(row?.median_ms ?? 0),
+    p75Ms: Number(row?.p75_ms ?? 0),
+    p90Ms: Number(row?.p90_ms ?? 0),
+    sampleCount: row?.sample_count ?? 0,
+  };
+}
+
+export type ScreensBeforeStartStats = {
+  medianScreens: number;
+  p75Screens: number;
+  p90Screens: number;
+  sampleCount: number;
+};
+
+/**
+ * Screens visited before starting a workout.
+ */
+export async function getScreensBeforeStartStats(days = 30): Promise<ScreensBeforeStartStats> {
+  const supabase = createServiceClient();
+
+  const { data, error } = await supabase.rpc('screens_before_start_stats', { num_days: days });
+  if (error) console.error('screens_before_start_stats failed:', error.message);
+  const row = Array.isArray(data) ? data[0] : data;
+  return {
+    medianScreens: Number(row?.median_screens ?? 0),
+    p75Screens: Number(row?.p75_screens ?? 0),
+    p90Screens: Number(row?.p90_screens ?? 0),
+    sampleCount: row?.sample_count ?? 0,
+  };
+}
+
+export type ConfigAbandonmentStats = {
+  configEntries: number;
+  configStarts: number;
+  configAbandons: number;
+  abandonmentRate: number;
+  medianTimeInConfigMs: number;
+};
+
+/**
+ * Configuration abandonment rate and median time spent before leaving.
+ */
+export async function getConfigAbandonmentStats(days = 30): Promise<ConfigAbandonmentStats> {
+  const supabase = createServiceClient();
+
+  const { data, error } = await supabase.rpc('config_abandonment_stats', { num_days: days });
+  if (error) console.error('config_abandonment_stats failed:', error.message);
+  const row = Array.isArray(data) ? data[0] : data;
+  return {
+    configEntries: row?.config_entries ?? 0,
+    configStarts: row?.config_starts ?? 0,
+    configAbandons: row?.config_abandons ?? 0,
+    abandonmentRate: Number(row?.abandonment_rate ?? 0),
+    medianTimeInConfigMs: Number(row?.median_time_in_config_ms ?? 0),
+  };
+}
+
+export type NewUserFirstCompletionStats = {
+  newUsers: number;
+  startedFirst: number;
+  completedFirst: number;
+  startRate: number;
+  completionRate: number;
+};
+
+/**
+ * New-user first workout completion rate.
+ */
+export async function getNewUserFirstCompletion(days = 30): Promise<NewUserFirstCompletionStats> {
+  const supabase = createServiceClient();
+
+  const { data, error } = await supabase.rpc('new_user_first_completion', { num_days: days });
+  if (error) console.error('new_user_first_completion failed:', error.message);
+  const row = Array.isArray(data) ? data[0] : data;
+  return {
+    newUsers: row?.new_users ?? 0,
+    startedFirst: row?.started_first ?? 0,
+    completedFirst: row?.completed_first ?? 0,
+    startRate: Number(row?.start_rate ?? 0),
+    completionRate: Number(row?.completion_rate ?? 0),
+  };
+}
+
+export type ScreenErrorStats = {
+  totalErrors: number;
+  uniqueDevices: number;
+  errorsPerDau: number;
+  edgeRetries: number;
+  orphanedSessions: number;
+};
+
+/**
+ * Error and reliability proxy metrics.
+ */
+export async function getScreenErrorStats(days = 30): Promise<ScreenErrorStats> {
+  const supabase = createServiceClient();
+
+  const { data, error } = await supabase.rpc('screen_error_stats', { num_days: days });
+  if (error) console.error('screen_error_stats failed:', error.message);
+  const row = Array.isArray(data) ? data[0] : data;
+  return {
+    totalErrors: row?.total_errors ?? 0,
+    uniqueDevices: row?.unique_devices ?? 0,
+    errorsPerDau: Number(row?.errors_per_dau ?? 0),
+    edgeRetries: row?.edge_retries ?? 0,
+    orphanedSessions: row?.orphaned_sessions ?? 0,
+  };
+}

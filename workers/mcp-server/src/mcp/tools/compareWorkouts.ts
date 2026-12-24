@@ -20,13 +20,15 @@ import { formatPace, formatDuration, metersToMiles, formatTimestamp } from '../f
 
 type Metric = 'pace' | 'distance' | 'duration' | 'consistency' | 'heart_rate';
 
+const METERS_PER_MILE = 1609.344;
+
 function extractMetric(data: CompletedWorkoutData, metric: Metric): number | null {
   switch (metric) {
     case 'pace': {
-      const paces = (data.splits ?? [])
-        .filter((s) => s.avgPaceMinPerMile != null)
-        .map((s) => s.avgPaceMinPerMile!);
-      return paces.length > 0 ? paces.reduce((a, b) => a + b, 0) / paces.length : null;
+      const dist = data.totalDistanceMeters;
+      const dur = data.totalDurationMs;
+      if (!dist || dist < 100 || dur <= 0) return null;
+      return (dur / 60_000) / (dist / METERS_PER_MILE);
     }
     case 'distance':
       return data.totalDistanceMeters != null ? data.totalDistanceMeters : null;

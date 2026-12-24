@@ -34,6 +34,11 @@ import { WorkoutEditorForm } from '../../../src/components/WorkoutEditorForm';
 import { saveQuickStartDefault, fallbackQuickStartName } from '../../../src/workout/quickStartDefaults';
 import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../../src/constants/theme';
 import { track } from '../../../src/analytics/track';
+import {
+  markConfigEntered,
+  markConfigAbandoned,
+  configAbandonProps,
+} from '../../../src/analytics/sessionJourney';
 import { hapticSuccess, hapticTap, hapticWarning } from '../../../src/audio/haptics';
 import { useConfigureSession } from '../../../src/workout/configureSession';
 
@@ -55,6 +60,17 @@ export default function ConfigureWorkoutScreen() {
     setWorkout,
   } = useConfigureSession();
   const [startBtnHeight, setStartBtnHeight] = useState<number>();
+  const startedRef = useRef(false);
+
+  // Track when the user enters and exits the configure screen.
+  useEffect(() => {
+    markConfigEntered();
+    return () => {
+      if (!startedRef.current && markConfigAbandoned()) {
+        track('workout_config_abandoned', configAbandonProps());
+      }
+    };
+  }, []);
 
   // Snapshot the workout when it first loads so we can detect unsaved edits.
   const initialSnapshot = useRef<string | null>(null);
@@ -129,6 +145,7 @@ export default function ConfigureWorkoutScreen() {
     if (meta.quickStartType) {
       saveQuickStartDefault(meta.quickStartType, w).catch(() => {});
     }
+    startedRef.current = true;
     // Bypass the unsaved-edits guard — the edits ARE the run configuration.
     pendingNavRef.current = () => router.replace(`/workout/run/${named.id}?autoStart=1`);
     setGuardBypass(true);
