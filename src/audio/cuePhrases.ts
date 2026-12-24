@@ -629,7 +629,7 @@ export function enumerateWorkoutClips(workout: WorkoutDefinition, settings: AppS
     }
   }
 
-  if (settings.hrMode === 'announce') {
+  if (settings.hrRecordEnabled && settings.hrAnnounceEnabled) {
     for (let bpm = 40; bpm <= 220; bpm++) {
       add(heartRateCue(bpm, settings.hrAnnouncementFormat));
     }
