@@ -22,6 +22,7 @@ import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../src
 import { useUnits } from '../../src/hooks/useUnits';
 import { METERS_PER_MILE } from '../../src/workout/workoutTypes';
 import type { CompletedWorkout } from '../../src/workout/workoutTypes';
+import { resolveActivityType } from '../../src/workout/activityType';
 import {
   distanceUnitLabel,
   formatPaceValue,
@@ -49,13 +50,19 @@ interface PeriodStats {
 
 function computePeriodStats(entries: CompletedWorkout[]): PeriodStats {
   let distance = 0;
+  let runTimeMs = 0;
   let timeMs = 0;
   for (const e of entries) {
-    distance += e.totalDistanceMeters ?? 0;
+    const isRun = resolveActivityType(e.activityType) === 'running';
     timeMs += e.totalDurationMs;
+    if (isRun) {
+      distance += e.totalDistanceMeters ?? 0;
+      runTimeMs += e.totalDurationMs;
+    }
   }
+  // Average pace uses only running distance and running time
   const avgPace =
-    distance > 0 ? (timeMs / 60_000) / (distance / METERS_PER_MILE) : null;
+    distance > 0 ? (runTimeMs / 60_000) / (distance / METERS_PER_MILE) : null;
   return { distance, runs: entries.length, timeMs, avgPaceMinPerMile: avgPace };
 }
 

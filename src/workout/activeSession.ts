@@ -49,6 +49,8 @@ export interface ActiveSessionSnapshot {
   hrSamples?: HrSample[];
   /** App state when the snapshot was written ('active', 'background', ...). */
   appState?: string;
+  /** Activity type for the session (absent means 'running'). */
+  activityType?: import('./activityType').ActivityType;
 }
 
 /** Runner state rebuilt from a snapshot, always paused. */

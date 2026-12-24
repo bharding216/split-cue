@@ -120,6 +120,7 @@ import {
 } from '../analytics/workoutContext';
 import { rememberFalseStart, takeRestartContext } from '../analytics/falseStarts';
 import type { WorkoutSource } from '../workout/tempWorkoutCache';
+import { resolveActivityType, getActivityCapabilities, type ActivityType } from '../workout/activityType';
 import {
   startLiveActivity,
   updateLiveActivity,
@@ -189,6 +190,25 @@ function samplesToRoute(
   return route;
 }
 
+/**
+ * Wrap the engine's continueAsFreeRun to relabel the continuation interval
+ * for the current activity type. Running uses "Free Run"; cycling uses "Open ride".
+ */
+function continueActivity(state: EngineState, activity: ActivityType): EngineState {
+  const continued = continueAsFreeRun(state);
+  if (activity === 'indoor_cycling') {
+    const idx = continued.currentIndex;
+    const intervals = [...continued.intervals];
+    intervals[idx] = {
+      ...intervals[idx],
+      label: 'Open ride',
+      blockSegments: [{ label: 'Open ride', durationSeconds: 0 }],
+    };
+    return { ...continued, intervals };
+  }
+  return continued;
+}
+
 export interface WorkoutRunnerControls {
   state: EngineState;
   remaining: number; // seconds
@@ -235,6 +255,11 @@ export interface WorkoutRunnerControls {
   /** Time in the current interval, excluding pauses (seconds). */
   intervalElapsedSeconds: number;
 
+  /** Resolved activity type for the workout. */
+  activityType: import('../workout/activityType').ActivityType;
+  /** Activity capabilities derived from activityType. */
+  capabilities: import('../workout/activityType').ActivityCapabilities;
+
   start: () => void;
   pause: () => void;
   resume: () => void;
@@ -252,6 +277,7 @@ export interface SessionMeta {
   templateId?: string;
   planWorkoutId?: string;
   quickStartType?: QuickStartType;
+  activityType?: import('../workout/activityType').ActivityType;
 }
 
 export function useWorkoutRunner(
@@ -483,6 +509,7 @@ export function useWorkoutRunner(
       intervalStartElapsedMs: intervalStartElapsedRef.current,
       hrSamples: heartRateRef.current.getSamples(),
       appState: AppState.currentState,
+      activityType: activityType !== 'running' ? activityType : undefined,
     });
   }, [workout, sessionMeta]);
 
@@ -588,6 +615,7 @@ export function useWorkoutRunner(
           }
         : undefined,
       shadowDiagnostics: shadow,
+      activityType: activityType !== 'running' ? activityType : undefined,
     };
     setCompletedEntryId(entryId);
     setCompletedRoute(entry.route ?? null);
@@ -612,7 +640,10 @@ export function useWorkoutRunner(
     saveCompletedWorkout(entry)
       .then(() => {
         clearActiveSession();
-        return attachRunWeather(entry).catch((e) => console.warn('Failed to attach run weather:', e));
+        // Only fetch weather for activities that support it (outdoor activities)
+        if (capabilities.supportsWeather) {
+          return attachRunWeather(entry).catch((e) => console.warn('Failed to attach run weather:', e));
+        }
       })
       .catch((e) => console.warn('Failed to save workout history:', e));
     return entryId;
@@ -717,7 +748,7 @@ export function useWorkoutRunner(
           if (!structuredWorkoutDone.current) {
             // Structured workout complete — transition to free-run continuation
             structuredWorkoutDone.current = true;
-            const continued = continueAsFreeRun(next);
+            const continued = continueActivity(next, activityType);
             engineRef.current = continued;
             setEngine(continued);
             markIntervalStart();
@@ -773,7 +804,7 @@ export function useWorkoutRunner(
             if (next.phase === 'finished') {
               if (!structuredWorkoutDone.current) {
                 structuredWorkoutDone.current = true;
-                const continued = continueAsFreeRun(next);
+                const continued = continueActivity(next, activityType);
                 engineRef.current = continued;
                 setEngine(continued);
                 markIntervalStart();
@@ -828,7 +859,7 @@ export function useWorkoutRunner(
           // Correct totalElapsedMs to exclude paused time
           const finished = { ...finishWorkout(s), totalElapsedMs: workoutElapsedAt(Date.now()) };
           structuredWorkoutDone.current = true;
-          const continued = continueAsFreeRun(finished);
+          const continued = continueActivity(finished, activityType);
           engineRef.current = continued;
           setEngine(continued);
           markIntervalStart();
@@ -1065,12 +1096,20 @@ export function useWorkoutRunner(
     setPremiumVoice(settings.voiceEngine === 'premium' ? settings.premiumVoiceId : null);
   }, [settings.voiceIdentifier, settings.duckOtherAudio, settings.voiceEngine, settings.premiumVoiceId]);
 
+  // Activity capabilities gate: indoor cycling never uses GPS regardless
+  // of global running preferences.
+  const activityType = resolveActivityType(sessionMeta?.activityType ?? workout.activityType);
+  const capabilities = getActivityCapabilities(activityType);
+
   // Start or stop GPS when the user toggles pace tracking mid-run.
   // The initial start happens inside `start()`, but if the user turns GPS
   // on after the run began, nothing was calling paceTracker.start().
   // paceTrackingEnabled is the hard gate: GPS never starts when it's off,
   // even if other features (distance callouts, distance cues) would want it.
+  // Activity capabilities are the absolute gate: supportsGps: false means
+  // GPS is never started, period.
   const needsGpsNow =
+    capabilities.supportsGps &&
     settings.paceTrackingEnabled &&
     (settings.paceMode !== 'off' ||
       hasDistanceFeature(workout) ||
@@ -1115,6 +1154,7 @@ export function useWorkoutRunner(
     lastLAUpdate.current = Date.now();
     lastLAIndex.current = engineRef.current.currentIndex;
     track('workout_resumed_after_close', {
+      activity_type: activityType,
       workout_id: workout.id,
       workout_name: workout.name,
       interval_index: engineRef.current.currentIndex,
@@ -1173,7 +1213,10 @@ export function useWorkoutRunner(
 
     // Start pace tracking if enabled, for distance workouts, or when cues are by distance.
     // paceTrackingEnabled is the hard gate: GPS never starts when it's off.
+    // Activity capabilities are the absolute gate: indoor cycling never starts GPS.
+    const caps = getActivityCapabilities(activityType);
     const needsGps =
+      caps.supportsGps &&
       settingsRef.current.paceTrackingEnabled &&
       (settingsRef.current.paceMode !== 'off' ||
         hasDistanceFeature(workout) ||
@@ -1328,7 +1371,7 @@ export function useWorkoutRunner(
       // Last planned timed/distance interval was skipped — continue as free run.
       // Open-ended intervals are excluded: the user explicitly finished their run.
       structuredWorkoutDone.current = true;
-      const continued = continueAsFreeRun(next);
+      const continued = continueActivity(next, activityType);
       engineRef.current = continued;
       setEngine(continued);
       markIntervalStart();
@@ -1498,7 +1541,9 @@ export function useWorkoutRunner(
     intervalNumber: (() => {
       const planned = plannedIntervalCount(engine);
       if (planned === 0) return '';
-      if (isInFreeRunContinuation(engine)) return 'Free Run';
+      if (isInFreeRunContinuation(engine)) {
+        return activityType === 'indoor_cycling' ? 'Open ride' : 'Free Run';
+      }
       return `${engine.currentIndex + 1} / ${planned}`;
     })(),
 
@@ -1527,6 +1572,9 @@ export function useWorkoutRunner(
     intervalElapsedSeconds: Math.max(0, Math.floor(intervalElapsedMs / 1000)),
     isInFreeRun: isInFreeRunContinuation(engine),
     plannedCount: plannedIntervalCount(engine),
+
+    activityType,
+    capabilities,
 
     start,
     pause,

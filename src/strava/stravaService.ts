@@ -395,6 +395,7 @@ async function uploadWorkout(
         completed.totalDurationMs,
         completed.totalDistanceMeters,
         hrSamples ?? undefined,
+        completed.activityType,
       );
     } else if (hrSamples && hrSamples.length > 0) {
       // No GPS route but we have HR — TCX with time + HR trackpoints.
@@ -404,6 +405,7 @@ async function uploadWorkout(
         startTime,
         completed.totalDurationMs,
         completed.totalDistanceMeters,
+        completed.activityType,
       );
     }
 
@@ -413,6 +415,7 @@ async function uploadWorkout(
         completedAt: completed.completedAt,
         totalDurationMs: completed.totalDurationMs,
         totalDistanceMeters: completed.totalDistanceMeters,
+        activityType: completed.activityType,
         tcx,
         tags: completed.tags,
         notes: completed.notes,

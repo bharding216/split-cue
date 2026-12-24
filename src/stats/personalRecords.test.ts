@@ -97,3 +97,67 @@ test('improvement ignores runs of different workouts', () => {
   const other = run('b', START + DAY, { workoutId: 'w2', totalDurationMs: 24 * 60_000 });
   assert.ok(!computeStats([first, other]).records.some((r) => r.category === 'biggest_improvement'));
 });
+
+// ── Cycling exclusion from running metrics ───────────────────────────
+
+function bikeRide(id: string, completedAt: number, extra: Partial<CompletedWorkout> = {}): CompletedWorkout {
+  return {
+    id,
+    workoutId: 'bike1',
+    workoutName: 'Indoor Bike',
+    completedAt,
+    totalDurationMs: 30 * 60_000,
+    activityType: 'indoor_cycling',
+    ...extra,
+  };
+}
+
+test('cycling workouts do not inflate total running distance', () => {
+  const history = [
+    run('r1', START, { totalDistanceMeters: 5000 }),
+    bikeRide('b1', START + DAY, { totalDistanceMeters: 10000 }),
+  ];
+  const stats = computeStats(history);
+  assert.equal(stats.totalDistanceMeters, 5000, 'only running distance should be counted');
+});
+
+test('cycling workouts contribute to total duration', () => {
+  const history = [
+    run('r1', START, { totalDurationMs: 20 * 60_000 }),
+    bikeRide('b1', START + DAY, { totalDurationMs: 30 * 60_000 }),
+  ];
+  const stats = computeStats(history);
+  assert.equal(stats.totalDurationMs, 50 * 60_000, 'duration should include all activities');
+});
+
+test('cycling workouts contribute to total workout count', () => {
+  const history = [run('r1', START), bikeRide('b1', START + DAY)];
+  const stats = computeStats(history);
+  assert.equal(stats.totalWorkouts, 2);
+});
+
+test('cycling workouts do not appear in pace records', () => {
+  const history = [
+    bikeRide('b1', START, { totalDistanceMeters: 5 * MILE, totalDurationMs: 20 * 60_000 }),
+  ];
+  const stats = computeStats(history);
+  assert.ok(!stats.records.some((r) => r.category === 'best_avg_pace'));
+});
+
+test('cycling workouts do not appear in longest run record', () => {
+  const history = [
+    run('r1', START, { totalDistanceMeters: 3 * MILE }),
+    bikeRide('b1', START + DAY, { totalDistanceMeters: 50 * MILE }),
+  ];
+  const stats = computeStats(history);
+  const longest = stats.records.find((r) => r.category === 'longest_run');
+  assert.ok(longest);
+  assert.equal(longest.workoutId, 'w1', 'longest run should be from the running workout');
+});
+
+test('workouts without activityType default to running in stats', () => {
+  const history = [run('r1', START)];
+  // run() helper doesn't set activityType, so it's undefined → defaults to running
+  const stats = computeStats(history);
+  assert.ok(stats.totalDistanceMeters > 0, 'undefined activityType should be counted as running');
+});

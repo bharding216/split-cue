@@ -91,6 +91,7 @@ import { StravaPushButton } from '../../../src/strava/StravaPushButton';
 import { useStrava } from '../../../src/strava/useStrava';
 import { pushWorkoutToStrava } from '../../../src/strava/stravaService';
 import { useRunAnnotations } from '../../../src/hooks/useRunAnnotations';
+import { activityVerbs, resolveActivityType, type ActivityType } from '../../../src/workout/activityType';
 import { track } from '../../../src/analytics/track';
 import { requestReviewAfterRun } from '../../../src/review/storeReview';
 import { requestCalendarDate } from '../../../src/navigation/calendarFocus';
@@ -304,11 +305,13 @@ function ActiveWorkoutInner({
   const { access: locationAccess, request: requestLocation } = useLocationAccess();
   const locationAsked = useRef(false);
 
-  const { state } = runner;
+  const { state, capabilities, activityType } = runner;
+  const verbs = activityVerbs(activityType);
   const needsGps =
-    settings.paceTrackingEnabled ||
-    hasDistanceFeature(workout) ||
-    distanceProgressCuesNeedGps(settings);
+    capabilities.supportsGps &&
+    (settings.paceTrackingEnabled ||
+     hasDistanceFeature(workout) ||
+     distanceProgressCuesNeedGps(settings));
 
   // Pre-warm GPS while the user is on the setup screen, before pressing Start.
   // Stops automatically when the workout starts or the screen unmounts.
@@ -528,8 +531,12 @@ function ActiveWorkoutInner({
   const finishesRun = runner.isInFreeRun || (runner.isOpenEnded && state.currentIndex === state.intervals.length - 1);
 
   const handleStop = () => {
+    const discardTitle = activityType === 'indoor_cycling' ? 'Discard ride?' : 'Discard Run?';
+    const discardBody = activityType === 'indoor_cycling'
+      ? "Rides under a minute aren't saved."
+      : "Runs under a minute aren't saved.";
     if (runner.elapsedSeconds * 1000 < DISCARD_WINDOW_MS) {
-      Alert.alert('Discard Run?', "Runs under a minute aren't saved.", [
+      Alert.alert(discardTitle, discardBody, [
         { text: 'Keep Going', style: 'cancel' },
         {
           text: 'Discard',
@@ -542,21 +549,23 @@ function ActiveWorkoutInner({
       ]);
       return;
     }
+    const doneQuestion = activityType === 'indoor_cycling' ? 'Done riding?' : 'Done running?';
     if (runner.isInFreeRun) {
-      Alert.alert('Finish Activity', 'Done running?', [
+      Alert.alert('Finish activity', doneQuestion, [
         { text: 'Keep Going', style: 'cancel' },
         { text: 'Finish', onPress: () => runner.stop() },
       ]);
       return;
     }
     if (finishesRun) {
-      Alert.alert('Finish Run', 'Done running?', [
+      const finishTitle = activityType === 'indoor_cycling' ? 'Finish ride' : 'Finish run';
+      Alert.alert(finishTitle, doneQuestion, [
         { text: 'Keep Going', style: 'cancel' },
         { text: 'Finish', onPress: () => runner.skip() },
       ]);
       return;
     }
-    Alert.alert('End Workout', 'Are you sure you want to stop?', [
+    Alert.alert('End workout', 'Are you sure you want to stop?', [
       { text: 'Keep Going', style: 'cancel' },
       {
         text: 'Stop',
@@ -809,13 +818,13 @@ function ActiveWorkoutInner({
             onTestCue={handleTestCue}
           />
         )}
-        {needsGps && locationAccess && (
+        {capabilities.supportsGps && needsGps && locationAccess && (
           <PreRunLocationCard access={locationAccess} onAllow={handleAllowLocation} />
         )}
-        {needsGps && locationAccess === 'granted' && (
+        {capabilities.supportsGps && needsGps && locationAccess === 'granted' && (
           <BackgroundLocationCard placement="preRun" />
         )}
-        {needsGps && locationAccess === 'granted' && gpsReadiness.status !== 'off' && (
+        {capabilities.supportsGps && needsGps && locationAccess === 'granted' && gpsReadiness.status !== 'off' && (
           <GpsReadinessIndicator
             status={gpsReadiness.status}
             accuracy={gpsReadiness.accuracy}
@@ -828,16 +837,15 @@ function ActiveWorkoutInner({
           onPress={() => setSettingsVisible(true)}
           activeOpacity={0.7}
           accessibilityRole="button"
-          accessibilityLabel="Run settings"
+          accessibilityLabel="Workout settings"
         >
           <View style={styles.runSettingsBtnLeft}>
             <Ionicons name="settings-outline" size={18} color={Colors.textSecondary} />
             <View>
-              <Text style={styles.runSettingsBtnTitle}>Run settings</Text>
+              <Text style={styles.runSettingsBtnTitle}>Settings</Text>
               <Text style={styles.runSettingsBtnSub}>
                 {AUDIO_MODE_LABELS[settings.audioCueMode] ?? 'Silent'}
-                {' · '}
-                GPS {settings.paceTrackingEnabled ? 'on' : 'off'}
+                {capabilities.supportsGps ? ` · GPS ${settings.paceTrackingEnabled ? 'on' : 'off'}` : ''}
                 {settings.hrRecordEnabled ? ' · HR on' : ''}
               </Text>
             </View>
@@ -947,7 +955,7 @@ function ActiveWorkoutInner({
             <View style={styles.bigStartInner}>
               <Ionicons name="play" size={22} color={Colors.black} />
               <Text style={styles.bigStartText} maxFontSizeMultiplier={MaxFontScale.display}>
-                START RUN
+                {verbs.start.toUpperCase()}
               </Text>
             </View>
           </TouchableOpacity>
@@ -969,6 +977,7 @@ function ActiveWorkoutInner({
           settings={settings}
           onUpdate={onUpdateSettings}
           onClose={() => setSettingsVisible(false)}
+          supportsGps={capabilities.supportsGps}
         />
       </View>
     );
@@ -999,7 +1008,7 @@ function ActiveWorkoutInner({
               style={styles.doneIcon}
             />
             <Text style={styles.doneTitle} maxFontSizeMultiplier={MaxFontScale.display}>
-              Workout Complete
+              {activityType === 'indoor_cycling' ? 'Ride complete' : 'Workout Complete'}
             </Text>
           </>
         )}
@@ -1017,9 +1026,10 @@ function ActiveWorkoutInner({
           </Text>
         </View>
 
-        {(settings.paceTrackingEnabled ||
-          hasDistanceFeature(workout) ||
-          distanceProgressCuesNeedGps(settings)) &&
+        {capabilities.supportsDistance &&
+          (settings.paceTrackingEnabled ||
+           hasDistanceFeature(workout) ||
+           distanceProgressCuesNeedGps(settings)) &&
           runner.paceState.totalDistanceMeters > 0 && (
             <View style={styles.doneStatBlock}>
               <Text style={styles.doneStatLabel}>Distance</Text>
@@ -1033,7 +1043,8 @@ function ActiveWorkoutInner({
           )}
 
         {/* GPS context note when distance wasn't recorded */}
-        {needsGps &&
+        {capabilities.supportsGps &&
+          needsGps &&
           runner.paceState.totalDistanceMeters === 0 &&
           locationAccess === 'blocked' && (
           <Text style={styles.doneGpsNote}>
@@ -1164,7 +1175,11 @@ function ActiveWorkoutInner({
       {runner.isInFreeRun && (
         <View style={styles.freeRunBanner}>
           <Ionicons name="checkmark-circle" size={14} color={Colors.primary} />
-          <Text style={styles.freeRunBannerText}>Workout complete — additional running</Text>
+          <Text style={styles.freeRunBannerText}>
+            {activityType === 'indoor_cycling'
+              ? 'Workout complete \u2014 additional riding'
+              : 'Workout complete \u2014 additional running'}
+          </Text>
         </View>
       )}
 
@@ -1237,7 +1252,7 @@ function ActiveWorkoutInner({
         {/* Status indicators */}
         <RunStatusStrip
           gps={
-            !needsGps ? null
+            !capabilities.supportsGps || !needsGps ? null
               : runner.isPaceTracking
                 ? runner.paceState.currentPaceMinPerMile != null ? 'tracking' : 'acquiring'
                 : 'denied'
@@ -1246,8 +1261,8 @@ function ActiveWorkoutInner({
           voice={settings.audioCueMode === 'voice' || settings.audioCueMode === 'both'}
         />
 
-        {/* Workout distance target progress */}
-        {runner.workoutDistanceTarget != null && (
+        {/* Workout distance target progress — hidden for activities without distance */}
+        {capabilities.supportsDistance && runner.workoutDistanceTarget != null && (
           <View style={styles.distTargetBar}>
             <View style={styles.distTargetInfo}>
               <Text style={styles.distTargetLabel}>DISTANCE GOAL</Text>
@@ -1277,10 +1292,11 @@ function ActiveWorkoutInner({
           </View>
         )}
 
-        {/* Pace display (when tracking) */}
-        {(settings.paceTrackingEnabled ||
-          hasDistanceFeature(workout) ||
-          distanceProgressCuesNeedGps(settings)) &&
+        {/* Pace display (when tracking) — hidden for activities without GPS */}
+        {capabilities.supportsGps &&
+          (settings.paceTrackingEnabled ||
+           hasDistanceFeature(workout) ||
+           distanceProgressCuesNeedGps(settings)) &&
           runner.isPaceTracking && (
           <PaceDisplay
             paceState={runner.paceState}
@@ -1290,7 +1306,8 @@ function ActiveWorkoutInner({
         )}
 
         {/* GPS-off banner: shown when GPS is needed but location is denied */}
-        {needsGps &&
+        {capabilities.supportsGps &&
+          needsGps &&
           !runner.isPaceTracking &&
           locationAccess === 'blocked' && (
           <GpsOffBanner />
@@ -1382,7 +1399,9 @@ function ActiveWorkoutInner({
                   color={Colors.textPrimary}
                 />
               </TouchableOpacity>
-              <Text style={styles.controlLabel}>{finishesRun ? 'Finish' : 'Next segment'}</Text>
+              <Text style={styles.controlLabel}>
+                {finishesRun ? (activityType === 'indoor_cycling' ? 'Finish' : 'Finish') : 'Next segment'}
+              </Text>
             </View>
           </>
         ) : (
@@ -1461,11 +1480,13 @@ function MidRunSettingsSheet({
   settings,
   onUpdate,
   onClose,
+  supportsGps = true,
 }: {
   visible: boolean;
   settings: AppSettings;
   onUpdate: (partial: Partial<AppSettings>) => Promise<void>;
   onClose: () => void;
+  supportsGps?: boolean;
 }) {
   const large = useLargeText();
   return (
@@ -1695,8 +1716,8 @@ function MidRunSettingsSheet({
               )}
             </CollapsibleSection>
 
-            {/* ── Pace ── */}
-            <CollapsibleSection
+            {/* ── Pace — hidden for activities without GPS ── */}
+            {supportsGps && <CollapsibleSection
               title="Pace"
               icon="speedometer-outline"
               summary={
@@ -1836,7 +1857,7 @@ function MidRunSettingsSheet({
                   )}
                 </>
               )}
-            </CollapsibleSection>
+            </CollapsibleSection>}
 
             {/* ── Display ── */}
             <CollapsibleSection

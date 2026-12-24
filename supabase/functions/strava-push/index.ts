@@ -127,6 +127,7 @@ async function uploadActivityFile(
   dataType: "gpx" | "tcx",
   name: string,
   description: string,
+  sportType: string,
   trainer: boolean,
   stravaTags: string[],
 ): Promise<{ uploadId: number; activityId?: number }> {
@@ -138,7 +139,7 @@ async function uploadActivityFile(
   formData.append("data_type", dataType);
   formData.append("name", name);
   formData.append("description", description);
-  formData.append("sport_type", "Run");
+  formData.append("sport_type", sportType);
   if (trainer) formData.append("trainer", "1");
   for (const tag of stravaTags) formData.append(`tags[${tag}]`, "true");
 
@@ -200,15 +201,17 @@ async function createManualActivity(
   elapsedSeconds: number,
   distanceMeters: number | undefined,
   description: string,
+  sportType: string,
+  activityTypeStr: string,
   trainer: boolean,
   stravaTags: string[],
 ): Promise<{ activityId: number }> {
   const body = new URLSearchParams({
     name,
-    sport_type: "Run",
+    sport_type: sportType,
     start_date_local: startDate,
     elapsed_time: String(elapsedSeconds),
-    type: "Run",
+    type: activityTypeStr,
     description,
   });
 
@@ -245,6 +248,8 @@ interface PushRequest {
   completedAt: number; // epoch ms
   totalDurationMs: number;
   totalDistanceMeters?: number;
+  /** SplitCue activity type: 'running' | 'indoor_cycling'. Absent means 'running'. */
+  activityType?: string;
   /** TCX XML string — route-based uploads carry GPS + distance + HR;
    *  indoor uploads carry time + HR only. New app versions use this. */
   tcx?: string;
@@ -253,6 +258,17 @@ interface PushRequest {
   gpx?: string;
   tags?: string[];
   notes?: string;
+}
+
+/** Map SplitCue activity type to Strava sport_type and type values. */
+function stravaActivityType(activityType?: string): { sportType: string; type: string; trainer: boolean } {
+  switch (activityType) {
+    case 'indoor_cycling':
+      return { sportType: 'Ride', type: 'Ride', trainer: true };
+    case 'running':
+    default:
+      return { sportType: 'Run', type: 'Run', trainer: false };
+  }
 }
 
 function buildDescription(notes: string | undefined): string {
@@ -289,7 +305,7 @@ Deno.serve(async (req) => {
     }
 
     const body: PushRequest = await req.json();
-    const { workoutName, completedAt, totalDurationMs, totalDistanceMeters, tcx, gpx } = body;
+    const { workoutName, completedAt, totalDurationMs, totalDistanceMeters, tcx, gpx, activityType: rawActivityType } = body;
     const tags = Array.isArray(body.tags)
       ? body.tags.filter((t): t is string => typeof t === "string")
       : undefined;
@@ -298,6 +314,8 @@ Deno.serve(async (req) => {
     if (!workoutName || !completedAt || !totalDurationMs) {
       return errorResponse("workoutName, completedAt, and totalDurationMs are required", 400);
     }
+
+    const strava = stravaActivityType(rawActivityType);
 
     // Load the user's Strava connection
     const db = adminClient();
@@ -317,21 +335,22 @@ Deno.serve(async (req) => {
     const elapsedSeconds = Math.round(totalDurationMs / 1000);
     const startDate = new Date(completedAt - totalDurationMs).toISOString();
     const description = buildDescription(notes);
-    const trainer = tags?.includes("Treadmill") ?? false;
+    // Trainer flag: true for indoor cycling, or if the user tagged it as Treadmill
+    const trainer = strava.trainer || (tags?.includes("Treadmill") ?? false);
     const stravaTags = toStravaTags(tags);
 
     // Route: TCX (preferred) → GPX (legacy) → manual activity.
     // Both upload paths throw on failure — errors must NOT silently
     // fall through to manual activity creation.
     if (tcx) {
-      const result = await uploadActivityFile(accessToken, tcx, "tcx", workoutName, description, trainer, stravaTags);
+      const result = await uploadActivityFile(accessToken, tcx, "tcx", workoutName, description, strava.sportType, trainer, stravaTags);
       return jsonResponse({
         success: true,
         uploadId: result.uploadId,
         activityId: result.activityId,
       });
     } else if (gpx) {
-      const result = await uploadActivityFile(accessToken, gpx, "gpx", workoutName, description, trainer, stravaTags);
+      const result = await uploadActivityFile(accessToken, gpx, "gpx", workoutName, description, strava.sportType, trainer, stravaTags);
       return jsonResponse({
         success: true,
         uploadId: result.uploadId,
@@ -345,6 +364,8 @@ Deno.serve(async (req) => {
         elapsedSeconds,
         totalDistanceMeters,
         description,
+        strava.sportType,
+        strava.type,
         trainer,
         stravaTags,
       );

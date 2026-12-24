@@ -26,7 +26,7 @@ import {
 } from '../../src/workout/workoutTypes';
 import { loadHistory } from '../../src/workout/workoutStorage';
 import { setTempWorkout } from '../../src/workout/tempWorkoutCache';
-import { quickStartFactory } from '../../src/workout/quickStartDefaults';
+import { quickStartFactory, indoorBikeWorkout, loadIndoorBikeConfig } from '../../src/workout/quickStartDefaults';
 import { hapticTap } from '../../src/audio/haptics';
 import { useAuth } from '../../src/contexts/AuthContext';
 import { useTrainingPlan } from '../../src/contexts/TrainingPlanContext';
@@ -187,6 +187,12 @@ export default function HomeScreen() {
     router.push(`/workout/run/${draft.id}?autoStart=1` as any);
   };
 
+  const openIndoorBike = () => {
+    hapticTap();
+    track('home_indoor_bike_tapped');
+    router.push('/workout/indoor-bike' as any);
+  };
+
   const openQuickStart = (type: QuickStartType) => {
     hapticTap();
     track('home_template_tapped', { type });
@@ -266,6 +272,25 @@ export default function HomeScreen() {
             </View>
           </View>
           <Ionicons name="chevron-forward" size={20} color={Colors.black} />
+        </TouchableOpacity>
+
+        {/* ── Indoor bike ── */}
+        <TouchableOpacity
+          style={styles.indoorBikeCard}
+          onPress={openIndoorBike}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Indoor bike: record time and heart rate"
+          accessibilityHint="Opens indoor cycling workout configuration"
+        >
+          <View style={styles.indoorBikeLeft}>
+            <Ionicons name="bicycle-outline" size={20} color={Colors.textSecondary} />
+            <View>
+              <Text style={styles.indoorBikeTitle}>Indoor bike</Text>
+              <Text style={styles.indoorBikeSubtitle}>Record time and heart rate</Text>
+            </View>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
         </TouchableOpacity>
 
         {/* ── Workout templates ── */}
@@ -404,6 +429,34 @@ const styles = StyleSheet.create({
   freeRunSubtitle: {
     fontSize: FontSize.sm,
     color: 'rgba(0,0,0,0.65)',
+    marginTop: 1,
+  },
+
+  // Indoor bike
+  indoorBikeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.card,
+    borderRadius: BorderRadius.md,
+    padding: Spacing.md,
+    marginBottom: Spacing.lg,
+    borderWidth: 1,
+    borderColor: Colors.surfaceLight,
+  },
+  indoorBikeLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+  },
+  indoorBikeTitle: {
+    fontSize: FontSize.md,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  indoorBikeSubtitle: {
+    fontSize: FontSize.sm,
+    color: Colors.textMuted,
     marginTop: 1,
   },
 

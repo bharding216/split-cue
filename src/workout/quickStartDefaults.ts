@@ -21,9 +21,11 @@ import {
   type Intensity,
   type WorkoutBlock,
 } from './workoutTypes';
+import type { ActivityType } from './activityType';
 import { migrateToBlockModel } from './workoutStorage';
 
 const DEFAULTS_KEY = '@pacecue/quick_start_defaults';
+const INDOOR_BIKE_DEFAULTS_KEY = '@pacecue/indoor_bike_defaults';
 
 // ── Block-building helpers ───────────────────────────────────────────
 
@@ -329,3 +331,62 @@ export const QUICK_START_TILES: { type: QuickStartType; label: string; icon: str
   { type: 'custom', label: 'Custom', icon: 'settings-outline', color: '#94A3B8' },
   { type: 'free_run', label: 'Free Run', icon: 'footsteps-outline', color: '#A78BFA' },
 ];
+
+// ── Indoor Bike ──────────────────────────────────────────────────────
+
+export type IndoorBikeDuration = 'open' | 20 | 30 | 45 | 60;
+
+export interface IndoorBikeConfig {
+  duration: IndoorBikeDuration;
+  /** Custom duration in minutes (used only when duration is a number and not a preset). */
+  customMinutes?: number;
+}
+
+const DEFAULT_INDOOR_BIKE_CONFIG: IndoorBikeConfig = {
+  duration: 'open',
+};
+
+/** Build a WorkoutDefinition for an indoor cycling session. */
+export function indoorBikeWorkout(config: IndoorBikeConfig = DEFAULT_INDOOR_BIKE_CONFIG): WorkoutDefinition {
+  const now = Date.now();
+  const durationMinutes = config.duration === 'open' ? undefined : config.duration;
+
+  const blocks: WorkoutBlock[] = durationMinutes
+    ? [
+        seg('run', time(durationMinutes * 60), {
+          label: 'Ride',
+          intensity: 'easy',
+        }),
+      ]
+    : [
+        seg('run', { type: 'manual' }, {
+          label: 'Ride',
+          intensity: 'easy',
+        }),
+      ];
+
+  return {
+    id: generateId(),
+    name: durationMinutes ? `${durationMinutes} min ride` : 'Indoor bike',
+    blocks,
+    createdAt: now,
+    updatedAt: now,
+    activityType: 'indoor_cycling',
+  };
+}
+
+/** Load persisted indoor bike preferences. */
+export async function loadIndoorBikeConfig(): Promise<IndoorBikeConfig> {
+  try {
+    const raw = await AsyncStorage.getItem(INDOOR_BIKE_DEFAULTS_KEY);
+    if (!raw) return DEFAULT_INDOOR_BIKE_CONFIG;
+    return { ...DEFAULT_INDOOR_BIKE_CONFIG, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_INDOOR_BIKE_CONFIG;
+  }
+}
+
+/** Persist indoor bike preferences (independent from running preferences). */
+export async function saveIndoorBikeConfig(config: IndoorBikeConfig): Promise<void> {
+  await AsyncStorage.setItem(INDOOR_BIKE_DEFAULTS_KEY, JSON.stringify(config));
+}

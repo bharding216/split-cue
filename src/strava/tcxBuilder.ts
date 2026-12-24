@@ -14,6 +14,18 @@
 import type { RoutePoint } from '../workout/workoutTypes';
 import type { HrSample } from '../heartRate/hrTypes';
 import { heartRateAtTime } from '../heartRate/hrStats';
+import type { ActivityType } from '../workout/activityType';
+
+/** Map SplitCue activity types to TCX sport values. */
+export function tcxSport(activityType?: ActivityType): string {
+  switch (activityType) {
+    case 'indoor_cycling':
+      return 'Biking';
+    case 'running':
+    default:
+      return 'Running';
+  }
+}
 
 /** A track point only gets a heart rate from a reading this close in time. */
 const HR_TOLERANCE_MS = 5000;
@@ -42,8 +54,10 @@ export function buildTcx(
   durationMs: number,
   totalDistanceMeters?: number,
   heartRate?: HrSample[],
+  activityType?: ActivityType,
 ): string {
   const startIso = new Date(startTime).toISOString();
+  const sport = tcxSport(activityType);
 
   const lapDistance =
     totalDistanceMeters ??
@@ -53,7 +67,7 @@ export function buildTcx(
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2">',
     '  <Activities>',
-    '    <Activity Sport="Running">',
+    `    <Activity Sport="${sport}">`,
     `      <Id>${startIso}</Id>`,
     `      <Lap StartTime="${startIso}">`,
     `        <TotalTimeSeconds>${Math.round(durationMs / 1000)}</TotalTimeSeconds>`,
@@ -105,13 +119,15 @@ export function buildTcxFromHeartRate(
   startTime: number,
   durationMs: number,
   distanceMeters?: number,
+  activityType?: ActivityType,
 ): string {
   const startIso = new Date(startTime).toISOString();
+  const sport = tcxSport(activityType);
   const lines: string[] = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2">',
     '  <Activities>',
-    '    <Activity Sport="Running">',
+    `    <Activity Sport="${sport}">`,
     `      <Id>${startIso}</Id>`,
     `      <Lap StartTime="${startIso}">`,
     `        <TotalTimeSeconds>${Math.round(durationMs / 1000)}</TotalTimeSeconds>`,

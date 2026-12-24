@@ -17,6 +17,7 @@ import { loadHistory } from '../workout/workoutStorage';
 import type { SessionMeta } from '../hooks/useWorkoutRunner';
 import type { ActiveSessionSnapshot } from '../workout/activeSession';
 import type { WorkoutSource } from '../workout/tempWorkoutCache';
+import { resolveActivityType } from '../workout/activityType';
 
 /** A stopped run counts as done once this share of its planned time is covered. */
 export const QUALIFYING_PLANNED_FRACTION = 0.5;
@@ -48,6 +49,7 @@ export function buildWorkoutContext(
   const plannedSeconds = estimatedPlannedSeconds(intervals);
   const runSegments = intervals.filter((i) => i.segmentType === 'run');
   return {
+    activity_type: resolveActivityType(workout.activityType),
     workout_source: resolveWorkoutSource(meta),
     workout_origin: workout.origin ?? 'manual',
     workout_category: categorizeWorkout(workout),
@@ -129,6 +131,7 @@ export function orphanedSessionProps(
   const elapsedMs = engine.startedAt > 0 ? Math.max(0, endedAt - engine.startedAt - snapshot.pausedMs) : 0;
   const plannedMs = estimatedPlannedSeconds(engine.intervals) * 1000;
   return {
+    activity_type: resolveActivityType(snapshot.activityType ?? workout.activityType),
     workout_id: workout.id,
     workout_name: workout.name,
     workout_source: resolveWorkoutSource(snapshot.sessionMeta),

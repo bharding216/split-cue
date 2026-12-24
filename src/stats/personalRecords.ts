@@ -7,6 +7,7 @@
  */
 
 import type { CompletedWorkout, IntervalSplit, RoutePoint } from '../workout/workoutTypes';
+import { resolveActivityType } from '../workout/activityType';
 import { analyzeElevation, aggregateByTerrain } from '../pace/elevationAnalysis';
 import type { PaceUnit } from '../pace/paceTypes';
 import { formatDistance, formatPaceValue, metersPerUnit, paceSuffix } from '../units/format';
@@ -138,8 +139,14 @@ function formatElevation(meters: number): string {
 
 // ── Core computation ─────────────────────────────────────────────────
 
+/** Only running workouts — excludes indoor cycling and other non-running activities. */
+function runningOnly(history: CompletedWorkout[]): CompletedWorkout[] {
+  return history.filter((w) => resolveActivityType(w.activityType) === 'running');
+}
+
 /** Build the full records list from workout history. Display strings use `unit`. */
 function computeRecords(history: CompletedWorkout[], unit: PaceUnit): PersonalRecord[] {
+  const runs = runningOnly(history);
   const records: PersonalRecord[] = [];
 
   // ── Fastest split times for standard distances ──
@@ -159,7 +166,7 @@ function computeRecords(history: CompletedWorkout[], unit: PaceUnit): PersonalRe
     let bestTimeMs: number | null = null;
     let bestWorkout: CompletedWorkout | null = null;
 
-    for (const w of history) {
+    for (const w of runs) {
       if (!w.route || w.route.length < 2) continue;
       const time = timeForDistance(w.route, target.meters);
       if (time !== null && (bestTimeMs === null || time < bestTimeMs)) {
@@ -183,9 +190,9 @@ function computeRecords(history: CompletedWorkout[], unit: PaceUnit): PersonalRe
     }
   }
 
-  // ── Longest run (by distance) ──
+  // ── Longest run (by distance) — running only ──
   let longestDist: CompletedWorkout | null = null;
-  for (const w of history) {
+  for (const w of runs) {
     if (
       w.totalDistanceMeters &&
       w.totalDistanceMeters > 0 &&
@@ -229,9 +236,9 @@ function computeRecords(history: CompletedWorkout[], unit: PaceUnit): PersonalRe
     });
   }
 
-  // ── Best average pace (runs >= 1 mile) ──
+  // ── Best average pace (runs >= 1 mile) — running only ──
   let bestPace: { pace: number; workout: CompletedWorkout } | null = null;
-  for (const w of history) {
+  for (const w of runs) {
     const pace = avgPaceMinPerMile(w);
     if (pace !== null && (!bestPace || pace < bestPace.pace)) {
       bestPace = { pace, workout: w };
@@ -251,9 +258,9 @@ function computeRecords(history: CompletedWorkout[], unit: PaceUnit): PersonalRe
     });
   }
 
-  // ── Fastest uphill pace ──
+  // ── Fastest uphill pace — running only ──
   let bestUphill: { pace: number; workout: CompletedWorkout } | null = null;
-  for (const w of history) {
+  for (const w of runs) {
     if (!w.route || w.route.length < 10) continue;
     const analysis = analyzeElevation(w.route);
     if (!analysis) continue;
@@ -281,9 +288,9 @@ function computeRecords(history: CompletedWorkout[], unit: PaceUnit): PersonalRe
     });
   }
 
-  // ── Most elevation gain ──
+  // ── Most elevation gain — running only ──
   let maxGain: { gain: number; workout: CompletedWorkout } | null = null;
-  for (const w of history) {
+  for (const w of runs) {
     if (!w.route || w.route.length < 10) continue;
     const analysis = analyzeElevation(w.route);
     if (!analysis) continue;
@@ -327,10 +334,10 @@ function computeRecords(history: CompletedWorkout[], unit: PaceUnit): PersonalRe
     });
   }
 
-  // ── Biggest improvement on a repeated workout (average pace vs the previous run of it) ──
+  // ── Biggest improvement on a repeated workout — running only ──
   const lastPaceByWorkout = new Map<string, number>();
   let biggestGain: { secPerMile: number; workout: CompletedWorkout } | null = null;
-  for (const w of [...history].sort((a, b) => a.completedAt - b.completedAt)) {
+  for (const w of [...runs].sort((a, b) => a.completedAt - b.completedAt)) {
     const pace = avgPaceMinPerMile(w);
     if (pace === null) continue;
     const key = w.templateId ?? w.workoutId;
@@ -621,10 +628,13 @@ export function computeStats(
     };
   }
 
-  const totalDistanceMeters = history.reduce(
+  // Running distance only — cycling doesn't contribute to running mileage
+  const runs = runningOnly(history);
+  const totalDistanceMeters = runs.reduce(
     (sum, w) => sum + (w.totalDistanceMeters ?? 0),
     0,
   );
+  // Total training time includes all activities
   const totalDurationMs = history.reduce(
     (sum, w) => sum + w.totalDurationMs,
     0,
@@ -636,8 +646,10 @@ export function computeStats(
     totalDistanceMeters,
     totalDurationMs,
     totalWorkouts: history.length,
-    paceTrend: computePaceTrend(history),
-    distanceTrend: computeDistanceTrend(history),
+    // Pace and distance trends are running-only
+    paceTrend: computePaceTrend(runs),
+    distanceTrend: computeDistanceTrend(runs),
+    // Duration trend includes all activities
     durationTrend: computeDurationTrend(history),
   };
 }

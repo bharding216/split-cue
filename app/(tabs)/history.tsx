@@ -25,6 +25,7 @@ import { onSyncStatusChange } from '../../src/sync/cloudSync';
 import { formatDistance } from '../../src/units/format';
 import { DEFAULT_SETTINGS } from '../../src/workout/workoutTypes';
 import type { PaceUnit } from '../../src/pace/paceTypes';
+import { resolveActivityType, activityIcon } from '../../src/workout/activityType';
 import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../src/constants/theme';
 
 /* ── Types ──────────────────────────────────────────────────────────── */
@@ -84,6 +85,11 @@ export default function HistoryScreen() {
     });
   }, [reload]);
 
+  const hasMixedActivities = useMemo(
+    () => history.some((h) => resolveActivityType(h.activityType) !== 'running'),
+    [history],
+  );
+
   // Build sections grouped by month
   const sections = useMemo<Section[]>(() => {
     const groups = new Map<string, HistoryItem[]>();
@@ -130,7 +136,9 @@ export default function HistoryScreen() {
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>{section.title}</Text>
             <Text style={styles.sectionSummary}>
-              {section.runCount} {section.runCount === 1 ? 'run' : 'runs'}
+              {section.runCount} {hasMixedActivities
+                ? (section.runCount === 1 ? 'workout' : 'workouts')
+                : (section.runCount === 1 ? 'run' : 'runs')}
               {section.totalDistanceMeters > 0
                 ? ` \u00b7 ${formatDistance(section.totalDistanceMeters, paceUnit)}`
                 : ''}
@@ -139,24 +147,40 @@ export default function HistoryScreen() {
         )}
         renderItem={({ item }) => {
           const entry = item.entry;
+          const entryActivity = resolveActivityType(entry.activityType);
+          const isCycling = entryActivity === 'indoor_cycling';
+          const accentColor = isCycling ? Colors.accent : Colors.primary;
           return (
             <TouchableOpacity
               style={styles.card}
               onPress={() => handleViewRun(entry.id)}
               activeOpacity={0.7}
             >
-              <View style={[styles.cardAccent, { backgroundColor: Colors.primary }]} />
+              <View style={[styles.cardAccent, { backgroundColor: accentColor }]} />
               <View style={styles.cardBody}>
-                <Text style={styles.cardName} numberOfLines={1}>
-                  {entry.workoutName}
-                </Text>
+                <View style={styles.cardNameRow}>
+                  {hasMixedActivities && (
+                    <Ionicons
+                      name={activityIcon(entryActivity) as any}
+                      size={14}
+                      color={Colors.textMuted}
+                      style={{ marginRight: 6 }}
+                    />
+                  )}
+                  <Text style={styles.cardName} numberOfLines={1}>
+                    {entry.workoutName}
+                  </Text>
+                </View>
                 <Text style={styles.cardMeta}>
                   {formatDate(entry.completedAt)}
-                  {entry.totalDistanceMeters != null && entry.totalDistanceMeters > 0
+                  {!isCycling && entry.totalDistanceMeters != null && entry.totalDistanceMeters > 0
                     ? ` \u00b7 ${formatDistance(entry.totalDistanceMeters, paceUnit)}`
                     : ''}
                   {' \u00b7 '}
                   {formatTime(Math.floor(entry.totalDurationMs / 1000))}
+                  {isCycling && entry.heartRate
+                    ? ` \u00b7 ${entry.heartRate.avg} bpm avg`
+                    : ''}
                 </Text>
               </View>
               <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
@@ -174,7 +198,7 @@ export default function HistoryScreen() {
               No history yet
             </Text>
             <Text style={styles.emptyText}>
-              Complete a workout and it will show up here.
+              Every running story starts somewhere.
             </Text>
           </View>
         }
@@ -245,6 +269,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  cardNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   cardName: {
     fontSize: FontSize.md,

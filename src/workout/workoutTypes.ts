@@ -155,6 +155,8 @@ export interface WorkoutDefinition {
   lastUsedAt?: number;
   createdAt: number;
   updatedAt: number;
+  /** What the athlete is doing. Absent means 'running' (backward compat). */
+  activityType?: import('./activityType').ActivityType;
 }
 
 // ── Label presets ────────────────────────────────────────────────────
@@ -348,6 +350,8 @@ export interface CompletedWorkout {
     stationaryCount: number;
     speedComparisons?: { ts: number; dopplerMps: number; positionalMps: number; bias: number }[];
   };
+  /** What the athlete was doing. Absent means 'running' (backward compat). */
+  activityType?: import('./activityType').ActivityType;
 }
 
 // ── Settings ─────────────────────────────────────────────────────────
