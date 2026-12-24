@@ -288,8 +288,8 @@ export function RouteMap({
   const initialRegion = useMemo(() => boundingRegion(coordinates), [coordinates]);
 
   const paceSegments = useMemo(
-    () => (overlay === 'pace' ? buildPaceSegments(route, paceUnit) : []),
-    [route, paceUnit, overlay],
+    () => buildPaceSegments(route, paceUnit),
+    [route, paceUnit],
   );
 
   const intervalMarkers = useMemo(
@@ -414,13 +414,17 @@ export function RouteMap({
 
   const mapLayers = (
     <>
-      {/* Route line — single color or pace heatmap */}
-      {overlay === 'pace' && paceSegments.length > 0 ? (
+      {/* Route line — single color or pace heatmap.
+         Always render the same set of Polyline children so the native
+         map doesn't need to add/remove overlays on toggle — just swap
+         the color prop.  Falls back to one Polyline when there aren't
+         enough points for pace segmentation. */}
+      {paceSegments.length > 0 ? (
         paceSegments.map((seg, i) => (
           <Polyline
-            key={`pace-${i}`}
+            key={`seg-${i}`}
             coordinates={seg.coordinates}
-            strokeColor={seg.color}
+            strokeColor={overlay === 'pace' ? seg.color : Colors.accent}
             strokeWidth={4}
           />
         ))

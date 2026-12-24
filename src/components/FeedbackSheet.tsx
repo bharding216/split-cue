@@ -19,6 +19,8 @@ import {
   Platform,
   Alert,
   Keyboard,
+  ScrollView,
+  Pressable,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -94,6 +96,7 @@ export function FeedbackSheet({ visible, onDismiss, screen }: FeedbackSheetProps
   }, []);
 
   const handleDismiss = useCallback(() => {
+    Keyboard.dismiss();
     onDismiss();
     // Reset after animation
     setTimeout(reset, 300);
@@ -183,6 +186,17 @@ export function FeedbackSheet({ visible, onDismiss, screen }: FeedbackSheetProps
           onDismiss={handleDismiss}
           style={[styles.sheet, { paddingBottom: insets.bottom + Spacing.lg }]}
         >
+          {/* Close button — always visible regardless of keyboard state */}
+          <Pressable
+            onPress={handleDismiss}
+            hitSlop={12}
+            style={styles.closeBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+          >
+            <Ionicons name="close" size={24} color={Colors.textSecondary} />
+          </Pressable>
+
           {submitted ? (
             <View style={styles.successContainer}>
               <Ionicons name="checkmark-circle" size={56} color={Colors.primary} />
@@ -201,7 +215,11 @@ export function FeedbackSheet({ visible, onDismiss, screen }: FeedbackSheetProps
               </TouchableOpacity>
             </View>
           ) : (
-            <>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              bounces={false}
+            >
               <Text style={styles.title}>Help improve SplitCue</Text>
               <Text style={styles.subtitle}>
                 Your feedback goes directly to the developer.
@@ -306,7 +324,7 @@ export function FeedbackSheet({ visible, onDismiss, screen }: FeedbackSheetProps
                   )}
                 </TouchableOpacity>
               )}
-            </>
+            </ScrollView>
           )}
         </SheetContainer>
       </KeyboardAvoidingView>
@@ -329,6 +347,18 @@ const styles = StyleSheet.create({
     borderTopRightRadius: BorderRadius.xl,
     paddingHorizontal: Spacing.lg,
     maxHeight: '90%',
+  },
+  closeBtn: {
+    position: 'absolute',
+    top: Spacing.md,
+    right: Spacing.md,
+    zIndex: 1,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: Colors.surfaceLight,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 
   title: {

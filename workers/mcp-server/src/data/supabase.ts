@@ -28,11 +28,54 @@ export interface CloudWorkoutRow {
 }
 
 export interface HrSamplesRow {
-  id: string;
   user_id: string;
   history_id: string;
-  data: unknown;
+  encoding_version: number;
+  sample_count: number;
+  samples: EncodedHeartRate;
   created_at: string;
+}
+
+/** Compact encoding stored in workout_hr_samples.samples (JSONB). */
+export interface EncodedHeartRate {
+  v: number;
+  /** Wall-clock time of the first reading (epoch ms). */
+  startTs: number;
+  /** Delta workout-time (ms) since the previous reading. */
+  t: number[];
+  /** Delta wall-clock time (ms) since the previous reading. */
+  ts: number[];
+  bpm: number[];
+}
+
+/** One decoded heart rate reading. */
+export interface DecodedHrSample {
+  /** Workout time excluding pauses (ms). */
+  t: number;
+  /** Wall-clock time (epoch ms). */
+  ts: number;
+  bpm: number;
+}
+
+/** Decode the delta-encoded samples into absolute timestamps. */
+export function decodeHeartRate(encoded: EncodedHeartRate): DecodedHrSample[] | null {
+  if (encoded.v !== 1) return null;
+  if (
+    !Array.isArray(encoded.t) ||
+    !Array.isArray(encoded.ts) ||
+    !Array.isArray(encoded.bpm)
+  ) return null;
+  if (encoded.t.length !== encoded.bpm.length || encoded.ts.length !== encoded.bpm.length) return null;
+
+  const samples: DecodedHrSample[] = [];
+  let t = 0;
+  let ts = encoded.startTs ?? 0;
+  for (let i = 0; i < encoded.bpm.length; i++) {
+    t += encoded.t[i];
+    ts += encoded.ts[i];
+    samples.push({ t, ts, bpm: encoded.bpm[i] });
+  }
+  return samples;
 }
 
 /** Shape of CompletedWorkout stored as JSONB in cloud_history.data */
@@ -228,7 +271,7 @@ export async function fetchHrSamples(
   const params = new URLSearchParams();
   params.set('user_id', `eq.${userId}`);
   params.set('history_id', `eq.${historyId}`);
-  params.set('select', 'id,user_id,history_id,data,created_at');
+  params.set('select', 'user_id,history_id,encoding_version,sample_count,samples,created_at');
   params.set('limit', '1');
 
   const rows = await query<HrSamplesRow>(env, 'workout_hr_samples', params);

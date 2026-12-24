@@ -147,6 +147,9 @@ export default function ConfigureWorkoutScreen() {
     try {
       await save();
       hapticSuccess();
+      // Refresh the snapshot so the unsaved-edits guard no longer fires.
+      const current = latestRef.current ?? workout;
+      if (current) initialSnapshot.current = JSON.stringify(stripMeta(current));
     } catch {
       hapticWarning();
       Alert.alert('Save Failed', 'Your workout could not be saved. Please try again.');
