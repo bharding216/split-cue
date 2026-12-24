@@ -1663,21 +1663,26 @@ function MidRunSettingsSheet({
               })()}
             >
               <Text style={sheetStyles.sectionSub}>
-                {settings.progressCueBasis === 'auto'
-                  ? 'Elapsed time in timed intervals and Free Runs, distance and time in distance intervals. Pace is set separately below.'
-                  : settings.progressCueBasis === 'distance'
-                    ? 'Announce distance covered during each interval. Pace is set separately below.'
-                    : 'Announce elapsed time during intervals. Pace is set separately below.'}
+                {!supportsGps
+                  ? 'Announce elapsed time during intervals.'
+                  : settings.progressCueBasis === 'auto'
+                    ? 'Elapsed time in timed intervals and Free Runs, distance and time in distance intervals. Pace is set separately below.'
+                    : settings.progressCueBasis === 'distance'
+                      ? 'Announce distance covered during each interval. Pace is set separately below.'
+                      : 'Announce elapsed time during intervals. Pace is set separately below.'}
               </Text>
-              <CueBasisToggle
-                value={settings.progressCueBasis}
-                options={PROGRESS_CUE_BASES}
-                onChange={(progressCueBasis) => onUpdate({ progressCueBasis })}
-              />
-              {settings.progressCueBasis === 'auto' && (
+              {/* Basis toggle hidden for indoor activities — distance is not available */}
+              {supportsGps && (
+                <CueBasisToggle
+                  value={settings.progressCueBasis}
+                  options={PROGRESS_CUE_BASES}
+                  onChange={(progressCueBasis) => onUpdate({ progressCueBasis })}
+                />
+              )}
+              {supportsGps && settings.progressCueBasis === 'auto' && (
                 <Text style={sheetStyles.stepLabel}>{AUTO_TIME_STEP_LABEL}</Text>
               )}
-              {settings.progressCueBasis !== 'distance' && (
+              {(!supportsGps || settings.progressCueBasis !== 'distance') && (
                 <View style={sheetStyles.chipRow}>
                   {TIME_ANNOUNCE_OPTIONS.map((opt) => (
                     <TouchableOpacity
@@ -1704,10 +1709,10 @@ function MidRunSettingsSheet({
                   ))}
                 </View>
               )}
-              {settings.progressCueBasis === 'auto' && (
+              {supportsGps && settings.progressCueBasis === 'auto' && (
                 <Text style={sheetStyles.stepLabel}>{AUTO_DISTANCE_STEP_LABEL}</Text>
               )}
-              {settings.progressCueBasis !== 'time' && (
+              {supportsGps && settings.progressCueBasis !== 'time' && (
                 <CueDistanceChips
                   value={settings.progressCueDistance}
                   unit={settings.paceUnit}

@@ -129,7 +129,7 @@ export function suggestNextPlannedRun(
         ],
         createdAt: Date.now(),
         updatedAt: Date.now(),
-      };
+      } as WorkoutDefinition;
 
   return {
     workout,

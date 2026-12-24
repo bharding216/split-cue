@@ -409,7 +409,7 @@ function announceInterval(cue: CueType, ctx: CueContext = {}): void {
     return;
   }
   if (cue === 'workoutCompleteContinue') {
-    speak(WORKOUT_COMPLETE_CONTINUE_TEXT);
+    speak(ctx.completionContinueText ?? WORKOUT_COMPLETE_CONTINUE_TEXT);
     return;
   }
   const phrase =

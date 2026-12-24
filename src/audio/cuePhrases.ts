@@ -59,6 +59,8 @@ export interface CueContext {
   paceUnit?: PaceUnit; // unit for target pace announcement
   targetHeartRate?: number; // target heart rate in bpm for current interval
   nextTargetHeartRate?: number; // target heart rate in bpm for next interval
+  /** Override text for the "workout complete, continue …" cue (cycling vs running). */
+  completionContinueText?: string;
 }
 
 /** A spoken phrase: the clips that play it in the premium voice, and the text device TTS speaks. */
@@ -69,6 +71,7 @@ export interface CuePhrase {
 
 export const WORKOUT_COMPLETE_TEXT = 'Workout complete. Great job.';
 export const WORKOUT_COMPLETE_CONTINUE_TEXT = 'Workout complete. Continue running or finish when you\'re ready.';
+export const RIDE_COMPLETE_CONTINUE_TEXT = 'Workout complete. Continue riding or finish when you\'re ready.';
 export const PACE_UNAVAILABLE_TEXT = 'Pace unavailable';
 export const ACQUIRING_GPS_TEXT = 'Acquiring GPS';
 export const VOICE_PREVIEW_TEXT = 'Starting warmup.';

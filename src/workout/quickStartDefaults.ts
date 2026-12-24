@@ -32,7 +32,7 @@ const INDOOR_BIKE_DEFAULTS_KEY = '@pacecue/indoor_bike_defaults';
 function seg(
   segmentType: SegmentType,
   target: SegmentTarget,
-  opts?: { label?: string; intensity?: Intensity },
+  opts?: { label?: string; intensity?: Intensity; targetHeartRate?: number },
 ): Segment {
   return {
     id: generateId(),
@@ -41,6 +41,7 @@ function seg(
     target,
     label: opts?.label,
     intensity: opts?.intensity,
+    ...(opts?.targetHeartRate != null ? { targetHeartRate: opts.targetHeartRate } : {}),
   };
 }
 
@@ -340,6 +341,8 @@ export interface IndoorBikeConfig {
   duration: IndoorBikeDuration;
   /** Custom duration in minutes (used only when duration is a number and not a preset). */
   customMinutes?: number;
+  /** Optional heart-rate target in bpm for the ride segment. */
+  targetHeartRate?: number;
 }
 
 const DEFAULT_INDOOR_BIKE_CONFIG: IndoorBikeConfig = {
@@ -351,19 +354,15 @@ export function indoorBikeWorkout(config: IndoorBikeConfig = DEFAULT_INDOOR_BIKE
   const now = Date.now();
   const durationMinutes = config.duration === 'open' ? undefined : config.duration;
 
+  const segOpts: { label: string; intensity: Intensity; targetHeartRate?: number } = {
+    label: 'Ride',
+    intensity: 'easy',
+    ...(config.targetHeartRate != null ? { targetHeartRate: config.targetHeartRate } : {}),
+  };
+
   const blocks: WorkoutBlock[] = durationMinutes
-    ? [
-        seg('run', time(durationMinutes * 60), {
-          label: 'Ride',
-          intensity: 'easy',
-        }),
-      ]
-    : [
-        seg('run', { type: 'manual' }, {
-          label: 'Ride',
-          intensity: 'easy',
-        }),
-      ];
+    ? [seg('run', time(durationMinutes * 60), segOpts)]
+    : [seg('run', { type: 'manual' }, segOpts)];
 
   return {
     id: generateId(),

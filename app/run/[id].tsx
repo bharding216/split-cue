@@ -28,6 +28,7 @@ import {
   WORKOUT_NOTES_MAX_LENGTH,
   type WorkoutDefinition,
 } from '../../src/workout/workoutTypes';
+import { resolveActivityType, getActivityCapabilities, activityVerbs, activityIcon } from '../../src/workout/activityType';
 import {
   loadHistory,
   loadWorkouts,
@@ -367,6 +368,10 @@ export default function RunDetailsScreen() {
     });
   }, [id]);
 
+  const activity = useMemo(() => resolveActivityType(run?.activityType), [run?.activityType]);
+  const caps = useMemo(() => getActivityCapabilities(activity), [activity]);
+  const verbs = useMemo(() => activityVerbs(activity), [activity]);
+
   const elevation = useMemo(() => {
     if (!run?.route || run.route.length < 2) return null;
     return analyzeElevation(run.route);
@@ -416,8 +421,8 @@ export default function RunDetailsScreen() {
     return (
       <View style={styles.centered}>
         <Ionicons name="alert-circle-outline" size={48} color={Colors.textMuted} />
-        <Text style={styles.emptyTitle}>Run Not Found</Text>
-        <Text style={styles.emptyText}>This run may have been deleted.</Text>
+        <Text style={styles.emptyTitle}>Workout not found</Text>
+        <Text style={styles.emptyText}>This workout may have been deleted.</Text>
       </View>
     );
   }
@@ -461,7 +466,7 @@ export default function RunDetailsScreen() {
             </Text>
             <Text style={styles.statLabel}>Duration</Text>
           </View>
-          {run.totalDistanceMeters != null && run.totalDistanceMeters > 0 && (
+          {caps.supportsDistance && run.totalDistanceMeters != null && run.totalDistanceMeters > 0 && (
             <View style={[styles.statCard, large && styles.statCardLarge]}>
               <Text
                 style={[styles.statValue, { color: Colors.accent }]}
@@ -482,15 +487,15 @@ export default function RunDetailsScreen() {
           )}
         </View>
 
-        {run.weather && (
+        {caps.supportsWeather && run.weather && (
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Conditions</Text>
             <RunWeatherCard weather={run.weather} paceUnit={paceUnit} />
           </View>
         )}
 
-        {/* Route map */}
-        {run.route && run.route.length >= 2 && (
+        {/* Route map — hidden for indoor activities */}
+        {caps.supportsGps && run.route && run.route.length >= 2 && (
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Route</Text>
             <RouteMap
@@ -503,8 +508,8 @@ export default function RunDetailsScreen() {
           </View>
         )}
 
-        {/* Elevation */}
-        {elevation && run.route && (
+        {/* Elevation — hidden for indoor activities */}
+        {caps.supportsGps && elevation && run.route && (
           <View style={styles.section}>
             <ElevationProfile
               route={run.route}
@@ -589,7 +594,9 @@ export default function RunDetailsScreen() {
             activeOpacity={0.7}
           >
             <Ionicons name="play" size={16} color={Colors.black} />
-            <Text style={styles.actionBtnText}>Repeat Workout</Text>
+            <Text style={styles.actionBtnText}>
+              {activity === 'indoor_cycling' ? 'Ride again' : 'Repeat workout'}
+            </Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.actionBtnSecondary, large && styles.actionBtnLarge]}

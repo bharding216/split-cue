@@ -25,7 +25,7 @@ import { onSyncStatusChange } from '../../src/sync/cloudSync';
 import { formatDistance } from '../../src/units/format';
 import { DEFAULT_SETTINGS } from '../../src/workout/workoutTypes';
 import type { PaceUnit } from '../../src/pace/paceTypes';
-import { resolveActivityType, activityIcon } from '../../src/workout/activityType';
+import { resolveActivityType, activityIcon, type ActivityType } from '../../src/workout/activityType';
 import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../src/constants/theme';
 
 /* ── Types ──────────────────────────────────────────────────────────── */
@@ -90,10 +90,25 @@ export default function HistoryScreen() {
     [history],
   );
 
+  const [activityFilter, setActivityFilter] = useState<'all' | ActivityType>('all');
+
+  // Reset filter when mixed activities change (e.g. all cycling deleted)
+  useEffect(() => {
+    if (!hasMixedActivities && activityFilter !== 'all') setActivityFilter('all');
+  }, [hasMixedActivities, activityFilter]);
+
+  const filteredHistory = useMemo(
+    () =>
+      activityFilter === 'all'
+        ? history
+        : history.filter((h) => resolveActivityType(h.activityType) === activityFilter),
+    [history, activityFilter],
+  );
+
   // Build sections grouped by month
   const sections = useMemo<Section[]>(() => {
     const groups = new Map<string, HistoryItem[]>();
-    for (const entry of history) {
+    for (const entry of filteredHistory) {
       const key = monthKey(entry.completedAt);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push({ kind: 'completed', entry });
@@ -124,11 +139,33 @@ export default function HistoryScreen() {
 
   return (
     <View style={styles.container}>
+      {hasMixedActivities && (
+        <View style={styles.filterRow}>
+          {([
+            { value: 'all' as const, label: 'All', icon: undefined },
+            { value: 'running' as const, label: 'Running', icon: 'footsteps-outline' },
+            { value: 'indoor_cycling' as const, label: 'Indoor bike', icon: 'bicycle-outline' },
+          ] as const).map(({ value, label, icon }) => {
+            const active = activityFilter === value;
+            return (
+              <TouchableOpacity
+                key={value}
+                style={[styles.filterChip, active && styles.filterChipActive]}
+                onPress={() => setActivityFilter(value)}
+                activeOpacity={0.7}
+              >
+                {icon && <Ionicons name={icon as any} size={13} color={active ? Colors.primary : Colors.textMuted} />}
+                <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                  {label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      )}
       <SectionList
         sections={sections}
-        keyExtractor={(item) =>
-          item.kind === 'completed' ? item.entry.id : item.pw.id
-        }
+        keyExtractor={(item) => item.entry.id}
         contentContainerStyle={styles.list}
         showsVerticalScrollIndicator={false}
         stickySectionHeadersEnabled={false}
@@ -213,6 +250,35 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: Colors.background,
+  },
+  filterRow: {
+    flexDirection: 'row',
+    paddingHorizontal: Spacing.md,
+    paddingTop: Spacing.sm,
+    gap: Spacing.xs,
+  },
+  filterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 6,
+    paddingHorizontal: Spacing.sm + 2,
+    borderRadius: BorderRadius.md,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.surfaceLight,
+  },
+  filterChipActive: {
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primary + '18',
+  },
+  filterChipText: {
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    color: Colors.textMuted,
+  },
+  filterChipTextActive: {
+    color: Colors.primary,
   },
   centered: {
     flex: 1,

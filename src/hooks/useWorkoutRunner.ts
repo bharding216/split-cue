@@ -66,6 +66,8 @@ import {
   paceCue,
   heartRateCue,
   GPS_OFF_CUE_TEXT,
+  WORKOUT_COMPLETE_CONTINUE_TEXT,
+  RIDE_COMPLETE_CONTINUE_TEXT,
   type CueContext,
   type CuePhrase,
 } from '../audio/cuePhrases';
@@ -194,6 +196,11 @@ function samplesToRoute(
  * Wrap the engine's continueAsFreeRun to relabel the continuation interval
  * for the current activity type. Running uses "Free Run"; cycling uses "Open ride".
  */
+/** Activity-appropriate completion-continue cue text. */
+function completionContinueText(activity: ActivityType): string {
+  return activity === 'indoor_cycling' ? RIDE_COMPLETE_CONTINUE_TEXT : WORKOUT_COMPLETE_CONTINUE_TEXT;
+}
+
 function continueActivity(state: EngineState, activity: ActivityType): EngineState {
   const continued = continueAsFreeRun(state);
   if (activity === 'indoor_cycling') {
@@ -752,7 +759,7 @@ export function useWorkoutRunner(
             engineRef.current = continued;
             setEngine(continued);
             markIntervalStart();
-            playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, {});
+            playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, { completionContinueText: completionContinueText(activityType) });
             if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
             firedWarnings.current.clear();
             firedCountdowns.current.clear();
@@ -808,7 +815,7 @@ export function useWorkoutRunner(
                 engineRef.current = continued;
                 setEngine(continued);
                 markIntervalStart();
-                playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, {});
+                playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, { completionContinueText: completionContinueText(activityType) });
                 if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
                 firedWarnings.current.clear();
                 firedCountdowns.current.clear();
@@ -863,7 +870,7 @@ export function useWorkoutRunner(
           engineRef.current = continued;
           setEngine(continued);
           markIntervalStart();
-          playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, {});
+          playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, { completionContinueText: completionContinueText(activityType) });
           if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
           firedWarnings.current.clear();
           firedCountdowns.current.clear();
@@ -899,7 +906,8 @@ export function useWorkoutRunner(
           const textPhrase = (text: string): CuePhrase => ({ clips: [text], text });
 
           const progressBasis = settingsNow.progressCueBasis;
-          if (progressBasis === 'auto' && isDistanceInterval(ci)) {
+          // Distance-based progress cues require GPS — skip for indoor activities
+          if (usesGpsRef.current && progressBasis === 'auto' && isDistanceInterval(ci)) {
             const step = cueDistanceMeters(settingsNow.progressCueDistance, settingsNow.paceUnit);
             const mark = nextCueMark(intervalDist, step, lastProgressMark.current);
             if (mark != null) {
@@ -908,7 +916,7 @@ export function useWorkoutRunner(
                 distanceSplitCue(mark * step, elapsedSec, settingsNow.paceUnit, ci.distanceMeters),
               );
             }
-          } else if (progressBasis === 'distance') {
+          } else if (usesGpsRef.current && progressBasis === 'distance') {
             const step = cueDistanceMeters(settingsNow.progressCueDistance, settingsNow.paceUnit);
             const mark = nextCueMark(intervalDist, step, lastProgressMark.current);
             if (mark != null) {
@@ -924,7 +932,10 @@ export function useWorkoutRunner(
             }
           }
 
+          // Pace cues require an active GPS tracker — suppress for indoor cycling
+          // and any other activity where GPS was never started.
           const wantPace =
+            usesGpsRef.current &&
             settingsNow.paceMode === 'announce' &&
             (!settingsNow.paceCueOnlyWithTarget || ci.targetPace != null);
           const currentPaceCue = () => {
@@ -973,7 +984,8 @@ export function useWorkoutRunner(
           }
 
           // Total-distance callouts (workout-level, skip during distance intervals with active progress cues)
-          if (settingsNow.distanceCalloutEnabled) {
+          // Requires GPS — suppressed for indoor activities.
+          if (usesGpsRef.current && settingsNow.distanceCalloutEnabled) {
             const totalDist = paceTrackerRef.current.getPaceState().totalDistanceMeters;
             const calloutStep = cueDistanceMeters(settingsNow.distanceCalloutStep, settingsNow.paceUnit);
             const skipForDistInterval =
@@ -1375,7 +1387,7 @@ export function useWorkoutRunner(
       engineRef.current = continued;
       setEngine(continued);
       markIntervalStart();
-      playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, {});
+      playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, { completionContinueText: completionContinueText(activityType) });
       if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
       firedWarnings.current.clear();
       firedCountdowns.current.clear();

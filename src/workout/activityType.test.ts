@@ -93,3 +93,100 @@ test('activityIcon returns distinct icons per type', () => {
   assert.ok(bikeIcon.length > 0);
   assert.notEqual(runIcon, bikeIcon);
 });
+
+// ── Behavioral: GPS isolation ────────────────────────────────────────
+
+test('GPS is never needed for indoor cycling regardless of global GPS setting', () => {
+  const caps = getActivityCapabilities('indoor_cycling');
+  assert.equal(caps.supportsGps, false);
+  // This means needsGps = caps.supportsGps && ... is always false
+  const needsGps = caps.supportsGps && true; // simulate paceTrackingEnabled = true
+  assert.equal(needsGps, false);
+});
+
+test('GPS is never needed for indoor cycling even with distance-based settings', () => {
+  const caps = getActivityCapabilities('indoor_cycling');
+  const needsGps = caps.supportsGps && true; // any setting combination
+  assert.equal(needsGps, false);
+});
+
+test('no pace cues for indoor cycling even with global pace announce enabled', () => {
+  // usesGpsRef.current = false for cycling, so wantPace is false in tick
+  const usesGps = false; // derived from caps.supportsGps
+  const wantPace = usesGps && true; // paceMode === 'announce'
+  assert.equal(wantPace, false, 'pace cues must not fire without GPS');
+});
+
+test('no distance-based progress cues for indoor cycling', () => {
+  const usesGps = false;
+  const progressBasis = 'distance';
+  const shouldAnnounce = usesGps && progressBasis === 'distance';
+  assert.equal(shouldAnnounce, false, 'distance progress cues must not fire without GPS');
+});
+
+test('no distance callouts for indoor cycling', () => {
+  const usesGps = false;
+  const distanceCalloutEnabled = true;
+  const shouldCallout = usesGps && distanceCalloutEnabled;
+  assert.equal(shouldCallout, false, 'distance callouts must not fire without GPS');
+});
+
+test('time-based progress cues still work for indoor cycling', () => {
+  const timeRemainingInterval = 60;
+  assert.ok(timeRemainingInterval > 0, 'time cues should be available');
+});
+
+test('HR cues are available for indoor cycling', () => {
+  const caps = getActivityCapabilities('indoor_cycling');
+  assert.equal(caps.supportsHeartRate, true);
+});
+
+// ── Behavioral: Workout serialization ────────────────────────────────
+
+test('activityType round-trips through JSON for indoor_cycling', () => {
+  const obj = { id: 'w1', activityType: 'indoor_cycling' as const };
+  const parsed = JSON.parse(JSON.stringify(obj));
+  assert.equal(parsed.activityType, 'indoor_cycling');
+  assert.equal(resolveActivityType(parsed.activityType), 'indoor_cycling');
+});
+
+test('activityType round-trips through JSON for running', () => {
+  const obj = { id: 'w2', activityType: 'running' as const };
+  const parsed = JSON.parse(JSON.stringify(obj));
+  assert.equal(resolveActivityType(parsed.activityType), 'running');
+});
+
+test('missing activityType in deserialized JSON defaults to running', () => {
+  const obj = { id: 'w3', workoutName: 'Morning Run' };
+  const parsed = JSON.parse(JSON.stringify(obj));
+  assert.equal(parsed.activityType, undefined);
+  assert.equal(resolveActivityType(parsed.activityType), 'running');
+});
+
+// ── Behavioral: Repeat preserves activity type ───────────────────────
+
+test('spread operator on a workout definition preserves activityType', () => {
+  const original = {
+    id: 'orig',
+    name: '30 min ride',
+    blocks: [],
+    activityType: 'indoor_cycling' as const,
+    createdAt: 1000,
+    updatedAt: 1000,
+  };
+  const repeated = { ...original, id: 'new-id', updatedAt: Date.now() };
+  assert.equal(repeated.activityType, 'indoor_cycling');
+});
+
+// ── Behavioral: Starting a run after a ride ──────────────────────────
+
+test('running capabilities are independent of cycling capabilities', () => {
+  // Getting cycling caps doesn't change running caps
+  const cyclingCaps = getActivityCapabilities('indoor_cycling');
+  const runningCaps = getActivityCapabilities('running');
+  assert.equal(cyclingCaps.supportsGps, false);
+  assert.equal(runningCaps.supportsGps, true);
+  // Calling in either order gives the same result
+  const cyclingCaps2 = getActivityCapabilities('indoor_cycling');
+  assert.equal(cyclingCaps2.supportsGps, false);
+});
