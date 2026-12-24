@@ -28,6 +28,8 @@ import {
   indoorBikeWorkout,
   loadIndoorBikeConfig,
   saveIndoorBikeConfig,
+  validateIndoorBikeConfig,
+  resolveCyclingSettings,
   type IndoorBikeDuration,
   type IndoorBikeConfig,
 } from '../../src/workout/quickStartDefaults';
@@ -86,15 +88,18 @@ export default function IndoorBikeScreen() {
   useEffect(() => {
     Promise.all([loadIndoorBikeConfig(), loadSettings()]).then(([c, s]) => {
       setConfig(c);
-      setSettings(s);
+      // Resolve effective cycling settings for the audio summary
+      setSettings(resolveCyclingSettings(s, c));
       // Restore custom UI state from persisted config
       if (c.duration === 'custom' && c.customMinutes) {
         setCustomDurationText(String(c.customMinutes));
       }
       if (c.targetHeartRate != null) {
         // Check if the target matches a preset
-        const preset = HR_TARGET_OPTIONS.find((o) => o.value === c.targetHeartRate);
-        if (preset) {
+        const isPreset = HR_TARGET_OPTIONS.some(
+          (o) => typeof o.value === 'number' && o.value === c.targetHeartRate,
+        );
+        if (isPreset) {
           setHrSelection(c.targetHeartRate);
         } else {
           setHrSelection('custom');
@@ -119,6 +124,9 @@ export default function IndoorBikeScreen() {
     const mins = parseInt(digits, 10);
     if (mins > 0 && mins <= 600) {
       setConfig((prev) => ({ ...prev, customMinutes: mins }));
+    } else {
+      // Clear so validation catches it
+      setConfig((prev) => ({ ...prev, customMinutes: undefined }));
     }
   }, []);
 
@@ -126,10 +134,19 @@ export default function IndoorBikeScreen() {
     hapticTap();
     setHrSelection(value);
     if (value === 'custom') {
-      setConfig((prev) => ({ ...prev, targetHeartRate: prev.customHeartRate }));
+      // Restore previous custom value into targetHeartRate for the UI,
+      // but only if it was valid — otherwise leave undefined so validation fires.
+      setConfig((prev) => {
+        const restored = prev.customHeartRate;
+        return { ...prev, targetHeartRate: (restored != null && restored >= 60 && restored <= 220) ? restored : undefined };
+      });
       setTimeout(() => hrInputRef.current?.focus(), 100);
+    } else if (value === undefined) {
+      // "None" — clear targetHeartRate entirely
+      setConfig((prev) => ({ ...prev, targetHeartRate: undefined }));
     } else {
-      setConfig((prev) => ({ ...prev, targetHeartRate: value ?? undefined }));
+      // Preset number
+      setConfig((prev) => ({ ...prev, targetHeartRate: value }));
     }
   }, []);
 
@@ -139,8 +156,17 @@ export default function IndoorBikeScreen() {
     const bpm = parseInt(digits, 10);
     if (bpm >= 60 && bpm <= 220) {
       setConfig((prev) => ({ ...prev, targetHeartRate: bpm, customHeartRate: bpm }));
+    } else {
+      // Clear targetHeartRate so validation catches it; keep customHeartRate for memory
+      setConfig((prev) => ({ ...prev, targetHeartRate: undefined }));
     }
   }, []);
+
+  /** Validation state — recomputed on every config/selection change. */
+  const validation = useMemo(
+    () => validateIndoorBikeConfig(config, hrSelection === 'custom'),
+    [config, hrSelection],
+  );
 
   /** Summary of which audio cues will be active during the ride. */
   const audioSummary = useMemo(() => {
@@ -157,6 +183,7 @@ export default function IndoorBikeScreen() {
   }, [settings.audioCueMode, settings.timeCalloutEnabled, settings.timeCalloutStep, settings.hrMode]);
 
   const handleStart = useCallback(async () => {
+    if (!validation.valid) return;
     hapticTap();
     await saveIndoorBikeConfig(config);
 
@@ -224,20 +251,25 @@ export default function IndoorBikeScreen() {
               ))}
             </View>
             {config.duration === 'custom' && (
-              <View style={styles.customInputRow}>
-                <TextInput
-                  ref={durationInputRef}
-                  style={styles.customInput}
-                  value={customDurationText}
-                  onChangeText={handleCustomDuration}
-                  keyboardType="number-pad"
-                  placeholder="e.g. 35"
-                  placeholderTextColor={Colors.textMuted}
-                  maxLength={3}
-                  returnKeyType="done"
-                />
-                <Text style={styles.customInputUnit}>minutes</Text>
-              </View>
+              <>
+                <View style={styles.customInputRow}>
+                  <TextInput
+                    ref={durationInputRef}
+                    style={[styles.customInput, validation.durationError && styles.customInputError]}
+                    value={customDurationText}
+                    onChangeText={handleCustomDuration}
+                    keyboardType="number-pad"
+                    placeholder="e.g. 35"
+                    placeholderTextColor={Colors.textMuted}
+                    maxLength={3}
+                    returnKeyType="done"
+                  />
+                  <Text style={styles.customInputUnit}>minutes</Text>
+                </View>
+                {validation.durationError && (
+                  <Text style={styles.validationError}>{validation.durationError}</Text>
+                )}
+              </>
             )}
           </View>
 
@@ -267,20 +299,25 @@ export default function IndoorBikeScreen() {
               })}
             </View>
             {hrSelection === 'custom' && (
-              <View style={styles.customInputRow}>
-                <TextInput
-                  ref={hrInputRef}
-                  style={styles.customInput}
-                  value={customHrText}
-                  onChangeText={handleCustomHr}
-                  keyboardType="number-pad"
-                  placeholder="e.g. 145"
-                  placeholderTextColor={Colors.textMuted}
-                  maxLength={3}
-                  returnKeyType="done"
-                />
-                <Text style={styles.customInputUnit}>bpm</Text>
-              </View>
+              <>
+                <View style={styles.customInputRow}>
+                  <TextInput
+                    ref={hrInputRef}
+                    style={[styles.customInput, validation.hrError && styles.customInputError]}
+                    value={customHrText}
+                    onChangeText={handleCustomHr}
+                    keyboardType="number-pad"
+                    placeholder="e.g. 145"
+                    placeholderTextColor={Colors.textMuted}
+                    maxLength={3}
+                    returnKeyType="done"
+                  />
+                  <Text style={styles.customInputUnit}>bpm</Text>
+                </View>
+                {validation.hrError && (
+                  <Text style={styles.validationError}>{validation.hrError}</Text>
+                )}
+              </>
             )}
           </View>
 
@@ -319,14 +356,17 @@ export default function IndoorBikeScreen() {
         {/* Start button */}
         <View style={styles.footer}>
           <TouchableOpacity
-            style={styles.startBtn}
+            style={[styles.startBtn, !validation.valid && styles.startBtnDisabled]}
             onPress={handleStart}
-            activeOpacity={0.8}
+            activeOpacity={validation.valid ? 0.8 : 1}
+            disabled={!validation.valid}
             accessibilityRole="button"
             accessibilityLabel="Start ride"
           >
-            <Ionicons name="play" size={20} color={Colors.black} />
-            <Text style={styles.startBtnText}>Start ride</Text>
+            <Ionicons name="play" size={20} color={validation.valid ? Colors.black : Colors.textMuted} />
+            <Text style={[styles.startBtnText, !validation.valid && styles.startBtnTextDisabled]}>
+              Start ride
+            </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -429,6 +469,14 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     fontWeight: '600',
   },
+  customInputError: {
+    borderColor: Colors.danger,
+  },
+  validationError: {
+    fontSize: FontSize.xs,
+    color: Colors.danger,
+    marginTop: 4,
+  },
   audioSummary: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -478,11 +526,17 @@ const styles = StyleSheet.create({
     width: '100%',
     marginBottom: Spacing.md,
   },
+  startBtnDisabled: {
+    backgroundColor: Colors.surfaceLight,
+  },
   startBtnText: {
     color: Colors.black,
     fontSize: FontSize.xl,
     fontWeight: '900',
     letterSpacing: 1,
+  },
+  startBtnTextDisabled: {
+    color: Colors.textMuted,
   },
   backBtn: {
     padding: Spacing.md,

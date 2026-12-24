@@ -56,7 +56,7 @@ import {
   AUTO_DISTANCE_STEP_LABEL,
 } from '../../../src/components/CueScheduleControls';
 import { loadWorkouts, loadSettings, saveSettings, markWorkoutUsed } from '../../../src/workout/workoutStorage';
-import { saveIndoorBikeConfig, loadIndoorBikeConfig } from '../../../src/workout/quickStartDefaults';
+import { saveIndoorBikeConfig, loadIndoorBikeConfig, resolveCyclingSettings } from '../../../src/workout/quickStartDefaults';
 import { getTempWorkout, getTempWorkoutMeta, clearTempWorkout, setTempWorkout } from '../../../src/workout/tempWorkoutCache';
 import { loadActiveSession, type ActiveSessionSnapshot } from '../../../src/workout/activeSession';
 import { useWorkoutRunner, type SessionMeta } from '../../../src/hooks/useWorkoutRunner';
@@ -153,13 +153,14 @@ function intervalLengthText(
 /**
  * Load global settings and overlay cycling-specific audio preferences
  * when the workout is an indoor cycling activity.
+ * Uses the same resolveCyclingSettings() helper as the config screen
+ * so the displayed audio summary matches the actual ride behaviour.
  */
 async function loadSettingsForWorkout(w: WorkoutDefinition): Promise<AppSettings> {
-  const global = await loadSettings();
-  if (resolveActivityType(w.activityType) !== 'indoor_cycling') return global;
+  const globalSettings = await loadSettings();
+  if (resolveActivityType(w.activityType) !== 'indoor_cycling') return globalSettings;
   const bike = await loadIndoorBikeConfig();
-  if (!bike.audioSettings) return global;
-  return { ...global, ...bike.audioSettings };
+  return resolveCyclingSettings(globalSettings, bike);
 }
 
 export default function ActiveWorkoutScreen() {
