@@ -429,11 +429,12 @@ function firstWeekStreakRun(sorted: CompletedWorkout[], weeks: number): Complete
 function computeAwards(history: CompletedWorkout[]): AwardBadge[] {
   const awards: AwardBadge[] = [];
   const sorted = [...history].sort((a, b) => a.completedAt - b.completedAt);
+  const sortedRuns = runningOnly(sorted);
 
-  // ── Distance milestones (cumulative) ──
+  // ── Distance milestones (cumulative, running only) ──
   let cumDist = 0;
   const distMilestonesHit = new Set<string>();
-  for (const w of sorted) {
+  for (const w of sortedRuns) {
     cumDist += w.totalDistanceMeters ?? 0;
     const cumMiles = cumDist / METERS_PER_MILE;
     for (const ms of DISTANCE_MILESTONES) {
@@ -451,7 +452,7 @@ function computeAwards(history: CompletedWorkout[]): AwardBadge[] {
     }
   }
 
-  // ── Workout count milestones ──
+  // ── Workout count milestones (all activity types) ──
   for (const ms of WORKOUT_COUNT_MILESTONES) {
     if (sorted.length >= ms.count) {
       awards.push({
@@ -465,8 +466,8 @@ function computeAwards(history: CompletedWorkout[]): AwardBadge[] {
     }
   }
 
-  // ── Pace milestones (fastest mile time) ──
-  for (const w of sorted) {
+  // ── Pace milestones (fastest mile time, running only) ──
+  for (const w of sortedRuns) {
     if (!w.route || w.route.length < 2) continue;
     const mileTimeMs = timeForDistance(w.route, METERS_PER_MILE);
     if (mileTimeMs === null) continue;
@@ -485,14 +486,14 @@ function computeAwards(history: CompletedWorkout[]): AwardBadge[] {
     }
   }
 
-  // ── Special awards ──
-  const hasHillRun = sorted.some((w) => {
+  // ── Special awards (running-specific) ──
+  const hasHillRun = sortedRuns.some((w) => {
     if (!w.route || w.route.length < 10) return false;
     const analysis = analyzeElevation(w.route);
     return analysis && analysis.totalElevationGainMeters > 50;
   });
   if (hasHillRun) {
-    const hillRun = sorted.find((w) => {
+    const hillRun = sortedRuns.find((w) => {
       if (!w.route || w.route.length < 10) return false;
       const analysis = analyzeElevation(w.route);
       return analysis && analysis.totalElevationGainMeters > 50;
@@ -507,8 +508,8 @@ function computeAwards(history: CompletedWorkout[]): AwardBadge[] {
     });
   }
 
-  // 5K finisher
-  const first5k = sorted.find((w) => {
+  // 5K finisher (running only)
+  const first5k = sortedRuns.find((w) => {
     if (!w.route || w.route.length < 2) return false;
     return w.route[w.route.length - 1].dist >= 5000;
   });
@@ -523,8 +524,8 @@ function computeAwards(history: CompletedWorkout[]): AwardBadge[] {
     });
   }
 
-  // 10K finisher
-  const first10k = sorted.find((w) => {
+  // 10K finisher (running only)
+  const first10k = sortedRuns.find((w) => {
     if (!w.route || w.route.length < 2) return false;
     return w.route[w.route.length - 1].dist >= 10000;
   });
@@ -552,8 +553,8 @@ function computeAwards(history: CompletedWorkout[]): AwardBadge[] {
     });
   }
 
-  // Four consecutive weeks with at least one run
-  const streakRun = firstWeekStreakRun(sorted, STREAK_WEEKS);
+  // Four consecutive weeks with at least one run (running only)
+  const streakRun = firstWeekStreakRun(sortedRuns, STREAK_WEEKS);
   if (streakRun) {
     awards.push({
       id: 'streak_4wk',

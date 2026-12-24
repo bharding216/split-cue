@@ -7,14 +7,14 @@
  * from running preferences.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
+  TextInput,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
-  Switch,
   Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -42,15 +42,20 @@ const DURATION_OPTIONS: { value: IndoorBikeDuration; label: string }[] = [
   { value: 30, label: '30 min' },
   { value: 45, label: '45 min' },
   { value: 60, label: '60 min' },
+  { value: 'custom', label: 'Custom' },
 ];
 
-const HR_TARGET_OPTIONS: { value: number | undefined; label: string }[] = [
+/** undefined = no target, number = preset, 'custom' = custom input */
+type HrTargetSelection = undefined | number | 'custom';
+
+const HR_TARGET_OPTIONS: { value: HrTargetSelection; label: string }[] = [
   { value: undefined, label: 'None' },
   { value: 120, label: '120 bpm' },
   { value: 130, label: '130 bpm' },
   { value: 140, label: '140 bpm' },
   { value: 150, label: '150 bpm' },
   { value: 160, label: '160 bpm' },
+  { value: 'custom', label: 'Custom' },
 ];
 
 function audioCueModeLabel(mode: AudioCueMode): string {
@@ -72,11 +77,30 @@ export default function IndoorBikeScreen() {
   const [config, setConfig] = useState<IndoorBikeConfig>({ duration: 'open' });
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [loaded, setLoaded] = useState(false);
+  const [customDurationText, setCustomDurationText] = useState('');
+  const [customHrText, setCustomHrText] = useState('');
+  const [hrSelection, setHrSelection] = useState<HrTargetSelection>(undefined);
+  const durationInputRef = useRef<TextInput>(null);
+  const hrInputRef = useRef<TextInput>(null);
 
   useEffect(() => {
     Promise.all([loadIndoorBikeConfig(), loadSettings()]).then(([c, s]) => {
       setConfig(c);
       setSettings(s);
+      // Restore custom UI state from persisted config
+      if (c.duration === 'custom' && c.customMinutes) {
+        setCustomDurationText(String(c.customMinutes));
+      }
+      if (c.targetHeartRate != null) {
+        // Check if the target matches a preset
+        const preset = HR_TARGET_OPTIONS.find((o) => o.value === c.targetHeartRate);
+        if (preset) {
+          setHrSelection(c.targetHeartRate);
+        } else {
+          setHrSelection('custom');
+          setCustomHrText(String(c.targetHeartRate));
+        }
+      }
       setLoaded(true);
     });
   }, []);
@@ -84,11 +108,38 @@ export default function IndoorBikeScreen() {
   const handleDuration = useCallback((value: IndoorBikeDuration) => {
     hapticTap();
     setConfig((prev) => ({ ...prev, duration: value }));
+    if (value === 'custom') {
+      setTimeout(() => durationInputRef.current?.focus(), 100);
+    }
   }, []);
 
-  const handleHrTarget = useCallback((value: number | undefined) => {
+  const handleCustomDuration = useCallback((text: string) => {
+    const digits = text.replace(/[^0-9]/g, '');
+    setCustomDurationText(digits);
+    const mins = parseInt(digits, 10);
+    if (mins > 0 && mins <= 600) {
+      setConfig((prev) => ({ ...prev, customMinutes: mins }));
+    }
+  }, []);
+
+  const handleHrTarget = useCallback((value: HrTargetSelection) => {
     hapticTap();
-    setConfig((prev) => ({ ...prev, targetHeartRate: value }));
+    setHrSelection(value);
+    if (value === 'custom') {
+      setConfig((prev) => ({ ...prev, targetHeartRate: prev.customHeartRate }));
+      setTimeout(() => hrInputRef.current?.focus(), 100);
+    } else {
+      setConfig((prev) => ({ ...prev, targetHeartRate: value ?? undefined }));
+    }
+  }, []);
+
+  const handleCustomHr = useCallback((text: string) => {
+    const digits = text.replace(/[^0-9]/g, '');
+    setCustomHrText(digits);
+    const bpm = parseInt(digits, 10);
+    if (bpm >= 60 && bpm <= 220) {
+      setConfig((prev) => ({ ...prev, targetHeartRate: bpm, customHeartRate: bpm }));
+    }
   }, []);
 
   /** Summary of which audio cues will be active during the ride. */
@@ -99,11 +150,11 @@ export default function IndoorBikeScreen() {
     if (settings.timeCalloutEnabled) {
       parts.push(`Time: ${timeCalloutLabel(settings.timeCalloutStep)}`);
     }
-    if (settings.hrAlertEnabled && config.targetHeartRate != null) {
-      parts.push('HR alerts on');
+    if (settings.hrMode === 'announce') {
+      parts.push('HR announcements on');
     }
     return parts.join(' · ');
-  }, [settings.audioCueMode, settings.timeCalloutEnabled, settings.timeCalloutStep, settings.hrAlertEnabled, config.targetHeartRate]);
+  }, [settings.audioCueMode, settings.timeCalloutEnabled, settings.timeCalloutStep, settings.hrMode]);
 
   const handleStart = useCallback(async () => {
     hapticTap();
@@ -172,38 +223,65 @@ export default function IndoorBikeScreen() {
                 </TouchableOpacity>
               ))}
             </View>
+            {config.duration === 'custom' && (
+              <View style={styles.customInputRow}>
+                <TextInput
+                  ref={durationInputRef}
+                  style={styles.customInput}
+                  value={customDurationText}
+                  onChangeText={handleCustomDuration}
+                  keyboardType="number-pad"
+                  placeholder="e.g. 35"
+                  placeholderTextColor={Colors.textMuted}
+                  maxLength={3}
+                  returnKeyType="done"
+                />
+                <Text style={styles.customInputUnit}>minutes</Text>
+              </View>
+            )}
           </View>
 
           {/* Heart rate target */}
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Heart rate target</Text>
+            <Text style={styles.sectionTitle}>Heart rate ceiling</Text>
             <Text style={styles.sectionHint}>
-              Optional. You'll hear alerts if your heart rate exceeds this.
+              Optional. Recorded in your workout summary and splits.
             </Text>
             <View style={styles.chipRow}>
-              {HR_TARGET_OPTIONS.map((opt) => (
-                <TouchableOpacity
-                  key={String(opt.value ?? 'none')}
-                  style={[
-                    styles.chip,
-                    config.targetHeartRate === opt.value && styles.chipActive,
-                  ]}
-                  onPress={() => handleHrTarget(opt.value)}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: config.targetHeartRate === opt.value }}
-                >
-                  <Text
-                    style={[
-                      styles.chipLabel,
-                      config.targetHeartRate === opt.value && styles.chipLabelActive,
-                    ]}
+              {HR_TARGET_OPTIONS.map((opt) => {
+                const active = opt.value === hrSelection;
+                return (
+                  <TouchableOpacity
+                    key={String(opt.value ?? 'none')}
+                    style={[styles.chip, active && styles.chipActive]}
+                    onPress={() => handleHrTarget(opt.value)}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
                   >
-                    {opt.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+                    <Text style={[styles.chipLabel, active && styles.chipLabelActive]}>
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
+            {hrSelection === 'custom' && (
+              <View style={styles.customInputRow}>
+                <TextInput
+                  ref={hrInputRef}
+                  style={styles.customInput}
+                  value={customHrText}
+                  onChangeText={handleCustomHr}
+                  keyboardType="number-pad"
+                  placeholder="e.g. 145"
+                  placeholderTextColor={Colors.textMuted}
+                  maxLength={3}
+                  returnKeyType="done"
+                />
+                <Text style={styles.customInputUnit}>bpm</Text>
+              </View>
+            )}
           </View>
 
           {/* Heart rate monitor */}
@@ -224,7 +302,8 @@ export default function IndoorBikeScreen() {
               <Text style={styles.audioSummaryText}>{audioSummary}</Text>
             </View>
             <Text style={styles.sectionHint}>
-              Adjust audio settings during the ride via the gear icon.
+              Pace and distance cues are disabled for indoor rides. Adjust
+              other audio settings during the ride via the gear icon.
             </Text>
           </View>
 
@@ -325,6 +404,30 @@ const styles = StyleSheet.create({
     fontSize: FontSize.sm,
     color: Colors.textMuted,
     marginBottom: Spacing.sm,
+  },
+  customInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    marginTop: Spacing.sm,
+  },
+  customInput: {
+    backgroundColor: Colors.surface,
+    borderWidth: 1.5,
+    borderColor: Colors.primary,
+    borderRadius: BorderRadius.md,
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    fontSize: FontSize.md,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    minWidth: 80,
+    textAlign: 'center',
+  },
+  customInputUnit: {
+    fontSize: FontSize.sm,
+    color: Colors.textSecondary,
+    fontWeight: '600',
   },
   audioSummary: {
     flexDirection: 'row',

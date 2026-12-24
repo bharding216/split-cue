@@ -326,7 +326,10 @@ export function useWorkoutRunner(
   }
   settingsRef.current = settings;
   /** Whether GPS tracking was started for this workout. */
-  const usesGpsRef = useRef(resumeFrom?.usesGps ?? false);
+  const usesGpsRef = useRef(
+    (resumeFrom?.usesGps ?? false) &&
+    getActivityCapabilities(resolveActivityType(sessionMeta?.activityType ?? workout.activityType)).supportsGps,
+  );
   /** Time spent paused, for the workout clock. */
   const pausedMsRef = useRef(restored?.pausedMs ?? 0);
   const pausedAtRef = useRef<number | null>(restored?.pausedAt ?? null);
@@ -1158,7 +1161,10 @@ export function useWorkoutRunner(
     if (!resumeFrom) return;
     const tracker = paceTrackerRef.current;
     tracker.restore(resumeFrom.totalDistanceMeters, resumeFrom.trackSegments);
-    if (resumeFrom.usesGps) tracker.start();
+    // Only restart GPS if the activity type actually supports it.
+    // A snapshot from a code path that set usesGps=true on an indoor ride
+    // (e.g. stale data) must not reactivate GPS.
+    if (resumeFrom.usesGps && capabilities.supportsGps) tracker.start();
     heartRateRef.current.restore(resumeFrom.hrSamples ?? []);
     heartRateRef.current.start();
     startBackgroundLoop();

@@ -11,13 +11,13 @@ import {
 } from 'recharts';
 import type { DailyCount } from '@/lib/queries';
 
-type Props = { data: DailyCount[] };
+type Props = { data: DailyCount[]; label?: string };
 
-export default function EventsChart({ data }: Props) {
+export default function EventsChart({ data, label = 'Last 30 Days' }: Props) {
   return (
     <div className="rounded-xl border border-gray-800 bg-gray-900 p-5">
       <h2 className="mb-4 text-sm font-medium text-gray-400">
-        Events — Last 30 Days
+        Events — {label}
       </h2>
       <div className="h-64">
         <ResponsiveContainer width="100%" height="100%">

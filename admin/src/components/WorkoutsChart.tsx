@@ -12,7 +12,7 @@ import {
 } from 'recharts';
 import type { DailyWorkoutSplit } from '@/lib/queries';
 
-type Props = { data: DailyWorkoutSplit[] };
+type Props = { data: DailyWorkoutSplit[]; label?: string };
 
 const LEGEND_LABELS: Record<string, string> = {
   returning_started: 'Returning Started',
@@ -21,11 +21,11 @@ const LEGEND_LABELS: Record<string, string> = {
   new_completed: 'New Completed',
 };
 
-export default function WorkoutsChart({ data }: Props) {
+export default function WorkoutsChart({ data, label = 'Last 30 Days' }: Props) {
   return (
     <div className="rounded-xl border border-gray-800 bg-gray-900 p-5">
       <h2 className="mb-4 text-sm font-medium text-gray-400">
-        Workouts — Last 30 Days
+        Workouts — {label}
       </h2>
       <div className="h-64">
         <ResponsiveContainer width="100%" height="100%">

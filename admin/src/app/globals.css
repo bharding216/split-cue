@@ -1,1 +1,20 @@
 @import 'tailwindcss';
+
+/* Thin scrollbar for contained sections */
+.thin-scrollbar::-webkit-scrollbar {
+  width: 6px;
+}
+.thin-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thin-scrollbar::-webkit-scrollbar-thumb {
+  background: #374151;
+  border-radius: 3px;
+}
+.thin-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #4b5563;
+}
+.thin-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #374151 transparent;
+}

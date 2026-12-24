@@ -335,14 +335,22 @@ export const QUICK_START_TILES: { type: QuickStartType; label: string; icon: str
 
 // ── Indoor Bike ──────────────────────────────────────────────────────
 
-export type IndoorBikeDuration = 'open' | 20 | 30 | 45 | 60;
+export type IndoorBikeDuration = 'open' | 'custom' | 20 | 30 | 45 | 60;
 
 export interface IndoorBikeConfig {
   duration: IndoorBikeDuration;
-  /** Custom duration in minutes (used only when duration is a number and not a preset). */
+  /** Custom duration in minutes (used when duration is 'custom'). */
   customMinutes?: number;
   /** Optional heart-rate target in bpm for the ride segment. */
   targetHeartRate?: number;
+  /** Custom heart-rate ceiling in bpm (used when targetHeartRate is 'custom' marker). */
+  customHeartRate?: number;
+  /**
+   * Audio settings overrides for indoor cycling, persisted independently
+   * from global running settings. When undefined, global settings are used
+   * as the initial value on the first ride.
+   */
+  audioSettings?: Partial<import('../workout/workoutTypes').AppSettings>;
 }
 
 const DEFAULT_INDOOR_BIKE_CONFIG: IndoorBikeConfig = {
@@ -352,12 +360,18 @@ const DEFAULT_INDOOR_BIKE_CONFIG: IndoorBikeConfig = {
 /** Build a WorkoutDefinition for an indoor cycling session. */
 export function indoorBikeWorkout(config: IndoorBikeConfig = DEFAULT_INDOOR_BIKE_CONFIG): WorkoutDefinition {
   const now = Date.now();
-  const durationMinutes = config.duration === 'open' ? undefined : config.duration;
+  const durationMinutes =
+    config.duration === 'open' ? undefined
+    : config.duration === 'custom' ? (config.customMinutes ?? 30)
+    : config.duration;
 
+  const resolvedHr = config.targetHeartRate != null
+    ? config.targetHeartRate
+    : config.customHeartRate;
   const segOpts: { label: string; intensity: Intensity; targetHeartRate?: number } = {
     label: 'Ride',
     intensity: 'easy',
-    ...(config.targetHeartRate != null ? { targetHeartRate: config.targetHeartRate } : {}),
+    ...(resolvedHr != null ? { targetHeartRate: resolvedHr } : {}),
   };
 
   const blocks: WorkoutBlock[] = durationMinutes

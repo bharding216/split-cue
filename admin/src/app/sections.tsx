@@ -41,10 +41,6 @@ import {
 import HeartRateFeatureSection from '@/components/HeartRateFeatureSection';
 import SharingSection from '@/components/SharingSection';
 import StatCard from '@/components/StatCard';
-import DAUChart from '@/components/DAUChart';
-import WorkoutsChart from '@/components/WorkoutsChart';
-import SignupsChart from '@/components/SignupsChart';
-import EventsChart from '@/components/EventsChart';
 import OnboardingFunnel from '@/components/OnboardingFunnel';
 import CountBars from '@/components/CountBars';
 import TodaysActivity from '@/components/TodaysActivity';
@@ -54,6 +50,7 @@ import AppVersionsSection from '@/components/AppVersionsSection';
 import TrainingPlansBreakdown from '@/components/TrainingPlansBreakdown';
 import TrainingCalendarSection from '@/components/TrainingCalendarSection';
 import StravaUsersBreakdown from '@/components/StravaUsersBreakdown';
+import TrendsClient from '@/components/TrendsClient';
 
 /* ── Skeletons ─────────────────────────────────────────────── */
 
@@ -541,28 +538,19 @@ export async function PreWorkoutUXSection() {
 
 export async function TrendsSection() {
   const [dau, workouts, signups, events] = await Promise.all([
-    getDAUOverTimeSplit(30),
-    getWorkoutsOverTimeSplit(30),
-    getSignupsOverTime(30),
-    getEventsOverTime(30),
+    getDAUOverTimeSplit(365),
+    getWorkoutsOverTimeSplit(365),
+    getSignupsOverTime(365),
+    getEventsOverTime(365),
   ]);
 
   return (
-    <>
-      <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500">
-        Trends
-      </h2>
-      <section className="mb-4">
-        <DAUChart data={dau} />
-      </section>
-      <section className="mb-4">
-        <WorkoutsChart data={workouts} />
-      </section>
-      <section className="mb-8 grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <SignupsChart data={signups} />
-        <EventsChart data={events} />
-      </section>
-    </>
+    <TrendsClient
+      dau={dau}
+      workouts={workouts}
+      signups={signups}
+      events={events}
+    />
   );
 }
 

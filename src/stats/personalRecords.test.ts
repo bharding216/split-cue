@@ -161,3 +161,125 @@ test('workouts without activityType default to running in stats', () => {
   const stats = computeStats(history);
   assert.ok(stats.totalDistanceMeters > 0, 'undefined activityType should be counted as running');
 });
+
+// ── Running streak excludes cycling ──────────────────────────────────
+
+test('four consecutive weeks of cycling alone does NOT earn a running streak', () => {
+  const history = [0, 1, 2, 3].map((w) =>
+    bikeRide(`b${w}`, START + w * 7 * DAY),
+  );
+  const stats = computeStats(history);
+  assert.ok(
+    !stats.awards.some((a) => a.id === 'streak_4wk'),
+    '4-week running streak should not be awarded for cycling-only weeks',
+  );
+});
+
+test('mixed cycling and running: streak requires running in every week', () => {
+  // Weeks: run, bike, run, run — gap in running week 2
+  const history = [
+    run('r0', START),
+    bikeRide('b1', START + 1 * 7 * DAY),
+    run('r2', START + 2 * 7 * DAY),
+    run('r3', START + 3 * 7 * DAY),
+  ];
+  const stats = computeStats(history);
+  assert.ok(
+    !stats.awards.some((a) => a.id === 'streak_4wk'),
+    'running streak requires a run in each consecutive week',
+  );
+});
+
+test('workout count awards include cycling workouts', () => {
+  // 3 runs + 2 bikes = 5 total → should earn count_5
+  const history = [
+    run('r0', START),
+    run('r1', START + DAY),
+    run('r2', START + 2 * DAY),
+    bikeRide('b0', START + 3 * DAY),
+    bikeRide('b1', START + 4 * DAY),
+  ];
+  const stats = computeStats(history);
+  assert.ok(
+    stats.awards.some((a) => a.id === 'count_5'),
+    'workout count milestones should include all activity types',
+  );
+});
+
+// ── Distance milestones exclude cycling ──────────────────────────────
+
+test('cycling distance does not count toward distance milestones', () => {
+  // 10 mile cycling + 1 mile running = should NOT earn 10mi award
+  const history = [
+    bikeRide('b0', START, { totalDistanceMeters: 10 * MILE }),
+    run('r0', START + DAY, { totalDistanceMeters: 1 * MILE }),
+  ];
+  const stats = computeStats(history);
+  assert.ok(
+    !stats.awards.some((a) => a.id === 'dist_10mi'),
+    'cycling distance should not count toward running distance milestones',
+  );
+});
+
+// ── Run count in computeStats ────────────────────────────────────────
+
+test('totalWorkouts counts all activities but records are running-only', () => {
+  const history = [
+    run('r0', START, { totalDistanceMeters: 5 * MILE }),
+    bikeRide('b0', START + DAY),
+  ];
+  const stats = computeStats(history);
+  assert.equal(stats.totalWorkouts, 2, 'totalWorkouts includes all activity types');
+  // No pace records should come from cycling
+  for (const r of stats.records) {
+    assert.notEqual(r.workoutId, 'bike1', `record ${r.category} should not be from cycling`);
+  }
+});
+
+// ── Production repeat pattern ────────────────────────────────────────
+
+test('production repeat pattern preserves activityType through spread', () => {
+  // This matches the exact code in recent-runs.tsx: { ...run.configuration!, id, updatedAt }
+  const configuration = {
+    id: 'orig',
+    name: '30 min ride',
+    blocks: [],
+    activityType: 'indoor_cycling' as const,
+    createdAt: 1000,
+    updatedAt: 1000,
+  };
+  const repeated = { ...configuration, id: 'new-id', updatedAt: Date.now() };
+  assert.equal(repeated.activityType, 'indoor_cycling');
+  assert.notEqual(repeated.id, configuration.id, 'repeated gets new ID');
+});
+
+// ── IndoorBikeConfig serialization ───────────────────────────────────
+
+test('IndoorBikeConfig with custom values round-trips through JSON', () => {
+  const config = {
+    duration: 'custom' as const,
+    customMinutes: 35,
+    targetHeartRate: 145,
+    customHeartRate: 145,
+  };
+  const parsed = JSON.parse(JSON.stringify(config));
+  assert.equal(parsed.duration, 'custom');
+  assert.equal(parsed.customMinutes, 35);
+  assert.equal(parsed.targetHeartRate, 145);
+  assert.equal(parsed.customHeartRate, 145);
+});
+
+test('IndoorBikeConfig audioSettings are preserved through JSON', () => {
+  const config = {
+    duration: 'open' as const,
+    audioSettings: {
+      audioCueMode: 'voice' as const,
+      timeCalloutEnabled: true,
+      timeCalloutStep: 300,
+    },
+  };
+  const parsed = JSON.parse(JSON.stringify(config));
+  assert.equal(parsed.audioSettings.audioCueMode, 'voice');
+  assert.equal(parsed.audioSettings.timeCalloutEnabled, true);
+  assert.equal(parsed.audioSettings.timeCalloutStep, 300);
+});

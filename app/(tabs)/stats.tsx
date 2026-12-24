@@ -52,10 +52,12 @@ function computePeriodStats(entries: CompletedWorkout[]): PeriodStats {
   let distance = 0;
   let runTimeMs = 0;
   let timeMs = 0;
+  let runCount = 0;
   for (const e of entries) {
     const isRun = resolveActivityType(e.activityType) === 'running';
     timeMs += e.totalDurationMs;
     if (isRun) {
+      runCount += 1;
       distance += e.totalDistanceMeters ?? 0;
       runTimeMs += e.totalDurationMs;
     }
@@ -63,7 +65,7 @@ function computePeriodStats(entries: CompletedWorkout[]): PeriodStats {
   // Average pace uses only running distance and running time
   const avgPace =
     distance > 0 ? (runTimeMs / 60_000) / (distance / METERS_PER_MILE) : null;
-  return { distance, runs: entries.length, timeMs, avgPaceMinPerMile: avgPace };
+  return { distance, runs: runCount, timeMs, avgPaceMinPerMile: avgPace };
 }
 
 function pctChange(current: number, previous: number): number | null {

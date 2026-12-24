@@ -56,6 +56,7 @@ import {
   AUTO_DISTANCE_STEP_LABEL,
 } from '../../../src/components/CueScheduleControls';
 import { loadWorkouts, loadSettings, saveSettings, markWorkoutUsed } from '../../../src/workout/workoutStorage';
+import { saveIndoorBikeConfig, loadIndoorBikeConfig } from '../../../src/workout/quickStartDefaults';
 import { getTempWorkout, getTempWorkoutMeta, clearTempWorkout, setTempWorkout } from '../../../src/workout/tempWorkoutCache';
 import { loadActiveSession, type ActiveSessionSnapshot } from '../../../src/workout/activeSession';
 import { useWorkoutRunner, type SessionMeta } from '../../../src/hooks/useWorkoutRunner';
@@ -149,6 +150,18 @@ function intervalLengthText(
     : formatTime(interval.durationSeconds);
 }
 
+/**
+ * Load global settings and overlay cycling-specific audio preferences
+ * when the workout is an indoor cycling activity.
+ */
+async function loadSettingsForWorkout(w: WorkoutDefinition): Promise<AppSettings> {
+  const global = await loadSettings();
+  if (resolveActivityType(w.activityType) !== 'indoor_cycling') return global;
+  const bike = await loadIndoorBikeConfig();
+  if (!bike.audioSettings) return global;
+  return { ...global, ...bike.audioSettings };
+}
+
 export default function ActiveWorkoutScreen() {
   const { id, resume, autoStart } = useLocalSearchParams<{ id: string; resume?: string; autoStart?: string }>();
   const router = useRouter();
@@ -164,7 +177,7 @@ export default function ActiveWorkoutScreen() {
       setSessionMeta(saved.sessionMeta);
       setResumeFrom(saved);
       setWorkout(saved.workout);
-      loadSettings().then((s) => {
+      loadSettingsForWorkout(saved.workout).then((s) => {
         setSettings(s);
         setSettingsLoaded(true);
       });
@@ -190,26 +203,23 @@ export default function ActiveWorkoutScreen() {
       setWorkout(cached);
       setSessionMeta(meta ? { ...meta } : undefined);
       trackOpened(cached, meta);
-      loadSettings().then((s) => {
+      loadSettingsForWorkout(cached).then((s) => {
         setSettings(s);
         setSettingsLoaded(true);
       });
     } else {
-      Promise.all([loadWorkouts(), loadSettings()]).then(([workouts, s]) => {
+      loadWorkouts().then(async (workouts) => {
         const found = workouts.find((w) => w.id === id);
-        if (found) {
-          setWorkout(found);
-          markWorkoutUsed(found.id);
-          const meta: SessionMeta = { source: 'saved_template', templateId: found.id };
-          setSessionMeta(meta);
-          trackOpened(found, meta);
-        } else {
-          // Workout data no longer available (e.g. after a dev reload wiped
-          // the in-memory temp store). Navigate home so the user isn't stuck
-          // on a "Loading…" screen with no way out.
+        if (!found) {
           router.replace('/');
           return;
         }
+        setWorkout(found);
+        markWorkoutUsed(found.id);
+        const meta: SessionMeta = { source: 'saved_template', templateId: found.id };
+        setSessionMeta(meta);
+        trackOpened(found, meta);
+        const s = await loadSettingsForWorkout(found);
         setSettings(s);
         setSettingsLoaded(true);
       });
@@ -224,14 +234,25 @@ export default function ActiveWorkoutScreen() {
   const updateSettings = useCallback(async (partial: Partial<AppSettings>) => {
     const next = { ...settings, ...partial };
     setSettings(next);
-    await saveSettings(next);
+
+    // For indoor cycling, persist audio changes independently so they don't
+    // overwrite global running preferences.
+    const isCycling = workout && resolveActivityType(workout.activityType) === 'indoor_cycling';
+    if (isCycling) {
+      const bikeConfig = await loadIndoorBikeConfig();
+      bikeConfig.audioSettings = { ...(bikeConfig.audioSettings ?? {}), ...partial };
+      await saveIndoorBikeConfig(bikeConfig);
+    } else {
+      await saveSettings(next);
+    }
+
     if ('duckOtherAudio' in partial) {
       setDuckingEnabled(next.duckOtherAudio);
     }
     if ('voiceIdentifier' in partial) {
       setVoiceIdentifier(next.voiceIdentifier);
     }
-  }, [settings]);
+  }, [settings, workout]);
 
   if (!workout) {
     return (

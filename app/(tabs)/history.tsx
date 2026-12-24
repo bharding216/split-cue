@@ -85,10 +85,16 @@ export default function HistoryScreen() {
     });
   }, [reload]);
 
-  const hasMixedActivities = useMemo(
-    () => history.some((h) => resolveActivityType(h.activityType) !== 'running'),
-    [history],
-  );
+  const hasMixedActivities = useMemo(() => {
+    let hasRunning = false;
+    let hasOther = false;
+    for (const h of history) {
+      if (resolveActivityType(h.activityType) === 'running') hasRunning = true;
+      else hasOther = true;
+      if (hasRunning && hasOther) return true;
+    }
+    return false;
+  }, [history]);
 
   const [activityFilter, setActivityFilter] = useState<'all' | ActivityType>('all');
 
@@ -123,7 +129,7 @@ export default function HistoryScreen() {
       ),
       data,
     }));
-  }, [history]);
+  }, [filteredHistory]);
 
   const handleViewRun = (entryId: string) => {
     router.push(`/run/${entryId}` as any);

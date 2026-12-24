@@ -12,13 +12,13 @@ import {
 } from 'recharts';
 import type { DailyDAUSplit } from '@/lib/queries';
 
-type Props = { data: DailyDAUSplit[] };
+type Props = { data: DailyDAUSplit[]; label?: string };
 
-export default function DAUChart({ data }: Props) {
+export default function DAUChart({ data, label = 'Last 30 Days' }: Props) {
   return (
     <div className="rounded-xl border border-gray-800 bg-gray-900 p-5">
       <h2 className="mb-4 text-sm font-medium text-gray-400">
-        Daily Active Devices — Last 30 Days
+        Daily Active Devices — {label}
       </h2>
       <div className="h-64">
         <ResponsiveContainer width="100%" height="100%">
