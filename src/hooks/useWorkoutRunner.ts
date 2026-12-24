@@ -81,6 +81,8 @@ import {
   createHrAlertState,
   evaluateHrAlert,
   resolveHrCeiling,
+  suspendHrAlertState,
+  resumeHrAlertState,
   type HrAlertState,
 } from '../heartRate/heartRateAlertEngine';
 import { resolveSegmentAudio } from '../audio/segmentAudioResolver';
@@ -217,10 +219,17 @@ function continueActivity(state: EngineState, activity: ActivityType): EngineSta
   if (activity === 'indoor_cycling') {
     const idx = continued.currentIndex;
     const intervals = [...continued.intervals];
+    // Carry forward HR target from the preceding interval so threshold
+    // alerts continue working during the open-ended continuation.
+    const preceding = state.intervals[state.intervals.length - 1];
     intervals[idx] = {
       ...intervals[idx],
       label: 'Open ride',
       blockSegments: [{ label: 'Open ride', durationSeconds: 0 }],
+      ...(preceding?.targetHeartRate != null ? { targetHeartRate: preceding.targetHeartRate } : {}),
+      ...(preceding?.hrTargetMode != null ? { hrTargetMode: preceding.hrTargetMode } : {}),
+      ...(preceding?.hrTargetMax != null ? { hrTargetMax: preceding.hrTargetMax } : {}),
+      ...(preceding?.audioOverrides != null ? { audioOverrides: preceding.audioOverrides } : {}),
     };
     return { ...continued, intervals };
   }
@@ -393,7 +402,8 @@ export function useWorkoutRunner(
     settings.paceCueDistance,
     settings.paceCueFrequency,
     settings.paceUnit,
-    settings.hrMode,
+    settings.hrRecordEnabled,
+    settings.hrAnnounceEnabled,
     settings.hrAnnouncementFrequency,
     settings.distanceCalloutEnabled,
     settings.distanceCalloutStep,
@@ -1004,17 +1014,20 @@ export function useWorkoutRunner(
             hrAlertStateRef.current = nextAlertState;
             if (event) {
               hrAlertFired = true;
+              const isRecoveryEvent = event.type === 'back_in_target';
               const alertPhrase =
                 event.type === 'above_target' ? hrAboveTargetCue(event.bpm)
                 : event.type === 'still_above_target' ? hrStillAboveTargetCue(event.bpm)
                 : hrBackInTargetCue(event.bpm);
-              playHrAlertCue(alertPhrase, settingsNow.audioCueMode);
+              playHrAlertCue(alertPhrase, settingsNow.audioCueMode, isRecoveryEvent ? 'recovery' : 'above');
             }
           }
 
           // Heart-rate announcements (workout-level elapsed time, not interval time).
           // Suppressed on the same tick as a threshold alert to avoid redundant speech.
-          if (!hrAlertFired && settingsNow.hrMode === 'announce') {
+          // Uses the authoritative Boolean instead of the derived hrMode, so
+          // mid-workout toggles take effect immediately without re-normalization.
+          if (!hrAlertFired && settingsNow.hrRecordEnabled && settingsNow.hrAnnounceEnabled) {
             const hrBpm = heartRateRef.current.currentBpm;
             if (hrBpm != null) {
               const workoutSec = Math.floor(workoutElapsedAt(nowMs) / 1000);
@@ -1290,7 +1303,7 @@ export function useWorkoutRunner(
     lastDistanceCalloutMark.current = 0;
     hrAlertStateRef.current = createHrAlertState(Date.now());
     heartRateRef.current.reset();
-    if (settingsRef.current.hrMode !== 'off') heartRateRef.current.start().then(() => {
+    if (settingsRef.current.hrRecordEnabled) heartRateRef.current.start().then(() => {
       if (heartRateRef.current.getDeviceName() == null) return;
       trackHr('hr_workout_started', { connected_at_start: getHrConnection() === 'connected' });
     });
@@ -1351,6 +1364,7 @@ export function useWorkoutRunner(
       pauseCountRef.current += 1;
       paceTrackerRef.current.pause();
       heartRateRef.current.pause();
+      hrAlertStateRef.current = suspendHrAlertState(hrAlertStateRef.current);
     }
 
     // Update Live Activity to show paused state
@@ -1367,6 +1381,7 @@ export function useWorkoutRunner(
     }
     paceTrackerRef.current.resume();
     heartRateRef.current.resume();
+    hrAlertStateRef.current = resumeHrAlertState(hrAlertStateRef.current, Date.now());
 
     // Update Live Activity with new timing
     updateLiveActivity(buildLAProps(next, false));

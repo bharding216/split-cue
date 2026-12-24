@@ -240,6 +240,50 @@ test('config screen and execution screen use same resolver', () => {
   assert.deepEqual(fromConfig, fromExec);
 });
 
+test('hrMode stays in sync when cycling overlay changes hrAnnounceEnabled', () => {
+  const global = {
+    hrRecordEnabled: true,
+    hrAnnounceEnabled: false,
+    hrMode: 'record',
+  } as any;
+  const bike: IndoorBikeConfig = {
+    duration: 'open',
+    audioSettings: { hrAnnounceEnabled: true } as any,
+  };
+  const result = resolveCyclingSettings(global, bike);
+  assert.equal(result.hrAnnounceEnabled, true);
+  assert.equal(result.hrMode, 'announce', 'derived hrMode must reflect the overlay');
+});
+
+test('hrMode updates to off when cycling overlay disables HR recording', () => {
+  const global = {
+    hrRecordEnabled: true,
+    hrAnnounceEnabled: true,
+    hrMode: 'announce',
+  } as any;
+  const bike: IndoorBikeConfig = {
+    duration: 'open',
+    audioSettings: { hrRecordEnabled: false } as any,
+  };
+  const result = resolveCyclingSettings(global, bike);
+  assert.equal(result.hrRecordEnabled, false);
+  assert.equal(result.hrMode, 'off', 'derived hrMode must be off when recording disabled');
+});
+
+test('paceMode stays in sync when cycling overlay changes paceAnnounceEnabled', () => {
+  const global = {
+    paceTrackingEnabled: true,
+    paceAnnounceEnabled: false,
+    paceMode: 'record',
+  } as any;
+  const bike: IndoorBikeConfig = {
+    duration: 'open',
+    audioSettings: { paceAnnounceEnabled: true } as any,
+  };
+  const result = resolveCyclingSettings(global, bike);
+  assert.equal(result.paceMode, 'announce', 'derived paceMode must reflect the overlay');
+});
+
 // ── indoorBikeWorkout factory ────────────────────────────────────────
 
 test('35-minute custom ride has a 2100-second timed segment', () => {

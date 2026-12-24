@@ -122,6 +122,31 @@ export function createHrAlertState(timestamp = 0): HrAlertState {
   };
 }
 
+/**
+ * Suspend the alert state for a pause. Preserves `hasWarned` and
+ * `ceilingBpm` so the same target isn't re-warned, but resets
+ * persistence timing so paused time doesn't count.
+ */
+export function suspendHrAlertState(state: HrAlertState): HrAlertState {
+  return { ...state, lastEvaluatedAt: 0 };
+}
+
+/**
+ * Resume the alert state after a pause. Requires fresh HR readings
+ * before continuing detection — resets `phaseEnteredAt` so any pending
+ * persistence timer restarts from the resume point.
+ */
+export function resumeHrAlertState(state: HrAlertState, timestamp: number): HrAlertState {
+  return {
+    ...state,
+    phaseEnteredAt: timestamp,
+    lastEvaluatedAt: timestamp,
+    // Reset the reminder timer so a stale pause gap doesn't cause
+    // an immediate reminder on resume.
+    lastWarningAt: state.phase === 'above_target' ? timestamp : state.lastWarningAt,
+  };
+}
+
 // ── Core evaluation ──────────────────────────────────────────────────
 
 /**

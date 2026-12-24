@@ -55,7 +55,7 @@ import {
   AUTO_TIME_STEP_LABEL,
   AUTO_DISTANCE_STEP_LABEL,
 } from '../../../src/components/CueScheduleControls';
-import { loadWorkouts, loadSettings, saveSettings, markWorkoutUsed } from '../../../src/workout/workoutStorage';
+import { loadWorkouts, loadSettings, saveSettings, normalizeSettings, markWorkoutUsed } from '../../../src/workout/workoutStorage';
 import { saveIndoorBikeConfig, loadIndoorBikeConfig, resolveCyclingSettings } from '../../../src/workout/quickStartDefaults';
 import { getTempWorkout, getTempWorkoutMeta, clearTempWorkout, setTempWorkout } from '../../../src/workout/tempWorkoutCache';
 import { loadActiveSession, type ActiveSessionSnapshot } from '../../../src/workout/activeSession';
@@ -233,7 +233,7 @@ export default function ActiveWorkoutScreen() {
   }, [workout, settings, settingsLoaded]);
 
   const updateSettings = useCallback(async (partial: Partial<AppSettings>) => {
-    const next = { ...settings, ...partial };
+    const next = normalizeSettings({ ...settings, ...partial });
     setSettings(next);
 
     // For indoor cycling, persist audio changes independently so they don't

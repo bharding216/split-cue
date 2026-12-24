@@ -4,6 +4,8 @@ import {
   createHrAlertState,
   evaluateHrAlert,
   resolveHrCeiling,
+  suspendHrAlertState,
+  resumeHrAlertState,
   HR_ALERT_ABOVE_PERSISTENCE_MS,
   HR_ALERT_RECOVERY_PERSISTENCE_MS,
   HR_ALERT_RECOVERY_BUFFER_BPM,
@@ -555,6 +557,148 @@ describe('per-segment overrides', () => {
     let s = createHrAlertState(0);
     const { events } = advanceMs(s, ABOVE, 0, 11_000, { enabled: true });
     assert.equal(events.length, 1);
+  });
+});
+
+// ── Suspend / resume ─────────────────────────────────────────────────
+
+describe('suspendHrAlertState', () => {
+  test('clears lastEvaluatedAt to zero', () => {
+    const s = createHrAlertState(5000);
+    const suspended = suspendHrAlertState(s);
+    assert.equal(suspended.lastEvaluatedAt, 0);
+    // All other fields preserved
+    assert.equal(suspended.phase, s.phase);
+    assert.equal(suspended.ceilingBpm, s.ceilingBpm);
+    assert.equal(suspended.hasWarned, s.hasWarned);
+    assert.equal(suspended.phaseEnteredAt, s.phaseEnteredAt);
+    assert.equal(suspended.lastWarningAt, s.lastWarningAt);
+  });
+});
+
+describe('resumeHrAlertState', () => {
+  test('resets phaseEnteredAt and lastEvaluatedAt to resume time', () => {
+    const s = createHrAlertState(1000);
+    const resumed = resumeHrAlertState(s, 60_000);
+    assert.equal(resumed.phaseEnteredAt, 60_000);
+    assert.equal(resumed.lastEvaluatedAt, 60_000);
+    // hasWarned preserved
+    assert.equal(resumed.hasWarned, s.hasWarned);
+  });
+
+  test('preserves hasWarned state across pause/resume', () => {
+    // Trigger a warning first
+    let s = createHrAlertState(0);
+    const { state: warned } = tickN(s, ABOVE, 0, 1000, 12);
+    assert.equal(warned.hasWarned, true);
+
+    // Suspend + resume
+    const suspended = suspendHrAlertState(warned);
+    const resumed = resumeHrAlertState(suspended, 30_000);
+    assert.equal(resumed.hasWarned, true);
+    assert.equal(resumed.phase, warned.phase);
+  });
+
+  test('resets reminder timer when resuming in above_target phase', () => {
+    // Build an above_target state with an old warning time
+    let s = createHrAlertState(0);
+    const { state: above } = tickN(s, ABOVE, 0, 1000, 12);
+    assert.equal(above.phase, 'above_target');
+    assert.notEqual(above.lastWarningAt, null);
+
+    const suspended = suspendHrAlertState(above);
+    const resumed = resumeHrAlertState(suspended, 100_000);
+    // lastWarningAt should be reset to resume time so stale gap
+    // doesn't cause an immediate reminder
+    assert.equal(resumed.lastWarningAt, 100_000);
+  });
+
+  test('does not reset lastWarningAt when resuming in within_target phase', () => {
+    const s = createHrAlertState(0);
+    const suspended = suspendHrAlertState(s);
+    const resumed = resumeHrAlertState(suspended, 50_000);
+    assert.equal(resumed.lastWarningAt, null);
+  });
+
+  test('short pause does not accidentally fire alert (persistence timer reset)', () => {
+    // HR goes above target, build up 8s of pending persistence
+    let s = createHrAlertState(0);
+    s = evaluateHrAlert(s, input(ABOVE, 1000)).state;
+    // 8s of above readings
+    const { state: pending } = tickN(s, ABOVE, 1000, 1000, 8);
+    assert.equal(pending.phase, 'pending_above');
+
+    // Short 2s pause: suspend, resume
+    const suspended = suspendHrAlertState(pending);
+    const resumed = resumeHrAlertState(suspended, 10_000);
+
+    // After resume, the persistence timer should restart, so 2s of above
+    // readings shouldn't trigger the alert (needs 10s fresh)
+    const { events } = advanceMs(resumed, ABOVE, 10_000, 2_000, { enabled: true });
+    assert.equal(events.length, 0, 'Should not fire alert in only 2s after resume');
+  });
+
+  test('full persistence after resume fires alert normally', () => {
+    let s = createHrAlertState(0);
+    // Pause then resume immediately
+    const resumed = resumeHrAlertState(suspendHrAlertState(s), 10_000);
+
+    // 11s of above-target readings after resume should fire
+    const { events } = advanceMs(resumed, ABOVE, 10_000, 11_000, { enabled: true });
+    const aboveEvents = events.filter(e => e!.type === 'above_target');
+    assert.equal(aboveEvents.length, 1, 'Should fire after full persistence period');
+  });
+});
+
+// ── Continuation ceiling carryover ───────────────────────────────────
+
+describe('resolveHrCeiling integration', () => {
+  test('continuation with carried-forward below target preserves ceiling', () => {
+    const ceiling = resolveHrCeiling(145, 'below', undefined);
+    assert.equal(ceiling, 145);
+    // Simulate continuing with the same target
+    const sameCeiling = resolveHrCeiling(145, 'below', undefined);
+    assert.equal(sameCeiling, ceiling);
+  });
+
+  test('continuation with carried-forward range target preserves max', () => {
+    const ceiling = resolveHrCeiling(130, 'range', 150);
+    assert.equal(ceiling, 150);
+  });
+
+  test('continuation without target returns null', () => {
+    const ceiling = resolveHrCeiling(undefined, undefined, undefined);
+    assert.equal(ceiling, null);
+  });
+});
+
+// ── Distinct alert events ────────────────────────────────────────────
+
+describe('distinct alert events', () => {
+  test('above_target and back_in_target produce different event types', () => {
+    // Go above target
+    let s = createHrAlertState(0);
+    const { state: above, events: upEvents } = advanceMs(s, ABOVE, 0, 11_000, { enabled: true });
+    const aboveEvent = upEvents.find(e => e!.type === 'above_target');
+    assert.ok(aboveEvent, 'Should produce above_target event');
+
+    // Then recover
+    const { events: downEvents } = advanceMs(above, RECOVERED, 11_000, 11_000, { enabled: true });
+    const recoveryEvent = downEvents.find(e => e!.type === 'back_in_target');
+    assert.ok(recoveryEvent, 'Should produce back_in_target event');
+
+    // Verify they are different types
+    assert.notEqual(aboveEvent!.type, recoveryEvent!.type);
+  });
+
+  test('still_above_target reminder fires after interval', () => {
+    let s = createHrAlertState(0);
+    // Go above target (11s)
+    const { state: above } = advanceMs(s, ABOVE, 0, 11_000, { enabled: true });
+    // Stay above for another 60s to trigger reminder
+    const { events } = advanceMs(above, ABOVE, 11_000, 61_000, { enabled: true });
+    const reminders = events.filter(e => e!.type === 'still_above_target');
+    assert.ok(reminders.length >= 1, 'Should produce at least one still_above_target reminder');
   });
 });
 

@@ -487,29 +487,36 @@ export async function playCue(
   scheduleRestore(willSpeak || (mode === 'beeps' && cue === 'warning') ? 2000 : 500);
 }
 
+/** HR alert category: above-target events use a low warning tone;
+ *  recovery uses the high interval-start tone (positive feedback). */
+export type HrAlertBeepType = 'above' | 'recovery';
+
 /**
  * Play a heart rate threshold alert with appropriate beep and voice.
- * Uses 'transition' priority so alerts interrupt routine cues (progress,
- * pace, periodic HR) but can be interrupted by interval transitions.
+ * Uses 'routine' priority so alerts do not interrupt critical interval
+ * transitions, countdowns, or workout completion speech. If a transition
+ * is active, the alert is queued as a pending utterance.
  */
 export async function playHrAlertCue(
   phrase: CuePhrase,
   mode: AudioCueMode,
+  beepType: HrAlertBeepType = 'above',
 ): Promise<void> {
   if (mode === 'silent') return;
 
   await activateInterruption();
 
   if (mode === 'beeps' || mode === 'both') {
-    await playBeep('warning');
+    // Low warning tone for above-target, high tone for recovery
+    await playBeep(beepType === 'recovery' ? 'intervalStart' : 'warning');
   }
 
   if (mode === 'voice' || mode === 'both') {
     const delay = mode === 'both' ? 300 : 0;
     if (delay > 0) {
-      setTimeout(() => say(phrase.clips, phrase.text, 'transition'), delay);
+      setTimeout(() => say(phrase.clips, phrase.text, 'routine'), delay);
     } else {
-      say(phrase.clips, phrase.text, 'transition');
+      say(phrase.clips, phrase.text, 'routine');
     }
   }
 

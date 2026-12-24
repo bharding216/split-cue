@@ -103,7 +103,16 @@ export function resolveCyclingSettings(
   bikeConfig: IndoorBikeConfig,
 ): AppSettings {
   if (!bikeConfig.audioSettings) return globalSettings;
-  return { ...globalSettings, ...bikeConfig.audioSettings };
+  const merged = { ...globalSettings, ...bikeConfig.audioSettings };
+  // Recompute derived legacy fields so they stay in sync with the
+  // authoritative Booleans after the overlay.
+  merged.hrMode = !merged.hrRecordEnabled ? 'off'
+    : merged.hrAnnounceEnabled ? 'announce'
+    : 'record';
+  merged.paceMode = !merged.paceTrackingEnabled ? 'off'
+    : merged.paceAnnounceEnabled ? 'announce'
+    : 'record';
+  return merged;
 }
 
 // ── Workout factory ──────────────────────────────────────────────────
