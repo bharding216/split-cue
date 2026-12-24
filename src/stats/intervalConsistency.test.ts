@@ -79,3 +79,11 @@ test('the score never drops below zero', () => {
   const result = computeIntervalConsistency([rep(5), rep(10), rep(5), rep(10)]);
   assert.equal(result?.score, 0);
 });
+
+test('free-run continuation splits are excluded from qualifying reps', () => {
+  const freeRun = rep(8, { freeRunContinuation: true });
+  const splits = [rep(7), rep(7.1), rep(6.9), freeRun];
+  assert.equal(qualifyingReps(splits).length, 3);
+  // Verify the free-run split is not included
+  assert.ok(qualifyingReps(splits).every((s) => !s.freeRunContinuation));
+});

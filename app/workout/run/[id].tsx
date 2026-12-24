@@ -525,7 +525,7 @@ function ActiveWorkoutInner({
   }, [settings.keepScreenOn]);
 
   const color = intervalColor(runner.currentType);
-  const finishesRun = runner.isOpenEnded && state.currentIndex === state.intervals.length - 1;
+  const finishesRun = runner.isInFreeRun || (runner.isOpenEnded && state.currentIndex === state.intervals.length - 1);
 
   const handleStop = () => {
     if (runner.elapsedSeconds * 1000 < DISCARD_WINDOW_MS) {
@@ -539,6 +539,13 @@ function ActiveWorkoutInner({
             router.dismissAll();
           },
         },
+      ]);
+      return;
+    }
+    if (runner.isInFreeRun) {
+      Alert.alert('Finish Activity', 'Done running?', [
+        { text: 'Keep Going', style: 'cancel' },
+        { text: 'Finish', onPress: () => runner.stop() },
       ]);
       return;
     }
@@ -1153,6 +1160,14 @@ function ActiveWorkoutInner({
         <Text style={styles.topBarText}>{runner.intervalNumber}</Text>
       </View>
 
+      {/* Workout complete banner during free-run continuation */}
+      {runner.isInFreeRun && (
+        <View style={styles.freeRunBanner}>
+          <Ionicons name="checkmark-circle" size={14} color={Colors.primary} />
+          <Text style={styles.freeRunBannerText}>Workout complete — additional running</Text>
+        </View>
+      )}
+
       {/* Fills the screen at default sizes; scrolls when large text needs more room. */}
       <ScrollView
         style={styles.runScroll}
@@ -1289,13 +1304,14 @@ function ActiveWorkoutInner({
 
         {/* Workout timeline */}
         <WorkoutTimeline
-          intervals={state.intervals}
-          currentIndex={state.currentIndex}
+          intervals={state.intervals.filter((i) => !i.freeRunContinuation)}
+          currentIndex={runner.isInFreeRun ? state.intervals.length : state.currentIndex}
           paceUnit={settings.paceUnit}
         />
 
         {/* Total remaining */}
-        {runner.workoutDistanceTarget != null && runner.workoutDistanceRemaining != null ? (
+        {runner.isInFreeRun ? null
+          : runner.workoutDistanceTarget != null && runner.workoutDistanceRemaining != null ? (
           <Text style={styles.totalRemaining}>
             {formatDistanceShort(runner.workoutDistanceRemaining, settings.paceUnit)} to go
           </Text>
@@ -1349,7 +1365,7 @@ function ActiveWorkoutInner({
               <Text style={styles.controlLabel}>Pause</Text>
             </View>
 
-            {/* Next segment */}
+            {/* Next segment / Finish */}
             <View style={styles.controlGroup}>
               <TouchableOpacity
                 style={[styles.controlBtn, styles.sideBtn]}
@@ -1366,7 +1382,7 @@ function ActiveWorkoutInner({
                   color={Colors.textPrimary}
                 />
               </TouchableOpacity>
-              <Text style={styles.controlLabel}>Next segment</Text>
+              <Text style={styles.controlLabel}>{finishesRun ? 'Finish' : 'Next segment'}</Text>
             </View>
           </>
         ) : (
@@ -2642,6 +2658,23 @@ const styles = StyleSheet.create({
   topBarName: {
     flex: 1,
     marginRight: Spacing.sm,
+  },
+  freeRunBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.xs,
+    paddingVertical: Spacing.xs,
+    marginHorizontal: Spacing.lg,
+    marginBottom: Spacing.sm,
+    backgroundColor: Colors.primary + '18',
+    borderRadius: BorderRadius.md,
+  },
+  freeRunBannerText: {
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Colors.primary,
+    letterSpacing: 0.3,
   },
   runScroll: {
     flex: 1,

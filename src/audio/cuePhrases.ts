@@ -68,6 +68,7 @@ export interface CuePhrase {
 }
 
 export const WORKOUT_COMPLETE_TEXT = 'Workout complete. Great job.';
+export const WORKOUT_COMPLETE_CONTINUE_TEXT = 'Workout complete. Continue running or finish when you\'re ready.';
 export const PACE_UNAVAILABLE_TEXT = 'Pace unavailable';
 export const ACQUIRING_GPS_TEXT = 'Acquiring GPS';
 export const VOICE_PREVIEW_TEXT = 'Starting warmup.';
@@ -519,6 +520,7 @@ function sharedCuePieces(unit: PaceUnit): Piece[] {
 export function globalPackClips(unit: PaceUnit): Clip[] {
   const clips: Clip[] = [
     WORKOUT_COMPLETE_TEXT,
+    WORKOUT_COMPLETE_CONTINUE_TEXT,
     PACE_UNAVAILABLE_TEXT,
     ACQUIRING_GPS_TEXT,
     VOICE_PREVIEW_TEXT,

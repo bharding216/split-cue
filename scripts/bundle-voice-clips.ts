@@ -32,11 +32,14 @@ async function fetchClipUrls(voiceId: string, clips: Clip[]): Promise<Map<string
     const res = await fetch(`${url}/functions/v1/voice-clips`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${anonKey}`, apikey: anonKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ voiceId, clips: batch.map(toClipRequest) }),
+      body: JSON.stringify({ voiceId, clips: batch.map(toClipRequest), clipFormat: 'stitched' }),
     });
     if (!res.ok) throw new Error(`voice-clips ${res.status}: ${await res.text()}`);
     const data = (await res.json()) as { clips: { key: string; url: string | null }[] };
-    for (const c of data.clips) if (c.url) urls.set(c.key, c.url);
+    for (const c of data.clips) {
+      if (c.url) urls.set(c.key, c.url);
+      else console.warn(`  ⚠ clip failed to generate: ${c.key}`);
+    }
     console.log(`  ${voiceId}: ${Math.min(i + BATCH_SIZE, clips.length)}/${clips.length} requested`);
   }
   return urls;
@@ -57,17 +60,31 @@ async function main() {
 
     const urls = await fetchClipUrls(voice.id, clips);
     const dir = join(ROOT, 'assets/voice', voice.id);
-    if (existsSync(dir)) rmSync(dir, { recursive: true });
     mkdirSync(dir, { recursive: true });
 
+    // Remove local files that are no longer in the clip set
+    const neededFiles = new Set([...urls.values()].map((u) => u.split('/').pop()!));
+    if (existsSync(dir)) {
+      for (const f of readdirSync(dir)) {
+        if (!neededFiles.has(f)) rmSync(join(dir, f));
+      }
+    }
+
     const lines: string[] = [];
+    let skipped = 0;
     for (const [key, url] of urls) {
       const fileName = url.split('/').pop()!;
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`Download failed ${res.status}: ${url}`);
-      writeFileSync(join(dir, fileName), Buffer.from(await res.arrayBuffer()));
+      const filePath = join(dir, fileName);
+      if (!existsSync(filePath)) {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`Download failed ${res.status}: ${url}`);
+        writeFileSync(filePath, Buffer.from(await res.arrayBuffer()));
+      } else {
+        skipped++;
+      }
       lines.push(`    ${JSON.stringify(key)}: require('../../assets/voice/${voice.id}/${fileName}'),`);
     }
+    if (skipped > 0) console.log(`  ${voice.id}: ${skipped} clips already on disk, skipped`);
     missing += clips.length - urls.size;
     for (const f of readdirSync(dir)) totalBytes += statSync(join(dir, f)).size;
     entries.push(`  ${JSON.stringify(voice.id)}: {\n${lines.sort().join('\n')}\n  },`);

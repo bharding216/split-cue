@@ -77,6 +77,8 @@ export function SplitsTable({ splits, paceUnit, style, hideTitle }: Props) {
       )}
 
       {splits.map((split, i) => {
+        const isFirstContinuation =
+          split.freeRunContinuation && (i === 0 || !splits[i - 1].freeRunContinuation);
         const actualSec = Math.floor(split.actualDurationMs / 1000);
         const paceStr = formatPaceValue(split.avgPaceMinPerMile, paceUnit);
         const distStr =
@@ -115,7 +117,15 @@ export function SplitsTable({ splits, paceUnit, style, hideTitle }: Props) {
 
         if (large) {
           return (
-            <View key={i} style={[styles.rowLarge, i % 2 === 0 && styles.rowAlt]}>
+            <React.Fragment key={i}>
+              {isFirstContinuation && (
+                <View style={styles.continuationDivider}>
+                  <View style={styles.continuationLine} />
+                  <Text style={styles.continuationLabel}>Additional running</Text>
+                  <View style={styles.continuationLine} />
+                </View>
+              )}
+            <View style={[styles.rowLarge, i % 2 === 0 && styles.rowAlt]}>
               <View style={styles.labelLine}>
                 <View style={[styles.typeDot, { backgroundColor: intervalColor(split.type) }]} />
                 <Text style={[styles.cell, styles.labelText]} maxFontSizeMultiplier={CELL_FONT_SCALE}>
@@ -139,11 +149,20 @@ export function SplitsTable({ splits, paceUnit, style, hideTitle }: Props) {
                 ))}
               </View>
             </View>
+            </React.Fragment>
           );
         }
 
         return (
-          <View key={i} style={[styles.row, i % 2 === 0 && styles.rowAlt]}>
+          <React.Fragment key={i}>
+            {isFirstContinuation && (
+              <View style={styles.continuationDivider}>
+                <View style={styles.continuationLine} />
+                <Text style={styles.continuationLabel}>Additional running</Text>
+                <View style={styles.continuationLine} />
+              </View>
+            )}
+          <View style={[styles.row, i % 2 === 0 && styles.rowAlt]}>
             <Text
               style={[styles.cell, styles.labelCol, { color: Colors.textMuted }]}
               maxFontSizeMultiplier={CELL_FONT_SCALE}
@@ -166,6 +185,7 @@ export function SplitsTable({ splits, paceUnit, style, hideTitle }: Props) {
               </Text>
             ))}
           </View>
+          </React.Fragment>
         );
       })}
     </View>
@@ -247,5 +267,23 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
+  },
+  continuationDivider: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: Spacing.xs,
+    gap: Spacing.sm,
+  },
+  continuationLine: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: Colors.textMuted + '44',
+  },
+  continuationLabel: {
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Colors.textMuted,
+    letterSpacing: 0.3,
   },
 });

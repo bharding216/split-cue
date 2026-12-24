@@ -21,6 +21,7 @@ import {
   warningCue,
   warningSecondsCue,
   WORKOUT_COMPLETE_TEXT,
+  WORKOUT_COMPLETE_CONTINUE_TEXT,
 } from './cuePhrases';
 import { type Clip, getClipSource, loadVoiceIndex } from './premiumVoice';
 import { playClipSequence, stopClips } from './clipPlayer';
@@ -232,13 +233,14 @@ const BEEP_COUNTDOWN = generateBeepWav(660, 100);
 // and timers stop firing.
 const SILENT_WAV = generateBeepWav(1, 1000); // 1 Hz at near-zero amplitude = silence
 
-type CueType = 'intervalStart' | 'warning' | 'countdown' | 'workoutComplete';
+type CueType = 'intervalStart' | 'warning' | 'countdown' | 'workoutComplete' | 'workoutCompleteContinue';
 
 const CUE_URIS: Record<CueType, string> = {
   intervalStart: BEEP_HIGH,
   warning: BEEP_LOW,
   countdown: BEEP_COUNTDOWN,
   workoutComplete: BEEP_DOUBLE,
+  workoutCompleteContinue: BEEP_DOUBLE,
 };
 
 let activePlayer: AudioPlayer | null = null;
@@ -406,6 +408,10 @@ function announceInterval(cue: CueType, ctx: CueContext = {}): void {
     speak(WORKOUT_COMPLETE_TEXT);
     return;
   }
+  if (cue === 'workoutCompleteContinue') {
+    speak(WORKOUT_COMPLETE_CONTINUE_TEXT);
+    return;
+  }
   const phrase =
     cue === 'intervalStart' ? intervalStartCue(ctx)
     : cue === 'warning' ? warningCue(ctx)
@@ -446,7 +452,7 @@ export async function playCue(
 
   // Beeps
   if (mode === 'beeps' || mode === 'both') {
-    if (cue === 'workoutComplete') {
+    if (cue === 'workoutComplete' || cue === 'workoutCompleteContinue') {
       await playDoubleBeep();
     } else {
       await playBeep(cue);

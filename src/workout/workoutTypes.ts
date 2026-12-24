@@ -207,6 +207,8 @@ export interface FlatInterval {
   openEnded?: boolean;
   /** Per-segment audio overrides, carried through from the Segment model. */
   audioOverrides?: SegmentAudioOverrides;
+  /** True when this interval was appended dynamically after the planned workout completed. */
+  freeRunContinuation?: boolean;
 }
 
 // ── Engine state ─────────────────────────────────────────────────────
@@ -259,6 +261,8 @@ export interface IntervalSplit {
   maxHr?: number;
   /** Recovery and rest only: how far heart rate fell over the interval (bpm). */
   hrRecoveryDrop?: number;
+  /** True when this split was recorded during post-workout free-run continuation. */
+  freeRunContinuation?: boolean;
 }
 
 // ── Workout Tags ─────────────────────────────────────────────────────

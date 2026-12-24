@@ -42,6 +42,9 @@ import {
   isIntervalExpired,
   totalRemainingSeconds,
   nextInterval,
+  continueAsFreeRun,
+  isInFreeRunContinuation,
+  plannedIntervalCount,
 } from '../workout/workoutEngine';
 import {
   playCue,
@@ -206,6 +209,10 @@ export interface WorkoutRunnerControls {
   completedHeartRate: WorkoutHeartRate | null;
   /** Whether the run reached the end, or was stopped with only the cooldown left. */
   runCompleted: boolean;
+  /** Whether the runner is in the post-workout free-run continuation. */
+  isInFreeRun: boolean;
+  /** Number of planned (non-continuation) intervals. */
+  plannedCount: number;
 
   // Pace tracking
   paceState: PaceState;
@@ -356,6 +363,10 @@ export function useWorkoutRunner(
 
   // Prevent saving history more than once per workout
   const historySaved = useRef(false);
+  /** Whether the structured workout completed and free-run continuation is active. */
+  const structuredWorkoutDone = useRef(
+    restored ? restored.engine.intervals.some((i) => i.freeRunContinuation) : false,
+  );
   const [completedEntryId, setCompletedEntryId] = useState<string | null>(null);
   const [completedRoute, setCompletedRoute] = useState<RoutePoint[] | null>(null);
   const [completedSplits, setCompletedSplits] = useState<IntervalSplit[] | null>(null);
@@ -519,6 +530,7 @@ export function useWorkoutRunner(
       endElapsedMs,
       ...(hr ? { avgHr: hr.avg, maxHr: hr.max } : {}),
       ...(drop != null ? { hrRecoveryDrop: drop } : {}),
+      ...(ci.freeRunContinuation ? { freeRunContinuation: true } : {}),
     });
   }, [workoutElapsedAt]);
 
@@ -545,13 +557,20 @@ export function useWorkoutRunner(
     const entryId = generateId();
     if (hrSummary) saveHeartRateSamples(entryId, hrSamples);
     const shadow = paceTrackerRef.current.getShadowDiagnostics();
+    // Filter out free-run continuation splits that are too short to be meaningful
+    // (< 5 seconds). This only affects the displayed splits array; total activity
+    // metrics (totalDurationMs, totalDistanceMeters, route, heartRate) are computed
+    // from the full recording and are unaffected by this filter.
+    const finalSplits = splitsRef.current.filter(
+      (s) => !s.freeRunContinuation || s.actualDurationMs >= 5000,
+    );
     const entry: CompletedWorkout = {
       id: entryId,
       workoutId: workout.id,
       workoutName: workout.name,
       completedAt: Date.now(),
       totalDurationMs: elapsedMs,
-      splits: [...splitsRef.current],
+      splits: [...finalSplits],
       totalDistanceMeters: ps.totalDistanceMeters > 0 ? ps.totalDistanceMeters : undefined,
       route: trackSegments.length > 0 ? samplesToRoute(trackSegments, settingsRef.current.distanceAlgorithm) : undefined,
       configuration: workout,
@@ -680,21 +699,35 @@ export function useWorkoutRunner(
         setEngine(next);
 
         if (next.phase === 'finished') {
-          // Workout complete
-          playCue('workoutComplete', settingsRef.current.audioCueMode, {});
-          if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
-          stopBackgroundLoop();
-          endLiveActivity();
-          stopSensors();
-
-          // Save to history (guard against duplicate saves)
-          saveHistoryEntry(next.totalElapsedMs);
-          setRunCompleted(true);
-          trackRunEnd('workout_completed', {
-            workout_id: workout.id,
-            workout_name: workout.name,
-            total_duration_ms: next.totalElapsedMs,
-          }, true);
+          if (!structuredWorkoutDone.current) {
+            // Structured workout complete — transition to free-run continuation
+            structuredWorkoutDone.current = true;
+            const continued = continueAsFreeRun(next);
+            engineRef.current = continued;
+            setEngine(continued);
+            markIntervalStart();
+            playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, {});
+            if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
+            firedWarnings.current.clear();
+            firedCountdowns.current.clear();
+            updateLiveActivity(buildLAProps(continued, false));
+            lastLAUpdate.current = Date.now();
+            lastLAIndex.current = continued.currentIndex;
+          } else {
+            // Already in free run, actually finish
+            playCue('workoutComplete', settingsRef.current.audioCueMode, {});
+            if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
+            stopBackgroundLoop();
+            endLiveActivity();
+            stopSensors();
+            saveHistoryEntry(next.totalElapsedMs);
+            setRunCompleted(true);
+            trackRunEnd('workout_completed', {
+              workout_id: workout.id,
+              workout_name: workout.name,
+              total_duration_ms: next.totalElapsedMs,
+            }, true);
+          }
         } else {
           // New interval started — voice cue for the current interval only
           markIntervalStart();
@@ -721,22 +754,39 @@ export function useWorkoutRunner(
             if (next.phase === 'finished') {
               next = { ...next, totalElapsedMs: workoutElapsedAt(Date.now()) };
             }
-            engineRef.current = next;
-            setEngine(next);
             if (next.phase === 'finished') {
-              playCue('workoutComplete', settingsRef.current.audioCueMode, {});
-              if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
-              stopBackgroundLoop();
-              endLiveActivity();
-              stopSensors();
-              saveHistoryEntry(next.totalElapsedMs);
-              setRunCompleted(true);
-              trackRunEnd('workout_completed', {
-                workout_id: workout.id,
-                workout_name: workout.name,
-                total_duration_ms: next.totalElapsedMs,
-              }, true);
+              if (!structuredWorkoutDone.current) {
+                structuredWorkoutDone.current = true;
+                const continued = continueAsFreeRun(next);
+                engineRef.current = continued;
+                setEngine(continued);
+                markIntervalStart();
+                playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, {});
+                if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
+                firedWarnings.current.clear();
+                firedCountdowns.current.clear();
+                updateLiveActivity(buildLAProps(continued, false));
+                lastLAUpdate.current = Date.now();
+                lastLAIndex.current = continued.currentIndex;
+              } else {
+                engineRef.current = next;
+                setEngine(next);
+                playCue('workoutComplete', settingsRef.current.audioCueMode, {});
+                if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
+                stopBackgroundLoop();
+                endLiveActivity();
+                stopSensors();
+                saveHistoryEntry(next.totalElapsedMs);
+                setRunCompleted(true);
+                trackRunEnd('workout_completed', {
+                  workout_id: workout.id,
+                  workout_name: workout.name,
+                  total_duration_ms: next.totalElapsedMs,
+                }, true);
+              }
             } else {
+              engineRef.current = next;
+              setEngine(next);
               markIntervalStart();
               const cueCtx = buildVerboseCueContext(next, 'intervalStart', settingsRef.current);
               playCue('intervalStart', settingsRef.current.audioCueMode, cueCtx);
@@ -754,25 +804,24 @@ export function useWorkoutRunner(
         if (
           workout.targetDistanceMeters &&
           paceTrackerRef.current.getPaceState().totalDistanceMeters >= workout.targetDistanceMeters &&
-          s.phase === 'running'
+          s.phase === 'running' &&
+          !structuredWorkoutDone.current
         ) {
           captureSplit(s);
           // Correct totalElapsedMs to exclude paused time
           const finished = { ...finishWorkout(s), totalElapsedMs: workoutElapsedAt(Date.now()) };
-          engineRef.current = finished;
-          setEngine(finished);
-          playCue('workoutComplete', settingsRef.current.audioCueMode, {});
+          structuredWorkoutDone.current = true;
+          const continued = continueAsFreeRun(finished);
+          engineRef.current = continued;
+          setEngine(continued);
+          markIntervalStart();
+          playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, {});
           if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
-          stopBackgroundLoop();
-          endLiveActivity();
-          stopSensors();
-          saveHistoryEntry(finished.totalElapsedMs);
-          setRunCompleted(true);
-          trackRunEnd('workout_completed', {
-            workout_id: workout.id,
-            workout_name: workout.name,
-            total_duration_ms: finished.totalElapsedMs,
-          }, true);
+          firedWarnings.current.clear();
+          firedCountdowns.current.clear();
+          updateLiveActivity(buildLAProps(continued, false));
+          lastLAUpdate.current = Date.now();
+          lastLAIndex.current = continued.currentIndex;
         }
 
         // Periodic progress and pace cues. Skip the tick that just ended an interval
@@ -1085,6 +1134,7 @@ export function useWorkoutRunner(
     engineRef.current = next;
     setEngine(next);
     historySaved.current = false;
+    structuredWorkoutDone.current = false;
     splitsRef.current = [];
     firedWarnings.current.clear();
     firedCountdowns.current.clear();
@@ -1202,17 +1252,46 @@ export function useWorkoutRunner(
   }, [buildLAProps]);
 
   const skip_ = useCallback(() => {
+    const skippedInterval = currentInterval(engineRef.current);
+
     // Capture split for the interval being skipped
     captureSplit(engineRef.current);
+
+    // If we're in the free-run continuation, skipping means finish the activity
+    if (isInFreeRunContinuation(engineRef.current)) {
+      const elapsed = workoutElapsedAt(Date.now());
+      const next = { ...finishWorkout(engineRef.current), totalElapsedMs: elapsed };
+      engineRef.current = next;
+      setEngine(next);
+      playCue('workoutComplete', settingsRef.current.audioCueMode, {});
+      if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
+      stopBackgroundLoop();
+      endLiveActivity();
+      stopSensors();
+      saveHistoryEntry(next.totalElapsedMs);
+      setRunCompleted(true);
+      trackRunEnd('workout_completed', {
+        workout_id: workout.id,
+        workout_name: workout.name,
+        total_duration_ms: next.totalElapsedMs,
+      }, true);
+      return;
+    }
+
+    // Open-ended intervals end only by explicit user action. Skipping one
+    // is semantically "I'm done" — not "advance to the next thing" — so
+    // it must never trigger continuation. Only automatic completion of a
+    // timed or distance segment does.
+    const skippedWasOpenEnded = !!skippedInterval?.openEnded;
 
     let next = skipInterval(engineRef.current);
     // Correct totalElapsedMs to exclude paused time
     if (next.phase === 'finished') {
       next = { ...next, totalElapsedMs: workoutElapsedAt(Date.now()) };
     }
-    engineRef.current = next;
-    setEngine(next);
     if (next.phase !== 'finished') {
+      engineRef.current = next;
+      setEngine(next);
       skipCountRef.current += 1;
       firedWarnings.current.clear();
       firedCountdowns.current.clear();
@@ -1225,7 +1304,26 @@ export function useWorkoutRunner(
       updateLiveActivity(buildLAProps(next, false));
       lastLAUpdate.current = Date.now();
       lastLAIndex.current = next.currentIndex;
+    } else if (!structuredWorkoutDone.current && !skippedWasOpenEnded) {
+      // Last planned timed/distance interval was skipped — continue as free run.
+      // Open-ended intervals are excluded: the user explicitly finished their run.
+      structuredWorkoutDone.current = true;
+      const continued = continueAsFreeRun(next);
+      engineRef.current = continued;
+      setEngine(continued);
+      markIntervalStart();
+      playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, {});
+      if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
+      firedWarnings.current.clear();
+      firedCountdowns.current.clear();
+      updateLiveActivity(buildLAProps(continued, false));
+      lastLAUpdate.current = Date.now();
+      lastLAIndex.current = continued.currentIndex;
     } else {
+      // Either already past continuation, or the skipped interval was open-ended.
+      // Finish the activity directly.
+      engineRef.current = next;
+      setEngine(next);
       playCue('workoutComplete', settingsRef.current.audioCueMode, {});
       if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
       stopBackgroundLoop();
@@ -1245,6 +1343,8 @@ export function useWorkoutRunner(
     // Capture split for the interval in progress when stopped
     captureSplit(engineRef.current);
 
+    const wasInFreeRun = isInFreeRunContinuation(engineRef.current) || structuredWorkoutDone.current;
+
     // Correct totalElapsedMs to exclude paused time
     const next = { ...stopWorkout(engineRef.current), totalElapsedMs: workoutElapsedAt(Date.now()) };
     engineRef.current = next;
@@ -1252,6 +1352,18 @@ export function useWorkoutRunner(
     stopBackgroundLoop();
     endLiveActivity();
     stopSensors();
+
+    // If stopping during free-run continuation, the structured workout was already completed
+    if (wasInFreeRun && next.totalElapsedMs > 0) {
+      saveHistoryEntry(next.totalElapsedMs);
+      setRunCompleted(true);
+      trackRunEnd('workout_completed', {
+        workout_id: workout.id,
+        workout_name: workout.name,
+        total_duration_ms: next.totalElapsedMs,
+      }, true);
+      return;
+    }
 
     // Save partial workout to history
     if (next.totalElapsedMs > 0) {
@@ -1357,10 +1469,12 @@ export function useWorkoutRunner(
     currentLabel: ci?.label || '',
     currentType: ci?.type || 'easy',
     nextLabel: ni?.label || null,
-    intervalNumber:
-      engine.intervals.length > 0
-        ? `${engine.currentIndex + 1} / ${engine.intervals.length}`
-        : '',
+    intervalNumber: (() => {
+      const planned = plannedIntervalCount(engine);
+      if (planned === 0) return '';
+      if (isInFreeRunContinuation(engine)) return 'Free Run';
+      return `${engine.currentIndex + 1} / ${planned}`;
+    })(),
 
     // Pace tracking
     paceState: paceTracker.paceState,
@@ -1385,6 +1499,8 @@ export function useWorkoutRunner(
 
     isOpenEnded: !!ci?.openEnded,
     intervalElapsedSeconds: Math.max(0, Math.floor(intervalElapsedMs / 1000)),
+    isInFreeRun: isInFreeRunContinuation(engine),
+    plannedCount: plannedIntervalCount(engine),
 
     start,
     pause,

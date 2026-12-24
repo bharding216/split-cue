@@ -38,6 +38,7 @@ export interface IntervalConsistency {
 }
 
 function isWorkRep(split: IntervalSplit): boolean {
+  if (split.freeRunContinuation) return false;
   return split.segmentType ? split.segmentType === 'run' : split.type === 'hard';
 }
 

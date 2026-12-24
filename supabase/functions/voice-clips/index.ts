@@ -182,7 +182,7 @@ Deno.serve(async (req) => {
       try {
         const { data: existing } = await storage.list(voiceId, { limit: 1, search: `${hash}.mp3` });
         if (existing && existing.length > 0) return { key, url };
-        if (legacyClient || isMultiSentence(clip.text)) return { key, url: null };
+        if (legacyClient || (clipFormat !== "stitched" && isMultiSentence(clip.text))) return { key, url: null };
 
         const audio = await generate(elevenVoiceId, clip);
         const { error } = await storage.upload(path, audio, {

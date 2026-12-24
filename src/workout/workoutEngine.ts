@@ -15,6 +15,7 @@ import {
   flattenWorkout,
   DISTANCE_INTERVAL_MAX_MS,
   isUntimedInterval,
+  generateId,
 } from './workoutTypes';
 
 /** Create a fresh engine state for a workout. */
@@ -208,4 +209,56 @@ export function nextInterval(state: EngineState): FlatInterval | null {
   const next = state.currentIndex + 1;
   if (next >= state.intervals.length) return null;
   return state.intervals[next];
+}
+
+// ── Free-run continuation ────────────────────────────────────────────
+
+/**
+ * Instead of finishing the workout, append an open-ended "Free Run" interval
+ * and advance to it. The structured workout is complete but recording continues
+ * until the runner explicitly finishes.
+ *
+ * The appended interval is marked with `freeRunContinuation: true` so the UI
+ * and summary can distinguish it from planned segments.
+ */
+export function continueAsFreeRun(state: EngineState): EngineState {
+  const now = Date.now();
+  const plannedCount = state.intervals.length;
+  const freeRunInterval: FlatInterval = {
+    type: 'easy',
+    durationSeconds: 0,
+    label: 'Free Run',
+    index: plannedCount,
+    blockNumber: (state.intervals[plannedCount - 1]?.blockNumber ?? 0) + 1,
+    setNumber: 1,
+    totalSets: 1,
+    isFirstInSet: true,
+    isFirstInBlock: true,
+    blockSegments: [{ label: 'Free Run', durationSeconds: 0 }],
+    blockIntervalCount: 1,
+    segmentType: 'run',
+    intensity: 'easy',
+    openEnded: true,
+    freeRunContinuation: true,
+  };
+
+  return {
+    ...state,
+    phase: 'running',
+    intervals: [...state.intervals, freeRunInterval],
+    currentIndex: plannedCount,
+    intervalEndsAt: now + DISTANCE_INTERVAL_MAX_MS,
+    pausedRemaining: 0,
+  };
+}
+
+/** The number of planned (non-continuation) intervals in the engine state. */
+export function plannedIntervalCount(state: EngineState): number {
+  return state.intervals.filter((i) => !i.freeRunContinuation).length;
+}
+
+/** Whether the engine is currently in the free-run continuation segment. */
+export function isInFreeRunContinuation(state: EngineState): boolean {
+  const ci = currentInterval(state);
+  return ci?.freeRunContinuation === true;
 }
