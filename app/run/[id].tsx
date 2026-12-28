@@ -57,6 +57,7 @@ import { HeartRateSection } from '../../src/components/HeartRateSection';
 import { useSubscription } from '../../src/contexts/SubscriptionContext';
 import { trackHr } from '../../src/analytics/hrEvents';
 import { RunWeatherCard } from '../../src/components/RunWeatherCard';
+import { attachRunWeather } from '../../src/weather/weatherService';
 import { formatDistance } from '../../src/units/format';
 import { useRunAnnotations } from '../../src/hooks/useRunAnnotations';
 import { StravaPushButton } from '../../src/strava/StravaPushButton';
@@ -367,6 +368,47 @@ export default function RunDetailsScreen() {
       setLoading(false);
     });
   }, [id]);
+
+  // Weather is attached asynchronously after the workout is saved, so the
+  // initial load often races ahead of the fetch. When weather is expected but
+  // missing, re-read the entry after a short delay; if the background fetch
+  // still hasn't landed, fetch it directly.
+  useEffect(() => {
+    if (!run || run.weather || loading) return;
+    const activity = resolveActivityType(run.activityType);
+    const { supportsWeather } = getActivityCapabilities(activity);
+    if (!supportsWeather || !run.route || run.route.length === 0) return;
+
+    let cancelled = false;
+
+    const resolve = async () => {
+      // Give the background attachRunWeather call time to finish first
+      await new Promise((r) => setTimeout(r, 2000));
+      if (cancelled) return;
+
+      const history = await withHistoryLock(loadHistory);
+      const fresh = history.find((h) => h.id === run.id);
+      if (cancelled) return;
+
+      if (fresh?.weather) {
+        setRun(fresh);
+        return;
+      }
+
+      // Background fetch didn't land — fetch weather ourselves
+      await attachRunWeather(run).catch(() => {});
+      if (cancelled) return;
+
+      const historyRetry = await withHistoryLock(loadHistory);
+      const updated = historyRetry.find((h) => h.id === run.id);
+      if (!cancelled && updated?.weather) {
+        setRun(updated);
+      }
+    };
+
+    resolve();
+    return () => { cancelled = true; };
+  }, [run?.id, run?.weather, loading]);
 
   const activity = useMemo(() => resolveActivityType(run?.activityType), [run?.activityType]);
   const caps = useMemo(() => getActivityCapabilities(activity), [activity]);
