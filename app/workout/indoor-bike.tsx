@@ -212,7 +212,7 @@ export default function IndoorBikeScreen() {
       const draft = indoorBikeWorkout(config);
       setTempWorkout(draft, { source: 'quick_start' });
 
-      track('indoor_bike_started', {
+      track('indoor_bike_start_tapped', {
         duration: config.duration,
         hr_record_enabled: settings.hrRecordEnabled,
         hr_target: config.targetHeartRate ?? null,

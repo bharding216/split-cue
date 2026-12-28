@@ -155,7 +155,7 @@ export default function WorkoutPreviewScreen() {
 
   const handleStart = useCallback(() => {
     if (!workout) return;
-    track('workout_started', { workout_id: workout.id, source: 'preview' });
+    track('workout_start_tapped', { workout_id: workout.id, source: 'preview' });
     markWorkoutUsed(workout.id);
     router.push(`/workout/run/${workout.id}?autoStart=1`);
   }, [workout, router]);

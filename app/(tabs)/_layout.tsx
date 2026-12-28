@@ -2,10 +2,17 @@ import { Tabs } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { Colors } from '../../src/constants/theme';
+import { trackTabFocused } from '../../src/analytics/tabTracking';
 
 export default function TabLayout() {
   return (
     <Tabs
+      screenListeners={{
+        tabPress: (e) => {
+          const name = (e.target ?? '').split('-')[0];
+          if (name) trackTabFocused(name);
+        },
+      }}
       screenOptions={{
         tabBarStyle: {
           backgroundColor: Colors.surface,

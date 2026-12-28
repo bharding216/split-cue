@@ -178,6 +178,8 @@ export default function EditWorkoutScreen() {
             workout_id: updated.id,
             workout_name: updated.name,
             is_copy: false,
+            trigger: 'user',
+            screen: 'editor',
           });
           if (fromPlan) router.back();
         }}
@@ -198,6 +200,8 @@ export default function EditWorkoutScreen() {
             workout_id: newId,
             workout_name: updated.name,
             is_copy: true,
+            trigger: 'user',
+            screen: 'editor',
           });
           if (planWorkoutId) {
             Alert.alert('Saved to My Workouts', `"${name}" was added to My Workouts.`);

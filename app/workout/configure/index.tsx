@@ -155,7 +155,7 @@ export default function ConfigureWorkoutScreen() {
     const newId = generateId();
     const now = Date.now();
     await saveWorkout({ ...withResolvedCategory(w), id: newId, createdAt: now, updatedAt: now });
-    track('workout_saved', { workout_id: newId, is_copy: isCopy });
+    track('workout_saved', { workout_id: newId, is_copy: isCopy, trigger: 'user', screen: 'configure' });
     setMeta((prev) => ({ ...prev, templateId: newId }));
     setOriginal({ ...w, id: newId });
   }, [setMeta, setOriginal]);
@@ -216,7 +216,7 @@ export default function ConfigureWorkoutScreen() {
             onPress: () =>
               runSave(async () => {
                 await saveWorkout({ ...w, id: meta.templateId!, updatedAt: Date.now() });
-                track('workout_saved', { workout_id: meta.templateId!, is_copy: false });
+                track('workout_saved', { workout_id: meta.templateId!, is_copy: false, trigger: 'user', screen: 'configure' });
                 setOriginal(w);
               }),
           },

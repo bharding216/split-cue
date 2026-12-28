@@ -514,7 +514,7 @@ function VoiceWorkoutSheetInner({
         createdAt: now,
         updatedAt: now,
       });
-      track('workout_saved', { workout_id: newId, workout_name: proposedWorkout.name, is_copy: false });
+      track('workout_saved', { workout_id: newId, workout_name: proposedWorkout.name, is_copy: false, trigger: 'user', screen: 'voice_workout' });
       outcome.note('saved_to_library');
       setSavedToLibrary(true);
     } catch {
