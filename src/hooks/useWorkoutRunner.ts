@@ -106,8 +106,11 @@ import { onlyCooldownRemains } from '../review/reviewSchedule';
 import { track } from '../analytics/track';
 import { getPowerSnapshot } from '../analytics/deviceInfo';
 import { gpsQuality, gpsInitialQuality, gpsGapCount5s } from '../analytics/runContext';
+import { journeyProps } from '../analytics/sessionJourney';
 import {
   buildWorkoutContext,
+  buildWorkoutStartedProps,
+  createWorkoutSessionId,
   getRunHistoryContext,
   runQualifies,
   markFirstRunTracked,
@@ -377,6 +380,13 @@ export function useWorkoutRunner(
   /** Runs saved before this one, read before the run is saved to history. */
   const runHistoryRef = useRef<Promise<RunHistoryContext> | null>(null);
   if (!runHistoryRef.current) runHistoryRef.current = getRunHistoryContext();
+  /** Unique session ID tying start → end events for this execution. */
+  const workoutSessionIdRef = useRef(createWorkoutSessionId());
+  /** Snapshot of the workout at mount, to detect configuration changes before start. */
+  const initialWorkoutSnapshot = useRef(JSON.stringify({
+    blocks: workout.blocks,
+    targetDistanceMeters: workout.targetDistanceMeters,
+  }));
 
   /** Track a workout end event with workout context, battery use, time backgrounded and GPS quality. */
   const trackRunEnd = useCallback(
@@ -387,6 +397,7 @@ export function useWorkoutRunner(
       const workoutContext = {
         ...buildWorkoutContext(workoutRef.current, settingsRef.current, sessionMetaRef.current),
         gps_enabled: usesGpsRef.current,
+        workout_session_id: workoutSessionIdRef.current,
       };
       const context = {
         background_count: backgroundCountRef.current,
@@ -1135,17 +1146,33 @@ export function useWorkoutRunner(
     lastLAUpdate.current = Date.now();
     lastLAIndex.current = 0;
 
+    // Generate a fresh session ID for this execution
+    workoutSessionIdRef.current = createWorkoutSessionId();
+
+    // Detect whether the user changed the workout configuration before starting
+    const configurationChanged = JSON.stringify({
+      blocks: workout.blocks,
+      targetDistanceMeters: workout.targetDistanceMeters,
+    }) !== initialWorkoutSnapshot.current;
+
     const workoutContext = buildWorkoutContext(workout, settingsRef.current, sessionMeta);
+    const journey = journeyProps();
+    const standardizedProps = buildWorkoutStartedProps(
+      workout, settingsRef.current, sessionMeta,
+      {
+        configurationChanged,
+        timeToStartMs: journey.time_to_start_ms as number ?? 0,
+        workoutSessionId: workoutSessionIdRef.current,
+      },
+    );
     const startProps = {
-      workout_id: workout.id,
-      workout_name: workout.name,
+      ...standardizedProps,
       interval_count: next.intervals.length,
       total_duration_seconds: estimatedPlannedSeconds(next.intervals),
       gps_enabled: needsGps,
       settings: settingsRef.current,
       template_id: sessionMeta?.templateId,
       plan_workout_id: sessionMeta?.planWorkoutId,
-      ...workoutContext,
     };
     Promise.all([getPowerSnapshot(), runHistoryRef.current!]).then(([power, history]) => {
       batteryAtStartRef.current = power.batteryLevel;

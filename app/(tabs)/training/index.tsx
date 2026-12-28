@@ -47,6 +47,7 @@ import { useTrainingPlan } from '../../../src/contexts/TrainingPlanContext';
 import { onSyncStatusChange } from '../../../src/sync/cloudSync';
 import { addWorkoutToCalendar } from '../../../src/ai/planService';
 import { track } from '../../../src/analytics/track';
+import { trackViewChanged } from '../../../src/analytics/tabTracking';
 import { Colors, Spacing, FontSize, BorderRadius } from '../../../src/constants/theme';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
@@ -99,6 +100,7 @@ export default function WorkoutsHubScreen() {
       setActiveView(view);
       slideX.value = withTiming(view === 'library' ? 0 : -screenWidth, SLIDE_TIMING);
       track('workouts_view_switched', { view });
+      trackViewChanged(view);
     },
     [slideX, screenWidth],
   );
@@ -212,7 +214,7 @@ export default function WorkoutsHubScreen() {
     (action: WorkoutAction, workout: WorkoutDefinition) => {
       switch (action) {
         case 'start':
-          track('workout_started', { workout_id: workout.id, source: 'library_menu' });
+          track('workout_start_tapped', { workout_id: workout.id, source: 'library_menu' });
           markWorkoutUsed(workout.id);
           router.push(`/workout/run/${workout.id}?autoStart=1`);
           break;
