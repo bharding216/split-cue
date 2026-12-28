@@ -259,7 +259,7 @@ export function CalendarPanel({ isActive }: CalendarPanelProps) {
       date: selectedDate,
     });
     setTempWorkout(workout, { planWorkoutId });
-    router.push({ pathname: '/workout/configure' as any, params: { id: workout.id } });
+    router.push(`/workout/${workout.id}`);
   }, [router, selectedDate]);
 
   const handleShareWorkout = useCallback((workoutData: WorkoutDefinition, plannedDate: string) => {
