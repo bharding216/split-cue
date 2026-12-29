@@ -133,7 +133,10 @@ import {
   getRunHistoryContext,
   runQualifies,
   markFirstRunTracked,
+  resolveWorkoutOutcome,
+  outcomeEventName,
   type RunHistoryContext,
+  type EndMethod,
 } from '../analytics/workoutContext';
 import { rememberFalseStart, takeRestartContext } from '../analytics/falseStarts';
 import type { WorkoutSource } from '../workout/tempWorkoutCache';
@@ -522,6 +525,48 @@ export function useWorkoutRunner(
     [],
   );
 
+  /**
+   * Classify the workout outcome, compute the three independent dimensions
+   * (outcome / qualifies / completion_pct), and fire the matching analytics
+   * event.  Returns `{ outcome, qualifies }` so callers can gate side-effects
+   * like notifications and false-start tracking.
+   */
+  const classifyAndTrackEnd = useCallback(
+    (
+      endMethod: EndMethod,
+      elapsedMs: number,
+      structuredComplete: boolean,
+      extraProps?: Record<string, unknown>,
+    ) => {
+      const plannedMs = estimatedPlannedSeconds(engineRef.current.intervals) * 1000;
+      const outcome = resolveWorkoutOutcome({
+        endMethod,
+        elapsedMs,
+        plannedMs,
+        structuredComplete,
+      });
+      const qualifies = runQualifies(elapsedMs, plannedMs);
+      const completionPct =
+        plannedMs > 0 ? Math.round((elapsedMs / plannedMs) * 100) : null;
+
+      trackRunEnd(
+        outcomeEventName(outcome, qualifies),
+        {
+          workout_id: workout.id,
+          workout_name: workout.name,
+          total_duration_ms: elapsedMs,
+          outcome,
+          ended_via: endMethod,
+          completion_pct: completionPct,
+          ...extraProps,
+        },
+        qualifies,
+      );
+      return { outcome, qualifies };
+    },
+    [workout.id, workout.name, trackRunEnd],
+  );
+
   // ── Per-interval split tracking ──────────────────────────────────
   const splitsRef = useRef<IntervalSplit[]>(resumeFrom?.splits ?? []);
   const intervalStartedAtRef = useRef(restored?.intervalStartedAt ?? 0); // epoch ms when current interval began
@@ -809,14 +854,12 @@ export function useWorkoutRunner(
             stopBackgroundLoop();
             endLiveActivity();
             stopSensors();
-            const eid = saveHistoryEntry(next.totalElapsedMs);
-            if (eid) triggerCompletionNotification(eid, next.totalElapsedMs);
-            setRunCompleted(true);
-            trackRunEnd('workout_completed', {
-              workout_id: workout.id,
-              workout_name: workout.name,
-              total_duration_ms: next.totalElapsedMs,
-            }, true);
+            const { qualifies } = classifyAndTrackEnd('timer', next.totalElapsedMs, true);
+            const eid = saveHistoryEntry(next.totalElapsedMs, qualifies);
+            if (qualifies) {
+              if (eid) triggerCompletionNotification(eid, next.totalElapsedMs);
+              setRunCompleted(true);
+            }
           }
         } else {
           // New interval started — voice cue for the current interval only
@@ -866,14 +909,12 @@ export function useWorkoutRunner(
                 stopBackgroundLoop();
                 endLiveActivity();
                 stopSensors();
-                const eid2 = saveHistoryEntry(next.totalElapsedMs);
-                if (eid2) triggerCompletionNotification(eid2, next.totalElapsedMs);
-                setRunCompleted(true);
-                trackRunEnd('workout_completed', {
-                  workout_id: workout.id,
-                  workout_name: workout.name,
-                  total_duration_ms: next.totalElapsedMs,
-                }, true);
+                const { qualifies: q2 } = classifyAndTrackEnd('distance', next.totalElapsedMs, true);
+                const eid2 = saveHistoryEntry(next.totalElapsedMs, q2);
+                if (q2) {
+                  if (eid2) triggerCompletionNotification(eid2, next.totalElapsedMs);
+                  setRunCompleted(true);
+                }
               }
             } else {
               engineRef.current = next;
@@ -1122,7 +1163,7 @@ export function useWorkoutRunner(
 
       setTick((t) => t + 1);
     }
-  }, [workout.id, workout.name, buildLAProps, captureSplit, markIntervalStart, saveHistoryEntry, triggerCompletionNotification, trackRunEnd, persistSession, workoutElapsedAt]);
+  }, [workout.id, workout.name, buildLAProps, captureSplit, markIntervalStart, saveHistoryEntry, triggerCompletionNotification, classifyAndTrackEnd, persistSession, workoutElapsedAt]);
 
   // Start/stop the tick loop based on engine phase.
   // Uses setInterval instead of requestAnimationFrame so ticks continue
@@ -1430,14 +1471,12 @@ export function useWorkoutRunner(
       stopBackgroundLoop();
       endLiveActivity();
       stopSensors();
-      { const eid = saveHistoryEntry(next.totalElapsedMs);
-        if (eid) triggerCompletionNotification(eid, next.totalElapsedMs); }
-      setRunCompleted(true);
-      trackRunEnd('workout_completed', {
-        workout_id: workout.id,
-        workout_name: workout.name,
-        total_duration_ms: next.totalElapsedMs,
-      }, true);
+      const { qualifies } = classifyAndTrackEnd('skip', next.totalElapsedMs, true);
+      const eid = saveHistoryEntry(next.totalElapsedMs, qualifies);
+      if (qualifies) {
+        if (eid) triggerCompletionNotification(eid, next.totalElapsedMs);
+        setRunCompleted(true);
+      }
       return;
     }
 
@@ -1492,16 +1531,14 @@ export function useWorkoutRunner(
       stopBackgroundLoop();
       endLiveActivity();
       stopSensors();
-      { const eid = saveHistoryEntry(next.totalElapsedMs);
-        if (eid) triggerCompletionNotification(eid, next.totalElapsedMs); }
-      setRunCompleted(true);
-      trackRunEnd('workout_completed', {
-        workout_id: workout.id,
-        workout_name: workout.name,
-        total_duration_ms: next.totalElapsedMs,
-      }, true);
+      const { qualifies } = classifyAndTrackEnd('skip', next.totalElapsedMs, true);
+      const eid = saveHistoryEntry(next.totalElapsedMs, qualifies);
+      if (qualifies) {
+        if (eid) triggerCompletionNotification(eid, next.totalElapsedMs);
+        setRunCompleted(true);
+      }
     }
-  }, [workout.id, workout.name, buildLAProps, captureSplit, markIntervalStart, saveHistoryEntry, triggerCompletionNotification, trackRunEnd, workoutElapsedAt]);
+  }, [workout.id, workout.name, buildLAProps, captureSplit, markIntervalStart, saveHistoryEntry, triggerCompletionNotification, classifyAndTrackEnd, workoutElapsedAt]);
 
   const stop_ = useCallback(() => {
     // Capture split for the interval in progress when stopped
@@ -1517,38 +1554,15 @@ export function useWorkoutRunner(
     endLiveActivity();
     stopSensors();
 
-    // If stopping during free-run continuation, the structured workout was already completed
-    if (wasInFreeRun && next.totalElapsedMs > 0) {
-      { const eid = saveHistoryEntry(next.totalElapsedMs);
-        if (eid) triggerCompletionNotification(eid, next.totalElapsedMs); }
-      setRunCompleted(true);
-      trackRunEnd('workout_completed', {
-        workout_id: workout.id,
-        workout_name: workout.name,
-        total_duration_ms: next.totalElapsedMs,
-      }, true);
-      return;
-    }
-
-    // Save partial workout to history
     if (next.totalElapsedMs > 0) {
-      const eid = saveHistoryEntry(next.totalElapsedMs, false);
-      const completed = onlyCooldownRemains(next.intervals, next.currentIndex);
-      if (completed) {
+      const structuredComplete =
+        wasInFreeRun || onlyCooldownRemains(next.intervals, next.currentIndex);
+      const { qualifies } = classifyAndTrackEnd('stop', next.totalElapsedMs, structuredComplete);
+      const eid = saveHistoryEntry(next.totalElapsedMs, qualifies);
+      if (qualifies) {
         setRunCompleted(true);
         if (eid) triggerCompletionNotification(eid, next.totalElapsedMs);
       }
-
-      const plannedMs = estimatedPlannedSeconds(next.intervals) * 1000;
-      const qualifies = runQualifies(next.totalElapsedMs, plannedMs);
-      trackRunEnd('workout_abandoned', {
-        workout_id: workout.id,
-        workout_name: workout.name,
-        elapsed_ms: next.totalElapsedMs,
-        completion_pct: plannedMs > 0
-          ? Math.round((next.totalElapsedMs / plannedMs) * 100)
-          : 0,
-      }, qualifies);
       if (!qualifies) {
         rememberFalseStart({
           stoppedAt: Date.now(),
@@ -1562,7 +1576,7 @@ export function useWorkoutRunner(
     } else {
       clearActiveSession();
     }
-  }, [workout, captureSplit, saveHistoryEntry, triggerCompletionNotification, trackRunEnd, workoutElapsedAt]);
+  }, [workout, captureSplit, saveHistoryEntry, triggerCompletionNotification, classifyAndTrackEnd, workoutElapsedAt]);
 
   const discard = useCallback(() => {
     const s = engineRef.current;
@@ -1574,13 +1588,10 @@ export function useWorkoutRunner(
     endLiveActivity();
     stopSensors();
 
-    trackRunEnd('workout_discarded', {
-      workout_id: workout.id,
-      workout_name: workout.name,
-      elapsed_ms: elapsedMs,
+    classifyAndTrackEnd('discard', elapsedMs, false, {
       interval_index: s.currentIndex,
       was_paused: s.phase === 'paused',
-    }, false);
+    });
     rememberFalseStart({
       stoppedAt: Date.now(),
       elapsedMs,
@@ -1594,7 +1605,7 @@ export function useWorkoutRunner(
     engineRef.current = fresh;
     setEngine(fresh);
     clearActiveSession();
-  }, [workout, trackRunEnd]);
+  }, [workout, classifyAndTrackEnd]);
 
   const noteSettingsOpened = useCallback(() => {
     settingsOpenedCountRef.current += 1;

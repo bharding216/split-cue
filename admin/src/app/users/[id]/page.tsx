@@ -25,12 +25,14 @@ const RUN_EVENTS = new Set(['workout_completed', 'workout_abandoned', 'first_run
 /** Metadata keys worth showing inline; the rest stay in the expandable JSON. */
 const SUMMARY_KEYS = [
   'workout_name',
+  'outcome',
+  'ended_via',
+  'qualifies',
+  'completion_pct',
+  'run_number',
   'workout_source',
   'workout_origin',
   'workout_category',
-  'qualifies',
-  'run_number',
-  'completion_pct',
   'app_state_at_save',
   'interval_index',
   'suggested_date',
@@ -56,13 +58,16 @@ function formatWhen(iso: string, timeZone?: string | null): string {
   }
 }
 
-/** Same rule as the qualifying_runs view in Postgres. */
+/** Same rule as the qualifying_runs view in Postgres / runQualifies on the client. */
 function qualifies(e: TimelineEvent): boolean {
-  if (e.event_name === 'workout_completed') return true;
   const meta = e.metadata ?? {};
+  // New three-dimension model (v1.14+): trust the explicit boolean
   if (typeof meta.qualifies === 'boolean') return meta.qualifies;
+  // Legacy fallback for older events without the explicit flag
+  if (e.event_name === 'workout_completed') return true;
   const pct = Number(meta.completion_pct ?? 0);
-  return pct >= 50 || (pct === 0 && Number(meta.elapsed_ms ?? 0) >= 600_000);
+  const elapsedMs = Number(meta.elapsed_ms ?? meta.total_duration_ms ?? 0);
+  return pct >= 50 || elapsedMs >= 600_000;
 }
 
 function minutes(meta: Record<string, unknown>): string | null {
@@ -98,6 +103,11 @@ function EventRow({ event, timeZone }: { event: TimelineEvent; timeZone?: string
             }`}
           >
             {event.event_name}
+            {meta.outcome && (
+              <span className="ml-1.5 font-normal text-xs text-gray-500">
+                {String(meta.outcome).replace(/_/g, ' ')}
+              </span>
+            )}
           </span>
           {event.environment && event.environment !== 'production' && (
             <span className="rounded bg-gray-800 px-1.5 text-[10px] text-gray-400">

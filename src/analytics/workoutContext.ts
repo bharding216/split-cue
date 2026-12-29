@@ -288,10 +288,88 @@ export async function getRunHistoryContext(): Promise<RunHistoryContext> {
   };
 }
 
-/** Whether a run stopped early still counts as a completed run. */
+/**
+ * Whether a session counts as meaningful exercise.
+ *
+ * A session qualifies when it meets **either** a relative threshold
+ * (≥ 50 % of planned time) **or** an absolute floor (≥ 10 minutes of
+ * actual activity).  The absolute floor prevents long workouts from being
+ * dismissed just because the runner stopped before the halfway mark — 50
+ * minutes of a 120-minute plan is unquestionably real exercise.
+ */
 export function runQualifies(elapsedMs: number, plannedMs: number): boolean {
+  if (elapsedMs >= QUALIFYING_OPEN_RUN_MS) return true;
   if (plannedMs > 0) return elapsedMs >= plannedMs * QUALIFYING_PLANNED_FRACTION;
-  return elapsedMs >= QUALIFYING_OPEN_RUN_MS;
+  return false;
+}
+
+// ── Workout outcome classification ──────────────────────────────────
+//
+// Three independent dimensions describe every ended session:
+//
+//   outcome        – how the session ended (the user's action)
+//   qualifies      – did the athlete actually exercise?  (boolean)
+//   completion_pct – how much of the prescribed plan was covered (0-100+)
+//
+// Earlier versions overloaded the event name (`workout_completed` vs
+// `workout_abandoned`) for all three.  Separating them gives cleaner
+// product analytics and better post-workout insights.
+
+/** How a workout session ended, from the athlete's perspective. */
+export type WorkoutOutcome =
+  | 'completed'       // Finished the prescribed workout
+  | 'early_finish'    // Stopped before all intervals finished
+  | 'discarded'       // User intentionally discarded without saving
+  | 'interrupted'     // Session ended unexpectedly (app killed)
+  | 'test_session';   // Brief exploratory activity
+
+/** What triggered the end of the workout engine. */
+export type EndMethod = 'timer' | 'distance' | 'stop' | 'skip' | 'discard';
+
+/** Elapsed time below which a non-qualifying session is classified as exploratory. */
+const TEST_SESSION_MAX_MS = 90_000;
+
+/**
+ * Classify how a workout session ended.
+ *
+ * The returned outcome, together with the separate `qualifies` boolean,
+ * determines the analytics event name:
+ *
+ *   qualifies=true  → `workout_completed`
+ *   qualifies=false → `workout_abandoned`
+ *   discarded       → `workout_discarded`
+ */
+export function resolveWorkoutOutcome(opts: {
+  endMethod: EndMethod;
+  elapsedMs: number;
+  plannedMs: number;
+  /** True when the structured workout finished before the user acted. */
+  structuredComplete: boolean;
+}): WorkoutOutcome {
+  const { endMethod, elapsedMs, plannedMs, structuredComplete } = opts;
+
+  if (endMethod === 'discard') return 'discarded';
+
+  // Structured workout finished (natural expiration, skip-to-end, or stop during free-run)
+  if (structuredComplete) {
+    // Skipped through faster than a test session threshold → exploratory
+    if (!runQualifies(elapsedMs, plannedMs) && elapsedMs < TEST_SESSION_MAX_MS) {
+      return 'test_session';
+    }
+    return 'completed';
+  }
+
+  // User ended the workout before all planned intervals finished
+  if (elapsedMs < TEST_SESSION_MAX_MS && !runQualifies(elapsedMs, plannedMs)) {
+    return 'test_session';
+  }
+  return 'early_finish';
+}
+
+/** Map an outcome to the backward-compatible analytics event name. */
+export function outcomeEventName(outcome: WorkoutOutcome, qualifies: boolean): string {
+  if (outcome === 'discarded') return 'workout_discarded';
+  return qualifies ? 'workout_completed' : 'workout_abandoned';
 }
 
 /**
