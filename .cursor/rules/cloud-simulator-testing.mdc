@@ -1,0 +1,61 @@
+---
+description: EAS cloud simulator workflow for visual UI verification
+alwaysApply: true
+---
+
+# Cloud simulator testing
+
+For changes affecting user-facing functionality:
+
+- Use Expo cloud simulators to verify changes when practical.
+- Reproduce reported bugs before implementing fixes.
+- Test the affected workflow after implementation.
+- Inspect screenshots and runtime logs for issues.
+- Fix discovered regressions and retest.
+- Include visual evidence in the completion summary.
+- Clearly identify anything that requires physical device testing.
+- Reuse active simulator sessions where appropriate.
+- Stop sessions when finished.
+
+## Cost management
+
+Cloud simulator usage is metered.
+
+- Complete implementation and static analysis before starting a simulator whenever possible.
+- Start Metro before starting the simulator.
+- Reuse existing compatible development builds.
+- Set `--max-duration-minutes 10`.
+- Set `--max-idle-time-minutes 2`.
+- Batch related UI verification tasks together.
+- Stop the simulator immediately after verification.
+- Never leave a simulator running between tasks.
+- Report total simulator session duration after testing.
+- Do not automatically start another session without user approval.
+
+## Connection reference
+
+```powershell
+# Start Metro tunnel
+$env:APP_VARIANT='development'; npx expo start --scheme pacecue-dev --tunnel --port 8081
+
+# Start simulator (reuse latest development-simulator build)
+npx eas-cli simulator --platform ios --device "iPhone 17 Pro" `
+  --build-id <BUILD_ID> --type agent-device `
+  --max-duration-minutes 10 --max-idle-time-minutes 2 --json
+
+# Connect dev client to Metro (HTTPS required)
+npx eas-cli simulator:control app.launch com.toddly.runningintervals.dev `
+  openUrl="pacecue-dev://expo-development-client/?url=https%3A%2F%2F<TUNNEL>.exp.direct"
+
+# Navigate to any expo-router route
+npx eas-cli simulator:control app.launch com.toddly.runningintervals.dev `
+  openUrl="pacecue-dev:///<route>"
+
+# Screenshot
+npx eas-cli simulator:control screenshot.capture --output ./screenshot.png
+
+# Stop
+npx eas-cli simulator:stop
+```
+
+Key details: bundle ID `com.toddly.runningintervals.dev`, deep link scheme `pacecue-dev://`, build profile `development-simulator`.

@@ -11,6 +11,12 @@
         "APP_VARIANT": "development"
       }
     },
+    "development-simulator": {
+      "extends": "development",
+      "ios": {
+        "simulator": true
+      }
+    },
     "dev-a": {
       "extends": "development",
       "env": {
