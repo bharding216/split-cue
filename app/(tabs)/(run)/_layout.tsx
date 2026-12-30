@@ -17,6 +17,7 @@ export default function RunLayout() {
           ...settingsHeaderButtonOptions(),
         }}
       />
+      <Stack.Screen name="templates" options={{ title: 'New run' }} />
       {SETTINGS_STACK_SCREENS.map((screen) => (
         <Stack.Screen key={screen.name} name={screen.name} options={{ title: screen.title }} />
       ))}

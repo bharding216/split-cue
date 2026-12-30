@@ -28,7 +28,6 @@ import { useFeedbackButton } from '../../../../src/components/FeedbackHeaderButt
 import { useHeartRateMonitor } from '../../../../src/hooks/useHeartRateMonitor';
 import { shareSplitCue } from '../../../../src/sharing/shareApp';
 import { PREMIUM_VOICES } from '../../../../src/audio/voiceCatalog';
-import { CHATGPT_INTEGRATION_ENABLED } from '../../../../src/chatgpt/useChatGpt';
 import { settingsHref } from '../../../../src/navigation/settingsRoutes';
 
 const APP_STORE_URL =
@@ -149,7 +148,7 @@ export default function SettingsHubScreen() {
         {
           icon: 'link-outline',
           title: 'Connected apps',
-          description: CHATGPT_INTEGRATION_ENABLED ? 'Strava, ChatGPT' : 'Strava',
+          description: 'Strava, ChatGPT',
           route: '/settings/connected-apps',
         },
       ],

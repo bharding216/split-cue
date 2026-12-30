@@ -22,6 +22,7 @@ import type { PaceUnit } from '../pace/paceTypes';
 import { useUnits } from '../hooks/useUnits';
 import { useLargeText } from '../hooks/useLargeText';
 import { formatDistance, formatDistanceCompact } from '../units/format';
+import { sameScheduledWorkoutLabel } from '../workout/scheduledWorkoutDisplay';
 
 // ── Types ────────────────────────────────────────────────────
 
@@ -139,15 +140,35 @@ function formatWorkoutTotal(workout: WorkoutDefinition, unit: PaceUnit): string 
   return `${formatTime(totalSec)} total`;
 }
 
-function WorkoutPreview({ workoutData, unit, large }: { workoutData: unknown; unit: PaceUnit; large: boolean }) {
+function WorkoutPreview({
+  workoutData,
+  unit,
+  large,
+  recurring,
+  dayLabel,
+}: {
+  workoutData: unknown;
+  unit: PaceUnit;
+  large: boolean;
+  recurring?: boolean;
+  dayLabel?: string | null;
+}) {
   const workout = workoutData as WorkoutDefinition;
   if (!workout || !workout.blocks) return null;
 
   const rows = buildPreviewRows(workout);
+  const showName = !sameScheduledWorkoutLabel(workout.name, dayLabel);
 
   return (
     <View style={styles.workoutPreview}>
-      <Text style={styles.workoutName}>{workout.name}</Text>
+      {(showName || recurring) && (
+        <View style={styles.workoutNameRow}>
+          {showName ? <Text style={styles.workoutName}>{workout.name}</Text> : null}
+          {recurring && (
+            <Ionicons name="repeat-outline" size={14} color={Colors.textMuted} accessibilityLabel="Repeats" />
+          )}
+        </View>
+      )}
       <Text style={styles.workoutDuration}>
         {formatWorkoutTotal(workout, unit)}
       </Text>
@@ -192,7 +213,11 @@ export function DayDetail({
   const unit = useUnits();
   const large = useLargeText();
 
-  const handleRemove = (workoutId: string) => {
+  const handleRemove = (workoutId: string, recurring?: boolean) => {
+    if (recurring) {
+      onRemoveWorkout?.(workoutId);
+      return;
+    }
     Alert.alert(
       'Remove Workout',
       'Remove this workout from your plan?',
@@ -267,7 +292,13 @@ export function DayDetail({
             )}
 
             {hasWorkoutData && !isCompleted && (
-              <WorkoutPreview workoutData={pw.workout_data} unit={unit} large={large} />
+              <WorkoutPreview
+                workoutData={pw.workout_data}
+                unit={unit}
+                large={large}
+                recurring={!!pw.is_recurring}
+                dayLabel={pw.day_label}
+              />
             )}
 
             {/* Rest day */}
@@ -331,7 +362,7 @@ export function DayDetail({
                       {onRemoveWorkout && (
                         <TouchableOpacity
                           style={styles.iconBtn}
-                          onPress={() => handleRemove(pw.id)}
+                          onPress={() => handleRemove(pw.id, pw.is_recurring)}
                           activeOpacity={0.7}
                           accessibilityRole="button"
                           accessibilityLabel="Remove workout"
@@ -501,11 +532,17 @@ const styles = StyleSheet.create({
     padding: Spacing.sm,
     marginBottom: Spacing.sm,
   },
+  workoutNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 2,
+  },
   workoutName: {
     fontSize: FontSize.sm,
     fontWeight: '700',
     color: Colors.textPrimary,
-    marginBottom: 2,
+    flexShrink: 1,
   },
   workoutDuration: {
     fontSize: FontSize.xs,

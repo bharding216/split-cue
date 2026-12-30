@@ -7,7 +7,8 @@ import { View, ActivityIndicator, StyleSheet, TouchableOpacity, Text } from 'rea
 import { Stack, useLocalSearchParams, useRouter, useGlobalSearchParams } from 'expo-router';
 import { ScrollView } from 'react-native-gesture-handler';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { defaultSegmentLabel } from '../../../../../../../src/workout/workoutTypes';
+import { categorizeWorkout, defaultSegmentLabel } from '../../../../../../../src/workout/workoutTypes';
+import { resolveDurationQuickStartType } from '../../../../../../../src/workout/durationInput';
 import { SegmentEditor } from '../../../../../../../src/components/WorkoutEditorForm';
 import {
   ConfigureBlockEditorScroll,
@@ -34,11 +35,13 @@ export default function ConfigureInnerSegmentScreen() {
   }>();
   const blockId = firstParam(params.blockId);
   const segmentId = firstParam(params.segmentId);
-  const { workout, latestRef, paceUnit, updateBlock } = useConfigureSession();
+  const { workout, latestRef, paceUnit, updateBlock, quickStart } = useConfigureSession();
   const scrollRef = useRef<ScrollView>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const leavingRef = useRef(false);
   const liveWorkout = latestRef.current ?? workout;
+  const durationCategory = liveWorkout ? categorizeWorkout(liveWorkout) : undefined;
+  const durationQuickStartType = resolveDurationQuickStartType(liveWorkout, quickStart);
   const group = findConfigureBlock(liveWorkout, blockId);
   const inner = group?.blockType === 'repeat' ? findInnerSegment(group, segmentId) : undefined;
 
@@ -138,6 +141,8 @@ export default function ConfigureInnerSegmentScreen() {
           segment={inner.segment}
           paceUnit={paceUnit}
           onOpenAudio={openAudio}
+          workoutCategory={durationCategory}
+          quickStartType={durationQuickStartType}
           onChange={(updated) =>
             updateBlock(group.id, (current) => {
               if (current.blockType !== 'repeat') return current;

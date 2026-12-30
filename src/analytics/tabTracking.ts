@@ -2,10 +2,11 @@
  * Consistent tab and view tracking.
  *
  * Fires `tab_viewed` when a bottom tab is focused and `view_changed` when
- * an in-tab view toggle switches (e.g. Library ↔ Calendar inside Workouts).
+ * an in-tab view toggle switches (e.g. My workouts ↔ Calendar ↔ Stats
+ * inside Activity).
  *
  * Each event includes:
- *   - tab: the bottom-level tab name (run, workouts, activity) or settings
+ *   - tab: the bottom-level tab name (run, activity) or settings
  *   - view: the sub-view if applicable (library, calendar, etc.)
  *   - previous_tab / previous_view: what the user came from
  *   - duration_ms: time spent on the previous tab/view
@@ -26,7 +27,7 @@ function normalizeTab(routeSegment: string): string {
     case '(run)':
       return 'run';
     case 'training':
-      return 'workouts';
+      return 'activity';
     case 'activity':
     case '(activity)':
       return 'activity';
@@ -62,7 +63,7 @@ export function trackTabFocused(routeSegment: string, defaultView?: string): voi
 }
 
 /**
- * Call when an in-tab view changes (e.g. Library → Calendar toggle).
+ * Call when an in-tab view changes (e.g. My workouts → Calendar).
  * Does not fire when the view is the same as current.
  */
 export function trackViewChanged(view: string): void {

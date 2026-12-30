@@ -1,14 +1,14 @@
 /**
  * Configure Workout screen — session-mode editor.
  *
- * Reuses WorkoutEditorForm but does NOT auto-save to the library.
- * Primary action: Start Workout (session-only, no library write).
- * Secondary: Save to My Workouts (new) or, for an existing saved workout,
- * update it / save as a new workout.
+ * The working configuration is temporary. Unchanged presets and restored
+ * baselines leave without writing to My Workouts. Meaningful customizations
+ * are retained automatically on dismiss, start, pin, or schedule.
  *
  * Query params:
  *   - id: workout id (loaded from library or temp cache)
  *   - quickStart: QuickStartType — when present, produces a factory draft
+ *   - addToDate: YYYY-MM-DD — preselects this date when scheduling
  */
 
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
@@ -19,18 +19,32 @@ import {
   StyleSheet,
   Alert,
   ActivityIndicator,
+  AppState,
 } from 'react-native';
 import { Stack, useGlobalSearchParams, useRouter, useNavigation } from 'expo-router';
 import { usePreventRemove } from 'expo-router/react-navigation';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
+import { WorkoutDefinition } from '../../../src/workout/workoutTypes';
+import { loadWorkouts, onWorkoutsSaved } from '../../../src/workout/workoutStorage';
+import { persistConfigureWorkout, unpinConfigureWorkout } from '../../../src/workout/persistConfigureWorkout';
 import {
-  WorkoutDefinition,
-  generateId,
-  withResolvedCategory,
-} from '../../../src/workout/workoutTypes';
-import { saveWorkout } from '../../../src/workout/workoutStorage';
+  hasMeaningfulConfigurationChange,
+  isValidReusableWorkout,
+  resolveConfigurePinState,
+  workoutConfigurationsEqual,
+} from '../../../src/workout/configurePersistence';
+import { dismissDisposition, dismissRequiresConfirmation, type PersistReason } from '../../../src/workout/configureLifecycle';
+import {
+  clearConfigureDraft,
+  saveConfigureDraft,
+} from '../../../src/workout/configureDraft';
 import { setTempWorkout } from '../../../src/workout/tempWorkoutCache';
 import { WorkoutEditorForm } from '../../../src/components/WorkoutEditorForm';
+import { QuickStartPresets } from '../../../src/components/QuickStartPresets';
+import { presetsForType } from '../../../src/workout/quickStartPresets';
+import { ScheduleWorkoutModal } from '../../../src/components/ScheduleWorkoutModal';
+import { showAppToast } from '../../../src/components/AppToast';
 import { saveQuickStartDefault, fallbackQuickStartName } from '../../../src/workout/quickStartDefaults';
 import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../../src/constants/theme';
 import { track } from '../../../src/analytics/track';
@@ -39,90 +53,144 @@ import {
   markConfigAbandoned,
   configAbandonProps,
 } from '../../../src/analytics/sessionJourney';
+import { clearMyWorkoutsSelection } from '../../../src/analytics/myWorkoutsTracking';
 import { hapticSuccess, hapticTap, hapticWarning } from '../../../src/audio/haptics';
 import { useConfigureSession } from '../../../src/workout/configureSession';
+import { useAuth } from '../../../src/contexts/AuthContext';
+import { useTrainingPlan } from '../../../src/contexts/TrainingPlanContext';
+import { scheduleCalendarWorkout } from '../../../src/workout/scheduleCalendarWorkout';
+import { isRecurringOccurrenceId, type RecurrenceRule } from '../../../src/workout/workoutRecurrence';
+import { RecurringScopeSheet, type RecurringScope } from '../../../src/components/RecurringScopeSheet';
+import { requestCalendarDate } from '../../../src/navigation/calendarFocus';
+import { activityCalendarHref } from '../../../src/navigation/activityRoutes';
+
+const DRAFT_DEBOUNCE_MS = 450;
+
+function hideHeaderRight() {
+  return null;
+}
+
+/**
+ * Owns leave interception so prevent-remove context updates do not re-render
+ * the configure screen that sets Stack.Screen options.
+ */
+function ConfigureLeaveGuard({
+  preventRemove,
+  onPreventedRemove,
+  onLeave,
+}: {
+  preventRemove: boolean;
+  onPreventedRemove: (action: unknown) => void;
+  onLeave: () => void;
+}) {
+  const navigation = useNavigation();
+  const onPreventedRemoveRef = useRef(onPreventedRemove);
+  const onLeaveRef = useRef(onLeave);
+  onPreventedRemoveRef.current = onPreventedRemove;
+  onLeaveRef.current = onLeave;
+
+  usePreventRemove(preventRemove, ({ data }) => {
+    onPreventedRemoveRef.current(data.action);
+  });
+
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('beforeRemove', (event) => {
+      if (event.defaultPrevented) return;
+      onLeaveRef.current();
+    });
+    return unsubscribe;
+  }, [navigation]);
+
+  return null;
+}
+
+function confirmDropUnmapped(): Promise<boolean> {
+  return new Promise((resolve) => {
+    Alert.alert(
+      'Some workouts no longer match',
+      'A few individually changed workouts no longer fit this schedule. Continue and remove those changes?',
+      [
+        { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'Continue', onPress: () => resolve(true) },
+      ],
+    );
+  });
+}
 
 export default function ConfigureWorkoutScreen() {
   const router = useRouter();
   const navigation = useNavigation();
-  const search = useGlobalSearchParams<{ id?: string; quickStart?: string }>();
+  const search = useGlobalSearchParams<{ id?: string; quickStart?: string; addToDate?: string }>();
+  const { user } = useAuth();
+  const {
+    ensurePlan,
+    refresh: refreshPlan,
+    moveWorkout,
+    planWorkouts,
+    recurrences,
+    updateWorkoutData,
+    updateRecurringSeries,
+  } = useTrainingPlan();
   const {
     workout,
     original,
+    comparisonBaseline,
+    sessionKey,
     meta,
-    setMeta,
-    setOriginal,
     latestRef,
-    newRunnerRef,
+    baselineRef,
     quickStart,
     heading,
-    compactActions,
     setWorkout,
+    setComparisonBaseline,
+    paceUnit,
   } = useConfigureSession();
-  const [startBtnHeight, setStartBtnHeight] = useState<number>();
-  const startedRef = useRef(false);
+  const committedRef = useRef(false);
+  const allowLeaveRef = useRef(false);
+  const pendingLeaveRef = useRef<(() => void) | null>(null);
+  const [allowLeave, setAllowLeave] = useState(false);
+  const finalizingRef = useRef(false);
+  const busyRef = useRef(false);
+  const customizedTrackedRef = useRef(false);
+  const analyticsRef = useRef({ quickStart, source: meta.source });
+  analyticsRef.current = { quickStart, source: meta.source };
+  const [busy, setBusy] = useState(false);
+  const [scheduleVisible, setScheduleVisible] = useState(false);
+  const [editScopeVisible, setEditScopeVisible] = useState(false);
+  const pendingApplyRef = useRef<((scope: RecurringScope) => Promise<void>) | null>(null);
+  const scheduledPlanWorkout = meta.planWorkoutId
+    ? planWorkouts.find((item) => item.id === meta.planWorkoutId)
+    : undefined;
+  const scheduledRecurrence = scheduledPlanWorkout?.recurrence_id
+    ? recurrences.find((item) => item.id === scheduledPlanWorkout.recurrence_id)
+    : undefined;
+  const isRecurringOccurrence = isRecurringOccurrenceId(meta.planWorkoutId);
+  const [pinned, setPinned] = useState(!!original?.isFavorite);
+  const [pinnedWorkoutId, setPinnedWorkoutId] = useState<string | null>(null);
+  const sourceTemplateIdRef = useRef<string | undefined>(undefined);
+  const isScheduledOccurrence = !!meta.planWorkoutId;
+  const sessionKeyRef = useRef(sessionKey);
+  sessionKeyRef.current = sessionKey;
 
-  // Track when the user enters and exits the configure screen.
   useEffect(() => {
     markConfigEntered();
     return () => {
-      if (!startedRef.current && markConfigAbandoned()) {
-        track('workout_config_abandoned', configAbandonProps());
+      if (!committedRef.current && markConfigAbandoned()) {
+        clearMyWorkoutsSelection();
+        track('workout_config_abandoned', {
+          ...configAbandonProps(),
+          quick_start_type: analyticsRef.current.quickStart,
+          workout_source: analyticsRef.current.source,
+        });
       }
     };
   }, []);
 
-  // Snapshot the workout when it first loads so we can detect unsaved edits.
-  // State (not a ref) so that post-save updates invalidate the memo below.
-  const [initialSnapshot, setInitialSnapshot] = useState<string | null>(null);
-  useEffect(() => {
-    if (workout && initialSnapshot === null) {
-      setInitialSnapshot(JSON.stringify(stripMeta(workout)));
-    }
-  }, [workout, initialSnapshot]);
-
-  const hasUnsavedEdits = useMemo(() => {
-    if (!workout || initialSnapshot === null) return false;
-    return JSON.stringify(stripMeta(workout)) !== initialSnapshot;
-  }, [workout, initialSnapshot]);
-
-  // Guard against losing unsaved edits on back-swipe / hardware back.
-  // `guardBypass` is flipped to true when the user intentionally navigates
-  // away (starting a workout or confirming discard). The pending navigation
-  // is deferred to a useEffect so the guard is already lowered by the time
-  // the navigator fires `beforeRemove` again — avoiding an infinite loop.
-  const [guardBypass, setGuardBypass] = useState(false);
-  const pendingNavRef = useRef<(() => void) | null>(null);
-
-  usePreventRemove(hasUnsavedEdits && !guardBypass, ({ data }) => {
-    Alert.alert(
-      'Discard changes?',
-      'Your edits to this workout haven\u2019t been saved.',
-      [
-        { text: 'Keep editing', style: 'cancel' },
-        {
-          text: 'Discard',
-          style: 'destructive',
-          onPress: () => {
-            pendingNavRef.current = () => navigation.dispatch(data.action);
-            setGuardBypass(true);
-          },
-        },
-      ],
-    );
-  });
-
-  useEffect(() => {
-    if (guardBypass && pendingNavRef.current) {
-      const nav = pendingNavRef.current;
-      pendingNavRef.current = null;
-      nav();
-    }
-  }, [guardBypass]);
-
   const handleChange = useCallback((updated: WorkoutDefinition) => {
+    const current = latestRef.current;
+    if (current && workoutConfigurationsEqual(current, updated)) return;
     setWorkout(updated);
-  }, [setWorkout]);
+  }, [latestRef, setWorkout]);
 
   const openBlock = useCallback((blockId: string) => {
     router.push({
@@ -135,131 +203,613 @@ export default function ConfigureWorkoutScreen() {
     } as any);
   }, [router, search.id, search.quickStart]);
 
-  const handleStartWorkout = useCallback(() => {
-    const w = latestRef.current ?? workout;
-    if (!w) return;
-    const named =
-      !w.name.trim() && meta.quickStartType
-        ? { ...w, name: fallbackQuickStartName(meta.quickStartType) }
-        : w;
-    setTempWorkout(named, meta);
+  const currentWorkout = useCallback((): WorkoutDefinition | null => {
+    const raw = latestRef.current ?? workout;
+    if (!raw) return null;
+    if (!raw.name.trim() && meta.quickStartType) {
+      return { ...raw, name: fallbackQuickStartName(meta.quickStartType) };
+    }
+    if (!raw.name.trim()) {
+      return { ...raw, name: 'Custom workout' };
+    }
+    return raw;
+  }, [latestRef, workout, meta.quickStartType]);
+
+  const rememberQuickStart = useCallback((w: WorkoutDefinition) => {
     if (meta.quickStartType) {
       saveQuickStartDefault(meta.quickStartType, w).catch(() => {});
     }
-    startedRef.current = true;
-    // Bypass the unsaved-edits guard — the edits ARE the run configuration.
-    pendingNavRef.current = () => router.replace(`/workout/run/${named.id}?autoStart=1`);
-    setGuardBypass(true);
-  }, [workout, meta, router, latestRef]);
+  }, [meta.quickStartType]);
 
-  const saveAsNew = useCallback(async (w: WorkoutDefinition, isCopy: boolean) => {
-    const newId = generateId();
-    const now = Date.now();
-    await saveWorkout({ ...withResolvedCategory(w), id: newId, createdAt: now, updatedAt: now });
-    track('workout_saved', { workout_id: newId, is_copy: isCopy, trigger: 'user', screen: 'configure' });
-    setMeta((prev) => ({ ...prev, templateId: newId }));
-    setOriginal({ ...w, id: newId });
-  }, [setMeta, setOriginal]);
+  const persistDraftIfNeeded = useCallback(async () => {
+    const key = sessionKeyRef.current;
+    const current = currentWorkout();
+    const baseline = baselineRef.current ?? comparisonBaseline;
+    if (!key || !current || !baseline) return;
+    if (!hasMeaningfulConfigurationChange(current, baseline)) {
+      await clearConfigureDraft(key);
+      return;
+    }
+    await saveConfigureDraft({
+      sessionKey: key,
+      workout: current,
+      baseline,
+      updatedAt: Date.now(),
+    });
+  }, [baselineRef, comparisonBaseline, currentWorkout]);
 
-  const runSave = useCallback(async (save: () => Promise<void>) => {
+  const persistCurrent = useCallback(async (pin: boolean, reason: PersistReason) => {
+    const named = currentWorkout();
+    if (!named) throw new Error('Workout is not ready');
+    if (!isValidReusableWorkout(named)) throw new Error('Workout configuration is incomplete');
+    if (named !== (latestRef.current ?? workout)) setWorkout(named);
+    if (meta.planWorkoutId && !pin) {
+      return {
+        workout: named,
+        created: false,
+        updated: false,
+        reused: true,
+      };
+    }
+    const result = await persistConfigureWorkout({
+      workout: named,
+      templateId: sourceTemplateIdRef.current ?? meta.templateId,
+      pin,
+    });
+    rememberQuickStart(named);
+    if (sessionKeyRef.current) {
+      await clearConfigureDraft(sessionKeyRef.current).catch(() => {});
+    }
+    track('workout_retained', {
+      workout_id: result.workout.id,
+      reason,
+      created: result.created,
+      reused: result.reused,
+      pinned: pin,
+      quick_start_type: meta.quickStartType,
+      workout_source: meta.source,
+    });
+    return result;
+  }, [currentWorkout, latestRef, workout, setWorkout, meta.templateId, meta.planWorkoutId, meta.quickStartType, meta.source, rememberQuickStart]);
+
+  const confirmLeave = dismissRequiresConfirmation({
+    current: latestRef.current ?? workout,
+    baseline: baselineRef.current ?? comparisonBaseline,
+    isRecurringOccurrence,
+    planWorkoutId: meta.planWorkoutId,
+  });
+  const confirmLeaveRef = useRef(confirmLeave);
+  confirmLeaveRef.current = confirmLeave;
+
+  const leaveConfigure = useCallback((navigate: () => void) => {
+    committedRef.current = true;
+    allowLeaveRef.current = true;
+    if (allowLeave || !confirmLeaveRef.current) {
+      navigate();
+      return;
+    }
+    pendingLeaveRef.current = navigate;
+    setAllowLeave(true);
+  }, [allowLeave]);
+
+  useEffect(() => {
+    if (!allowLeave) return;
+    const leave = pendingLeaveRef.current;
+    pendingLeaveRef.current = null;
+    leave?.();
+  }, [allowLeave]);
+
+  const beginAction = () => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
+    setBusy(true);
+    return true;
+  };
+
+  const endAction = () => {
+    busyRef.current = false;
+    setBusy(false);
+  };
+
+  const finalizeOnLeave = useCallback(async (
+    options?: { stayOnFailure?: boolean },
+  ): Promise<boolean> => {
+    const stayOnFailure = options?.stayOnFailure !== false;
+    const current = currentWorkout();
+    const baseline = baselineRef.current ?? comparisonBaseline;
+    const disposition = dismissDisposition(current, baseline);
+
+    const keepDraftAfterFailure = async () => {
+      try {
+        await persistDraftIfNeeded();
+      } catch {
+        // The native sheet may already be gone; a later restore can still recover.
+      }
+    };
+
+    if (disposition === 'leave') {
+      if (sessionKeyRef.current) await clearConfigureDraft(sessionKeyRef.current).catch(() => {});
+      return true;
+    }
+
+    if (disposition === 'draft') {
+      try {
+        await persistDraftIfNeeded();
+      } catch {
+        if (!stayOnFailure) return true;
+        hapticWarning();
+        Alert.alert('Couldn\u2019t keep this draft', 'Your latest changes are still on this screen. Try again.');
+        return false;
+      }
+      return true;
+    }
+
+    if (meta.planWorkoutId && current) {
+      if (isRecurringOccurrence) {
+        if (!stayOnFailure) {
+          await keepDraftAfterFailure();
+          return true;
+        }
+        setEditScopeVisible(true);
+        pendingApplyRef.current = async (scope) => {
+          const result = await updateWorkoutData(meta.planWorkoutId!, current, scope);
+          if (result.unmappedCount > 0 && scope === 'future') {
+            const drop = await confirmDropUnmapped();
+            if (!drop) throw new Error('cancelled');
+            await updateRecurringSeries(meta.planWorkoutId!, { workout: current }, true);
+          }
+          track('recurring_workout_edited', { edit_scope: scope });
+        };
+        return false;
+      }
+      try {
+        await updateWorkoutData(meta.planWorkoutId, current, 'single');
+        return true;
+      } catch {
+        hapticWarning();
+        if (!stayOnFailure) {
+          await keepDraftAfterFailure();
+          return true;
+        }
+        Alert.alert('Couldn\u2019t save', 'This workout could not be saved. Try again.');
+        return false;
+      }
+    }
+
     try {
-      await save();
-      hapticSuccess();
-      // Refresh the snapshot so the unsaved-edits guard no longer fires.
-      const current = latestRef.current ?? workout;
-      if (current) setInitialSnapshot(JSON.stringify(stripMeta(current)));
+      const result = await persistCurrent(false, 'dismiss');
+      if (result.created) showAppToast('Workout saved.');
+      return true;
     } catch {
       hapticWarning();
-      Alert.alert('Save Failed', 'Your workout could not be saved. Please try again.');
+      track('workout_persist_failed', {
+        reason: 'dismiss',
+        quick_start_type: meta.quickStartType,
+        workout_source: meta.source,
+      });
+      await keepDraftAfterFailure();
+      if (!stayOnFailure) return true;
+      Alert.alert('Couldn\u2019t save', 'This workout could not be saved. Try again.');
+      return false;
+    }
+  }, [
+    baselineRef,
+    comparisonBaseline,
+    currentWorkout,
+    persistCurrent,
+    persistDraftIfNeeded,
+    meta.quickStartType,
+    meta.source,
+    meta.planWorkoutId,
+    isRecurringOccurrence,
+    updateWorkoutData,
+    updateRecurringSeries,
+  ]);
+
+  const handlePreventedRemove = useCallback((action: unknown) => {
+    if (finalizingRef.current) return;
+    finalizingRef.current = true;
+    finalizeOnLeave()
+      .then((ok) => {
+        if (!ok) {
+          finalizingRef.current = false;
+          return;
+        }
+        leaveConfigure(() => navigation.dispatch(action as never));
+      })
+      .catch(() => {
+        finalizingRef.current = false;
+      });
+  }, [finalizeOnLeave, leaveConfigure, navigation]);
+
+  const handleUnblockedLeave = useCallback(() => {
+    if (allowLeaveRef.current || confirmLeaveRef.current || committedRef.current) return;
+    if (finalizingRef.current) return;
+    finalizingRef.current = true;
+    committedRef.current = true;
+    finalizeOnLeave({ stayOnFailure: false })
+      .catch(() => {})
+      .finally(() => {
+        finalizingRef.current = false;
+      });
+  }, [finalizeOnLeave]);
+
+  useEffect(() => {
+    const current = currentWorkout();
+    if (!current || !comparisonBaseline) return;
+    if (hasMeaningfulConfigurationChange(current, comparisonBaseline) && !customizedTrackedRef.current) {
+      customizedTrackedRef.current = true;
+      track('workout_customized', {
+        quick_start_type: meta.quickStartType,
+        workout_source: meta.source,
+      });
+    }
+    const timer = setTimeout(() => {
+      persistDraftIfNeeded().catch(() => {});
+    }, DRAFT_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [workout, comparisonBaseline, currentWorkout, persistDraftIfNeeded, meta.quickStartType, meta.source]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'background' || next === 'inactive') {
+        persistDraftIfNeeded().catch(() => {});
+      }
+    });
+    return () => sub.remove();
+  }, [persistDraftIfNeeded]);
+
+  const handleStartWorkout = useCallback(async () => {
+    if (!beginAction()) return;
+    const named = currentWorkout();
+    if (!named) {
+      endAction();
       return;
     }
-    // Saving is often where a new runner stops, so offer the run right away.
-    if (!newRunnerRef.current) return;
-    track('save_start_prompt_shown', { screen: 'configure' });
-    Alert.alert('Saved to My Workouts', 'Want to head out and run it now?', [
-      {
-        text: 'Later',
-        style: 'cancel',
-        onPress: () => track('save_start_prompt_answered', { screen: 'configure', start: false }),
-      },
-      {
-        text: 'Start Now',
-        onPress: () => {
-          track('save_start_prompt_answered', { screen: 'configure', start: true });
-          handleStartWorkout();
-        },
-      },
-    ]);
-  }, [handleStartWorkout, newRunnerRef]);
 
-  const handleSaveChanges = useCallback(() => {
-    const raw = latestRef.current ?? workout;
-    if (!raw) return;
-    const w =
-      !raw.name.trim() && meta.quickStartType
-        ? { ...raw, name: fallbackQuickStartName(meta.quickStartType) }
-        : raw;
-    if (!w.name.trim()) {
-      hapticWarning();
-      Alert.alert('Name Required', 'Give your workout a name before saving.');
-      return;
-    }
-
-    // If a fallback name was applied, sync it to the workout state so
-    // isModified won't flag a name-only difference after the save.
-    if (w !== raw) setWorkout(w);
-
-    if (meta.templateId && original) {
+    try {
+      const current = currentWorkout();
+      const baseline = baselineRef.current ?? comparisonBaseline;
+      if (meta.planWorkoutId && current && hasMeaningfulConfigurationChange(current, baseline)) {
+        if (isRecurringOccurrence) {
+          pendingApplyRef.current = async (scope) => {
+            await updateWorkoutData(meta.planWorkoutId!, current, scope);
+            track('recurring_workout_edited', { edit_scope: scope });
+            setTempWorkout(current, { ...meta, templateId: current.id });
+            leaveConfigure(() => router.replace(`/workout/ready/${current.id}`));
+          };
+          setEditScopeVisible(true);
+          endAction();
+          return;
+        }
+        await updateWorkoutData(meta.planWorkoutId, current, 'single');
+      }
+      const result = await persistCurrent(false, 'start');
+      const runWorkout = result.workout;
+      setTempWorkout(runWorkout, {
+        ...meta,
+        templateId: meta.planWorkoutId ? meta.templateId : runWorkout.id,
+        templateCreatedAt: runWorkout.createdAt,
+      });
       hapticTap();
-      Alert.alert(
-        'Save to My Workouts',
-        `Update your saved "${original.name}" workout, or keep it as is and save these settings as a new workout?`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: `Update "${original.name}"`,
-            onPress: () =>
-              runSave(async () => {
-                await saveWorkout({ ...w, id: meta.templateId!, updatedAt: Date.now() });
-                track('workout_saved', { workout_id: meta.templateId!, is_copy: false, trigger: 'user', screen: 'configure' });
-                setOriginal(w);
-              }),
-          },
-          {
-            text: 'Save as New Workout',
-            onPress: () => runSave(() => saveAsNew(w, true)),
-          },
-        ],
-      );
-    } else {
-      // Quick Start or plan workout without a library original — save as new
-      runSave(() => saveAsNew(w, false));
+      leaveConfigure(() => router.replace(`/workout/ready/${runWorkout.id}`));
+    } catch {
+      hapticWarning();
+      track('workout_persist_failed', {
+        reason: 'start',
+        quick_start_type: meta.quickStartType,
+        workout_source: meta.source,
+      });
+      Alert.alert('Couldn\u2019t start', 'This workout could not be saved. Try again.');
+      endAction();
     }
-  }, [workout, meta, original, runSave, saveAsNew, latestRef, setOriginal, setWorkout]);
+  }, [
+    currentWorkout,
+    comparisonBaseline,
+    baselineRef,
+    meta,
+    persistCurrent,
+    leaveConfigure,
+    router,
+    isRecurringOccurrence,
+    updateWorkoutData,
+  ]);
+
+  const refreshPinnedState = useCallback(async () => {
+    const current = latestRef.current ?? workout;
+    if (!current) return;
+    const library = await loadWorkouts();
+    const sourceId = sourceTemplateIdRef.current ?? meta.templateId;
+    const next = resolveConfigurePinState(library, current, sourceId);
+    setPinned((prev) => (prev === next.pinned ? prev : next.pinned));
+    setPinnedWorkoutId((prev) => (prev === next.workoutId ? prev : next.workoutId));
+  }, [latestRef, workout, meta.templateId]);
+
+  useEffect(() => {
+    if (meta.templateId && !sourceTemplateIdRef.current) {
+      sourceTemplateIdRef.current = meta.templateId;
+    }
+  }, [meta.templateId]);
+
+  useEffect(() => {
+    refreshPinnedState().catch(() => {});
+  }, [refreshPinnedState, workout]);
+
+  useEffect(() => {
+    return onWorkoutsSaved(() => {
+      refreshPinnedState().catch(() => {});
+    });
+  }, [refreshPinnedState]);
+
+  const handlePinWorkout = useCallback(async () => {
+    if (!beginAction()) return;
+    hapticTap();
+    try {
+      if (pinned) {
+        const targetId = pinnedWorkoutId ?? sourceTemplateIdRef.current ?? meta.templateId;
+        if (!targetId) throw new Error('Pinned workout is not ready');
+        const result = await unpinConfigureWorkout(targetId);
+        if (!result) throw new Error('Pinned workout was not found');
+        setPinned(false);
+        setPinnedWorkoutId(null);
+        if (result.changed) {
+          clearMyWorkoutsSelection();
+          track('workout_unpinned', {
+            workout_id: result.workout.id,
+            workout_name: result.workout.name,
+            screen: 'configure',
+            quick_start_type: meta.quickStartType,
+            workout_source: meta.source,
+          });
+          hapticSuccess();
+          showAppToast('Workout unpinned.');
+        }
+        await refreshPinnedState().catch(() => {});
+        endAction();
+        return;
+      }
+      const result = await persistCurrent(true, 'pin');
+      const saved = result.workout;
+      clearMyWorkoutsSelection();
+      track('workout_pinned', {
+        workout_id: saved.id,
+        workout_name: saved.name,
+        screen: 'configure',
+        quick_start_type: meta.quickStartType,
+        workout_source: meta.source,
+      });
+      hapticSuccess();
+      leaveConfigure(() => {
+        router.dismissTo('/(run)' as any);
+        showAppToast('Workout pinned.');
+      });
+    } catch {
+      hapticWarning();
+      track('workout_persist_failed', {
+        reason: pinned ? 'unpin' : 'pin',
+        quick_start_type: meta.quickStartType,
+        workout_source: meta.source,
+      });
+      await refreshPinnedState().catch(() => {});
+      Alert.alert(
+        pinned ? 'Couldn\u2019t unpin' : 'Couldn\u2019t pin',
+        'This workout could not be saved. Try again.',
+      );
+      endAction();
+    }
+  }, [
+    pinned,
+    pinnedWorkoutId,
+    persistCurrent,
+    refreshPinnedState,
+    leaveConfigure,
+    router,
+    meta.quickStartType,
+    meta.source,
+    meta.templateId,
+  ]);
+
+  const handleOpenSchedule = useCallback(() => {
+    if (busyRef.current) return;
+    hapticTap();
+    setScheduleVisible(true);
+  }, []);
+
+  const finishReschedule = useCallback((date: string, planWorkoutId: string) => {
+    setScheduleVisible(false);
+    hapticSuccess();
+    requestCalendarDate(date, planWorkoutId, 'home');
+    leaveConfigure(() => {
+      if (router.canDismiss()) router.dismiss();
+      router.navigate(activityCalendarHref({ date }) as any);
+    });
+  }, [leaveConfigure, router]);
+
+  const handleScheduleToDate = useCallback(async (date: string, rule?: RecurrenceRule | null) => {
+    if (!beginAction()) return;
+    if (!user) {
+      endAction();
+      Alert.alert('Sign in required', 'Sign in to add workouts to your training calendar.');
+      return;
+    }
+
+    try {
+      if (meta.planWorkoutId) {
+        const applyMove = async (scope: RecurringScope) => {
+          if (rule && isRecurringOccurrence) {
+            const result = await updateRecurringSeries(meta.planWorkoutId!, {
+              rule: { ...rule, startDate: date },
+              startDate: date,
+            });
+            if (result.unmappedCount > 0) {
+              const drop = await confirmDropUnmapped();
+              if (!drop) throw new Error('cancelled');
+              await updateRecurringSeries(meta.planWorkoutId!, { rule: { ...rule, startDate: date }, startDate: date }, true);
+            }
+            track('recurring_workout_edited', { edit_scope: 'future' });
+          } else {
+            await moveWorkout(meta.planWorkoutId!, date, scope);
+            if (isRecurringOccurrence) track('recurring_workout_edited', { edit_scope: scope });
+          }
+          track('workout_rescheduled', {
+            plan_workout_id: meta.planWorkoutId,
+            date,
+            from_date: meta.plannedDate ?? null,
+            screen: 'configure',
+          });
+          await refreshPlan();
+          finishReschedule(date, meta.planWorkoutId!);
+        };
+
+        const ruleChanged = !!rule && !!scheduledRecurrence && JSON.stringify({
+          frequency: rule.frequency,
+          interval: rule.interval,
+          weekdays: rule.weekdays,
+          endDate: rule.endDate ?? null,
+        }) !== JSON.stringify({
+          frequency: scheduledRecurrence.frequency,
+          interval: scheduledRecurrence.interval,
+          weekdays: scheduledRecurrence.weekdays,
+          endDate: scheduledRecurrence.endDate ?? null,
+        });
+
+        if (isRecurringOccurrence && (ruleChanged || date !== meta.plannedDate)) {
+          setScheduleVisible(false);
+          if (ruleChanged) {
+            await applyMove('future');
+            return;
+          }
+          pendingApplyRef.current = applyMove;
+          setEditScopeVisible(true);
+          endAction();
+          return;
+        }
+
+        await applyMove('single');
+        return;
+      }
+
+      const result = await persistCurrent(false, 'schedule');
+      const saved = result.workout;
+
+      const activePlan = await ensurePlan();
+      const added = await scheduleCalendarWorkout({
+        planId: activePlan.id,
+        userId: user.id,
+        planStartDate: activePlan.start_date,
+        date,
+        workout: saved,
+        rule,
+        screen: 'configure',
+      });
+      clearMyWorkoutsSelection();
+      await refreshPlan();
+      setScheduleVisible(false);
+      hapticSuccess();
+      requestCalendarDate(added.date, added.id, 'home');
+      leaveConfigure(() => {
+        if (router.canDismiss()) router.dismiss();
+        router.navigate(activityCalendarHref({ date: added.date }) as any);
+      });
+    } catch {
+      hapticWarning();
+      track('workout_persist_failed', {
+        reason: meta.planWorkoutId ? 'reschedule' : 'schedule',
+        quick_start_type: meta.quickStartType,
+        workout_source: meta.source,
+      });
+      Alert.alert(
+        meta.planWorkoutId ? 'Couldn\u2019t reschedule' : 'Couldn\u2019t schedule',
+        meta.planWorkoutId
+          ? 'This workout could not be rescheduled. Try again.'
+          : 'This workout could not be scheduled. Try again.',
+      );
+      endAction();
+    }
+  }, [
+    user,
+    persistCurrent,
+    ensurePlan,
+    refreshPlan,
+    moveWorkout,
+    leaveConfigure,
+    router,
+    meta.quickStartType,
+    meta.source,
+    meta.planWorkoutId,
+    meta.plannedDate,
+    isRecurringOccurrence,
+    scheduledRecurrence,
+    updateRecurringSeries,
+    finishReschedule,
+  ]);
+
+  const handleEditScope = useCallback(async (scope: RecurringScope) => {
+    const apply = pendingApplyRef.current;
+    pendingApplyRef.current = null;
+    setEditScopeVisible(false);
+    if (!apply) return;
+    try {
+      await apply(scope);
+      if (!committedRef.current) {
+        leaveConfigure(() => router.back());
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message === 'cancelled') return;
+      hapticWarning();
+      Alert.alert('Couldn\u2019t save', 'This workout could not be saved. Try again.');
+    }
+  }, [leaveConfigure, router]);
 
   const handleResetToSaved = useCallback(() => {
     if (original) {
       setWorkout({ ...original });
+      setComparisonBaseline(original);
     }
-  }, [original, setWorkout]);
+  }, [original, setWorkout, setComparisonBaseline]);
 
   const isModified = useMemo(() => {
     if (!original || !workout) return false;
     const w = latestRef.current ?? workout;
-    return JSON.stringify(stripMeta(w)) !== JSON.stringify(stripMeta(original));
+    return hasMeaningfulConfigurationChange(w, original);
   }, [workout, original, latestRef]);
 
-  const isSaved = !!meta.templateId && !!original && !isModified;
+  const handleDone = useCallback(() => {
+    router.back();
+  }, [router]);
+
+  const headerRight = useCallback(() => {
+    if (quickStart) return hideHeaderRight();
+    return (
+      <TouchableOpacity
+        onPress={handleDone}
+        activeOpacity={0.8}
+        style={styles.doneButton}
+      >
+        <Text style={styles.doneButtonText}>Done</Text>
+      </TouchableOpacity>
+    );
+  }, [quickStart, handleDone]);
+
+  const hasWorkout = !!workout;
+  const screenOptions = useMemo(() => ({
+    title: heading,
+    headerRight: hasWorkout ? headerRight : (quickStart ? hideHeaderRight : undefined),
+  }), [heading, hasWorkout, quickStart, headerRight]);
+
+  const leaveGuard = (
+    <ConfigureLeaveGuard
+      preventRemove={!allowLeave && confirmLeave}
+      onPreventedRemove={handlePreventedRemove}
+      onLeave={handleUnblockedLeave}
+    />
+  );
 
   if (!workout) {
     return (
       <>
-        <Stack.Screen
-          options={{
-            title: heading,
-            headerRight: quickStart ? () => null : undefined,
-          }}
-        />
+        {leaveGuard}
+        <Stack.Screen options={screenOptions} />
         <View style={styles.centered}>
           <ActivityIndicator color={Colors.primary} size="large" />
         </View>
@@ -269,23 +819,26 @@ export default function ConfigureWorkoutScreen() {
 
   return (
     <>
-      <Stack.Screen
-        options={{
-          title: heading,
-          headerRight: quickStart
-            ? () => null
-            : () => (
-                <TouchableOpacity
-                  onPress={() => router.back()}
-                  activeOpacity={0.8}
-                  style={styles.doneButton}
-                >
-                  <Text style={styles.doneButtonText}>Done</Text>
-                </TouchableOpacity>
-              ),
-        }}
-      />
+      {leaveGuard}
+      <Stack.Screen options={screenOptions} />
       <View style={styles.container}>
+        {quickStart && presetsForType(quickStart).length > 0 && (
+          <View style={styles.presets}>
+            <QuickStartPresets
+              type={quickStart}
+              workout={workout}
+              paceUnit={paceUnit}
+              onSelect={(next, presetId) => {
+                setWorkout(next);
+                setComparisonBaseline(next);
+                track('workout_preset_selected', {
+                  type: quickStart,
+                  preset_id: presetId,
+                });
+              }}
+            />
+          </View>
+        )}
         <WorkoutEditorForm
           initial={workout}
           autoSave={false}
@@ -299,91 +852,66 @@ export default function ConfigureWorkoutScreen() {
           pushBlockEditor
           onOpenBlock={openBlock}
           syncInitial
+          quickStartType={quickStart}
         />
 
-        {/* Sticky bottom actions */}
         <View style={styles.bottomBar}>
           {isModified && original && (
             <Text style={styles.modifiedText}>Modified for this run</Text>
           )}
 
-          <View style={styles.actionRow}>
-            <TouchableOpacity
-              style={[styles.actionBtn, styles.startBtn]}
-              onPress={handleStartWorkout}
-              activeOpacity={0.8}
-              onLayout={
-                compactActions
-                  ? (e) => {
-                      const next = Math.round(e.nativeEvent.layout.height);
-                      setStartBtnHeight((prev) => (prev === next ? prev : next));
-                    }
-                  : undefined
-              }
+          <TouchableOpacity
+            style={[styles.startBtn, busy && styles.disabledBtn]}
+            onPress={handleStartWorkout}
+            activeOpacity={0.8}
+            disabled={busy}
+            accessibilityRole="button"
+            accessibilityLabel="Start"
+          >
+            <Ionicons name="play" size={18} color={Colors.black} />
+            <Text
+              style={styles.startBtnText}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              maxFontSizeMultiplier={MaxFontScale.display}
             >
-              <Ionicons name="play" size={18} color={Colors.black} />
-              <Text
-                style={[styles.actionBtnText, styles.startBtnText]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                maxFontSizeMultiplier={MaxFontScale.display}
-              >
-                Start Workout
+              Start
+            </Text>
+          </TouchableOpacity>
+
+          <View style={styles.secondaryActions}>
+            <TouchableOpacity
+              style={[styles.secondaryActionBtn, busy && styles.disabledBtn]}
+              onPress={handlePinWorkout}
+              activeOpacity={0.8}
+              disabled={busy}
+              accessibilityRole="button"
+              accessibilityLabel={pinned ? 'Unpin' : 'Pin'}
+            >
+              <View style={styles.pinIconSlot}>
+                <MaterialCommunityIcons
+                  name={pinned ? 'pin-off' : 'pin'}
+                  size={18}
+                  color={Colors.primary}
+                />
+              </View>
+              <Text style={[styles.secondaryActionText, styles.pinActionText]}>
+                {pinned ? 'Unpin' : 'Pin'}
               </Text>
             </TouchableOpacity>
-
-            {isSaved ? (
-              <View
-                style={[
-                  styles.actionBtn,
-                  styles.saveBtn,
-                  styles.saveBtnSaved,
-                  compactActions && styles.saveBtnCompact,
-                  compactActions && startBtnHeight != null && { width: startBtnHeight },
-                ]}
-                accessible
-                accessibilityLabel="Saved in My Workouts"
-              >
-                <Ionicons name="checkmark-circle" size={18} color={Colors.primary} />
-                {!compactActions && (
-                  <Text
-                    style={[styles.actionBtnText, styles.saveBtnText]}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    maxFontSizeMultiplier={MaxFontScale.display}
-                  >
-                    Saved
-                  </Text>
-                )}
-              </View>
-            ) : (
-              <TouchableOpacity
-                style={[
-                  styles.actionBtn,
-                  styles.saveBtn,
-                  compactActions && styles.saveBtnCompact,
-                  compactActions && startBtnHeight != null && { width: startBtnHeight },
-                ]}
-                onPress={handleSaveChanges}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  original ? 'Save changes to My Workouts' : 'Save to My Workouts'
-                }
-              >
-                <Ionicons name="bookmark" size={18} color={Colors.primary} />
-                {!compactActions && (
-                  <Text
-                    style={[styles.actionBtnText, styles.saveBtnText]}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    maxFontSizeMultiplier={MaxFontScale.display}
-                  >
-                    {original ? 'Save Changes' : 'Save Workout'}
-                  </Text>
-                )}
-              </TouchableOpacity>
-            )}
+            <TouchableOpacity
+              style={[styles.secondaryActionBtn, busy && styles.disabledBtn]}
+              onPress={handleOpenSchedule}
+              activeOpacity={0.8}
+              disabled={busy}
+              accessibilityRole="button"
+              accessibilityLabel={isScheduledOccurrence ? 'Reschedule' : 'Schedule'}
+            >
+              <Ionicons name="calendar-outline" size={18} color={Colors.primary} />
+              <Text style={styles.secondaryActionText}>
+                {isScheduledOccurrence ? 'Reschedule' : 'Schedule'}
+              </Text>
+            </TouchableOpacity>
           </View>
 
           {isModified && original && (
@@ -400,19 +928,54 @@ export default function ConfigureWorkoutScreen() {
           )}
         </View>
       </View>
+
+      <ScheduleWorkoutModal
+        visible={scheduleVisible}
+        workoutName={workout.name.trim() || heading}
+        initialDate={meta.plannedDate ?? firstParam(search.addToDate)}
+        initialRule={scheduledRecurrence ? {
+          frequency: scheduledRecurrence.frequency,
+          interval: scheduledRecurrence.interval,
+          weekdays: scheduledRecurrence.weekdays,
+          startDate: scheduledRecurrence.startDate,
+          endDate: scheduledRecurrence.endDate,
+        } : null}
+        title={isScheduledOccurrence ? 'Reschedule workout' : 'Schedule workout'}
+        confirmLabel={isScheduledOccurrence ? 'Reschedule' : 'Schedule'}
+        recurrenceLockedToFuture={isRecurringOccurrence}
+        onSchedule={handleScheduleToDate}
+        onClose={() => {
+          if (!busyRef.current) setScheduleVisible(false);
+        }}
+      />
+      <RecurringScopeSheet
+        visible={editScopeVisible}
+        title="Edit Recurring Workout"
+        message="How would you like to apply these changes?"
+        futureLabel="This and all future workouts"
+        onSelect={handleEditScope}
+        onClose={() => {
+          pendingApplyRef.current = null;
+          setEditScopeVisible(false);
+        }}
+      />
     </>
   );
 }
 
-function stripMeta(w: WorkoutDefinition) {
-  const { id, createdAt, updatedAt, ...rest } = w;
-  return rest;
+function firstParam(value: string | string[] | undefined): string | undefined {
+  if (Array.isArray(value)) return value[0];
+  return value;
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: Colors.background,
+  },
+  presets: {
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.md,
   },
   centered: {
     flex: 1,
@@ -436,6 +999,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: Colors.surfaceLight,
     backgroundColor: Colors.background,
+    gap: Spacing.sm,
   },
   modifiedText: {
     fontSize: FontSize.xs,
@@ -443,56 +1007,60 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontStyle: 'italic',
     textAlign: 'center',
-    marginBottom: Spacing.sm,
   },
-  actionRow: {
+  startBtn: {
     flexDirection: 'row',
-    gap: Spacing.sm,
-  },
-  actionBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    borderWidth: 2,
-    paddingVertical: Spacing.md - 2,
-    paddingHorizontal: Spacing.sm,
+    backgroundColor: Colors.primary,
     borderRadius: BorderRadius.lg,
+    paddingVertical: Spacing.md,
     alignItems: 'center',
     justifyContent: 'center',
     gap: Spacing.xs + 2,
-  },
-  actionBtnText: {
-    flexShrink: 1,
-    fontSize: FontSize.md,
-    fontWeight: '800',
-  },
-  startBtn: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
+    minHeight: 52,
   },
   startBtnText: {
     color: Colors.black,
+    fontSize: FontSize.md,
+    fontWeight: '800',
   },
-  saveBtn: {
+  secondaryActions: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
+  },
+  secondaryActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.xs + 2,
+    borderWidth: 1.5,
     borderColor: Colors.primary,
+    borderRadius: BorderRadius.lg,
+    paddingVertical: Spacing.sm + 2,
+    minHeight: 44,
   },
-  saveBtnCompact: {
-    flex: 0,
-    flexGrow: 0,
-    width: 52,
-    paddingHorizontal: 0,
-  },
-  saveBtnSaved: {
-    borderColor: Colors.surfaceLight,
-    backgroundColor: Colors.surface,
-  },
-  saveBtnText: {
+  secondaryActionText: {
     color: Colors.primary,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+  },
+  pinIconSlot: {
+    width: 18,
+    height: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pinActionText: {
+    minWidth: 44,
+    textAlign: 'center',
+  },
+  disabledBtn: {
+    opacity: 0.55,
   },
   secondaryRow: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    marginTop: Spacing.xs,
   },
   secondaryBtn: {
     flexDirection: 'row',

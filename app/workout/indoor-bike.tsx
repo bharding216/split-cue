@@ -218,7 +218,7 @@ export default function IndoorBikeScreen() {
         hr_target: config.targetHeartRate ?? null,
       });
 
-      router.push(`/workout/run/${draft.id}?autoStart=1` as any);
+      router.push(`/workout/ready/${draft.id}` as any);
     } catch {
       // Allow retry on failure
       setStarting(false);

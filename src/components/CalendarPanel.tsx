@@ -1,6 +1,6 @@
 /**
  * CalendarPanel — the calendar view content extracted for embedding
- * inside the Workouts library screen.
+ * inside the Activity Calendar tab.
  *
  * Stripped of the action row (Schedule Workout / History / Stats) so
  * calendar interactions happen directly through the day detail.
@@ -32,14 +32,17 @@ import { TrainingCalendar, CalendarViewMode } from './TrainingCalendar';
 import { MoveWorkoutModal } from './MoveWorkoutModal';
 import { DayDetail } from './DayDetail';
 import { NewlyPlannedHint } from './NewlyPlannedHint';
-import { WorkoutDefinition, generateId } from '../workout/workoutTypes';
+import { WorkoutDefinition, generateId, categorizeWorkout } from '../workout/workoutTypes';
 import { setTempWorkout } from '../workout/tempWorkoutCache';
 import { useShareSheet } from './ShareSheet';
 import { planWorkoutSource } from '../analytics/workoutContext';
 import { track } from '../analytics/track';
 import { consumeCalendarRequest, type CalendarHighlightSource } from '../navigation/calendarFocus';
 import { WorkoutPickerModal } from './WorkoutPickerModal';
-import { addWorkoutToCalendar } from '../ai/planService';
+import { ScheduleWorkoutModal } from './ScheduleWorkoutModal';
+import { RecurringScopeSheet, type RecurringScope } from './RecurringScopeSheet';
+import { scheduleCalendarWorkout } from '../workout/scheduleCalendarWorkout';
+import { isRecurringOccurrenceId, type RecurrenceRule } from '../workout/workoutRecurrence';
 import { Colors, Spacing, FontSize, BorderRadius } from '../constants/theme';
 import { useLargeText } from '../hooks/useLargeText';
 import { SkeletonBlock } from './SkeletonBlock';
@@ -111,7 +114,10 @@ export function CalendarPanel({ isActive }: CalendarPanelProps) {
   const [calendarViewMode, setCalendarViewMode] = useState<CalendarViewMode>('month');
   const [selectedDate, setSelectedDate] = useState(todayKey());
   const [pickerDate, setPickerDate] = useState<string | null>(null);
+  const [pendingSchedule, setPendingSchedule] = useState<{ date: string; workout: WorkoutDefinition } | null>(null);
   const [moveTarget, setMoveTarget] = useState<{ id: string; date: string; label: string } | null>(null);
+  const [pendingMoveDate, setPendingMoveDate] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
 
   const params = useLocalSearchParams<{ date?: string; highlight?: string; from?: string; kind?: string }>();
   const [highlight, setHighlight] = useState<{ id: string; from: CalendarHighlightSource } | null>(null);
@@ -225,22 +231,44 @@ export function CalendarPanel({ isActive }: CalendarPanelProps) {
       plan_workout_id: planWorkoutId ?? null,
       date: selectedDate,
     });
+    if (planWorkoutId && isRecurringOccurrenceId(planWorkoutId)) {
+      track('recurring_workout_started', {
+        workout_type: categorizeWorkout(workout),
+      });
+    }
     setTempWorkout(workout, {
       source: fromReminder ? 'reminder' : planWorkoutSource(ownerPlan),
       planWorkoutId,
       plannedDate: pw?.date ?? selectedDate,
     });
     if (planWorkoutId && highlight?.id === planWorkoutId) setHighlight(null);
-    router.push(`/workout/run/${workout.id}?autoStart=1`);
+    router.push(`/workout/ready/${workout.id}`);
   }, [router, planWorkouts, plans, highlight, selectedDate]);
 
   const handleRemoveWorkout = useCallback(async (workoutId: string) => {
+    if (isRecurringOccurrenceId(workoutId)) {
+      setDeleteTarget(workoutId);
+      return;
+    }
     track('training_workout_removed', { plan_workout_id: workoutId, date: selectedDate });
     await removeWorkout(workoutId);
   }, [removeWorkout, selectedDate]);
 
+  const applyDelete = useCallback(async (scope: RecurringScope) => {
+    if (!deleteTarget) return;
+    const workoutId = deleteTarget;
+    setDeleteTarget(null);
+    track('training_workout_removed', { plan_workout_id: workoutId, date: selectedDate });
+    track('recurring_workout_deleted', { edit_scope: scope });
+    await removeWorkout(workoutId, scope);
+  }, [deleteTarget, removeWorkout, selectedDate]);
+
   const handleMoveWorkout = useCallback(async (newDate: string) => {
     if (!moveTarget) return;
+    if (isRecurringOccurrenceId(moveTarget.id)) {
+      setPendingMoveDate(newDate);
+      return;
+    }
     track('training_workout_moved', {
       plan_workout_id: moveTarget.id,
       from_date: moveTarget.date,
@@ -249,6 +277,21 @@ export function CalendarPanel({ isActive }: CalendarPanelProps) {
     setMoveTarget(null);
     await moveWorkout(moveTarget.id, newDate);
   }, [moveTarget, moveWorkout]);
+
+  const applyMove = useCallback(async (scope: RecurringScope) => {
+    if (!moveTarget || !pendingMoveDate) return;
+    const target = moveTarget;
+    const newDate = pendingMoveDate;
+    setPendingMoveDate(null);
+    setMoveTarget(null);
+    track('training_workout_moved', {
+      plan_workout_id: target.id,
+      from_date: target.date,
+      to_date: newDate,
+    });
+    track('recurring_workout_edited', { edit_scope: scope });
+    await moveWorkout(target.id, newDate, scope);
+  }, [moveTarget, pendingMoveDate, moveWorkout]);
 
   const handleEditWorkout = useCallback((workoutData: WorkoutDefinition, planWorkoutId?: string) => {
     const workout: WorkoutDefinition = {
@@ -262,9 +305,16 @@ export function CalendarPanel({ isActive }: CalendarPanelProps) {
       plan_workout_id: planWorkoutId ?? null,
       date: selectedDate,
     });
-    setTempWorkout(workout, { planWorkoutId });
-    router.push(`/workout/${workout.id}`);
-  }, [router, selectedDate]);
+    const pw = planWorkoutId ? planWorkouts.find((w) => w.id === planWorkoutId) : undefined;
+    const ownerPlan = pw ? plans.find((p) => p.id === pw.plan_id) : undefined;
+    setTempWorkout(workout, {
+      source: planWorkoutSource(ownerPlan),
+      planWorkoutId,
+      plannedDate: pw?.date ?? selectedDate,
+      templateId: workout.id,
+    });
+    router.push({ pathname: '/workout/configure' as any, params: { id: workout.id } });
+  }, [router, selectedDate, planWorkouts, plans]);
 
   const handleShareWorkout = useCallback((workoutData: WorkoutDefinition, plannedDate: string) => {
     track('training_workout_shared', { workout_name: workoutData.name, date: plannedDate });
@@ -289,7 +339,7 @@ export function CalendarPanel({ isActive }: CalendarPanelProps) {
       date: selectedDate,
     });
     if (run.templateId) {
-      router.push(`/workout/run/${run.templateId}?autoStart=1` as any);
+      router.push(`/workout/ready/${run.templateId}` as any);
     } else if (run.configuration) {
       const draft = { ...run.configuration, id: generateId(), updatedAt: Date.now() };
       setTempWorkout(draft, {
@@ -299,7 +349,7 @@ export function CalendarPanel({ isActive }: CalendarPanelProps) {
       });
       router.push({ pathname: '/workout/configure' as any, params: { id: draft.id } });
     } else {
-      router.push(`/workout/run/${run.workoutId}?autoStart=1` as any);
+      router.push(`/workout/ready/${run.workoutId}` as any);
     }
   }, [router, selectedDate]);
 
@@ -322,20 +372,41 @@ export function CalendarPanel({ isActive }: CalendarPanelProps) {
     router.push(`/workout/new?addToDate=${date}` as any);
   }, [pickerDate, router]);
 
-  const handleWorkoutPicked = useCallback(async (workout: WorkoutDefinition) => {
-    if (!user || !pickerDate) return;
-    const date = pickerDate;
+  const handleWorkoutPicked = useCallback((workout: WorkoutDefinition) => {
+    if (!pickerDate) return;
+    setPendingSchedule({ date: pickerDate, workout });
     setPickerDate(null);
-    const activePlan = await ensurePlan();
-    await addWorkoutToCalendar(activePlan.id, user.id, date, workout, activePlan.start_date);
-    track('training_workout_added', {
-      workout_id: workout.id,
-      workout_name: workout.name,
-      date,
-      source: 'picker',
-    });
-    await refresh();
-  }, [user, pickerDate, ensurePlan, refresh]);
+  }, [pickerDate]);
+
+  const handlePendingSchedule = useCallback(async (date: string, rule?: RecurrenceRule | null) => {
+    if (!pendingSchedule) return;
+    if (!user) {
+      setPendingSchedule(null);
+      return;
+    }
+    try {
+      const activePlan = await ensurePlan();
+      const added = await scheduleCalendarWorkout({
+        planId: activePlan.id,
+        userId: user.id,
+        planStartDate: activePlan.start_date,
+        date,
+        workout: pendingSchedule.workout,
+        rule,
+        screen: 'calendar',
+      });
+      track('training_workout_added', {
+        workout_id: pendingSchedule.workout.id,
+        workout_name: pendingSchedule.workout.name,
+        date: added.date,
+        source: 'picker',
+      });
+      await refresh();
+    } catch {
+      // Keep the existing calendar add path quiet if scheduling fails.
+    }
+    setPendingSchedule(null);
+  }, [user, pendingSchedule, ensurePlan, refresh]);
 
   const hasPlan = racePlans.length > 0;
 
@@ -350,7 +421,7 @@ export function CalendarPanel({ isActive }: CalendarPanelProps) {
         {hasPlan && primaryPlan && !refreshing && (
           <TouchableOpacity
             style={styles.planBanner}
-            onPress={() => router.push('/(tabs)/training/overview' as any)}
+            onPress={() => router.push('/overview' as any)}
             activeOpacity={0.7}
           >
             <View style={styles.planBannerLeft}>
@@ -452,6 +523,33 @@ export function CalendarPanel({ isActive }: CalendarPanelProps) {
           onClose={() => setMoveTarget(null)}
         />
       )}
+
+      <ScheduleWorkoutModal
+        visible={!!pendingSchedule}
+        workoutName={pendingSchedule?.workout.name ?? ''}
+        initialDate={pendingSchedule?.date}
+        onSchedule={handlePendingSchedule}
+        onClose={() => setPendingSchedule(null)}
+      />
+
+      <RecurringScopeSheet
+        visible={!!deleteTarget}
+        title="Delete Recurring Workout?"
+        futureLabel="Delete this and all future workouts"
+        singleLabel="Delete this workout only"
+        destructive
+        onSelect={applyDelete}
+        onClose={() => setDeleteTarget(null)}
+      />
+
+      <RecurringScopeSheet
+        visible={!!pendingMoveDate}
+        title="Edit Recurring Workout"
+        message="How would you like to apply these changes?"
+        futureLabel="This and all future workouts"
+        onSelect={applyMove}
+        onClose={() => setPendingMoveDate(null)}
+      />
 
       {/* Share sheet */}
       {shareSheet}

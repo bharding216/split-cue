@@ -163,6 +163,7 @@ import {
 } from '../analytics/workoutContext';
 import { rememberFalseStart, takeRestartContext } from '../analytics/falseStarts';
 import { buildEngagementProps } from '../analytics/engagementTracking';
+import { myWorkoutsStartProps } from '../analytics/myWorkoutsTracking';
 import type { WorkoutSource, TempWorkoutMeta } from '../workout/tempWorkoutCache';
 import { resolveActivityType, getActivityCapabilities, type ActivityType } from '../workout/activityType';
 import {
@@ -1490,6 +1491,7 @@ export function useWorkoutRunner(
         ...startProps,
         ...history,
         ...journey,
+        ...myWorkoutsStartProps(),
         battery_level: power.batteryLevel,
         charging: power.charging,
         low_power_mode: power.lowPowerMode,

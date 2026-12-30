@@ -149,9 +149,9 @@ export default function HistoryScreen() {
         templateId: item.templateId,
         originalRunCompletedAt: item.completedAt,
       });
-      router.push(`/workout/run/${draft.id}?autoStart=1`);
+      router.push(`/workout/ready/${draft.id}`);
     } else {
-      router.push(`/workout/run/${item.workoutId}?autoStart=1`);
+      router.push(`/workout/ready/${item.workoutId}`);
     }
   }, [router]);
 

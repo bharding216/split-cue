@@ -46,7 +46,11 @@ import {
   intensityToEffort,
   effortToIntensity,
   workoutDurationDisplay,
+  type QuickStartType,
 } from '../workout/workoutTypes';
+import { resolveDurationQuickStartType } from '../workout/durationInput';
+import { workoutConfigurationsEqual } from '../workout/workoutConfiguration';
+import { DurationInput } from './DurationInput';
 import { loadSettings } from '../workout/workoutStorage';
 import type { PaceUnit } from '../pace/paceTypes';
 import { localeDefaultPaceUnit } from '../i18n/localeUnits';
@@ -87,11 +91,13 @@ interface Props {
   onOpenBlock?: (blockId: string) => void;
   /** Keep local fields in sync when the parent workout changes, such as after a block page edit. */
   syncInitial?: boolean;
+  /** Quick Start type, used to choose duration presets. */
+  quickStartType?: QuickStartType;
 }
 
 const EDIT_HINT_KEY = '@pacecue/edit_hint_shown';
 
-export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, autoSave, isPlanWorkout, onAiEdit, sessionMode, onSessionChange, hideName, showSummary, pushBlockEditor, onOpenBlock, syncInitial }: Props) {
+export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, autoSave, isPlanWorkout, onAiEdit, sessionMode, onSessionChange, hideName, showSummary, pushBlockEditor, onOpenBlock, syncInitial, quickStartType }: Props) {
   const [name, setName] = useState(initial.name);
   const [blocks, setBlocks] = useState<WorkoutBlock[]>(initial.blocks);
   const [targetDistance, setTargetDistance] = useState(initial.targetDistanceMeters ?? 0);
@@ -137,13 +143,18 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
   }), [initial, name, blocks, targetDistance, category]);
 
   const current = buildCurrent();
+  const durationCategory = category ?? categorizeWorkout(current);
+  const durationQuickStartType = resolveDurationQuickStartType(current, quickStartType);
 
   useEffect(() => {
     if (!syncInitial) return;
-    setName(initial.name);
-    setBlocks(initial.blocks);
-    setTargetDistance(initial.targetDistanceMeters ?? 0);
-    setCategory(initial.category);
+    setName((prev) => (prev === initial.name ? prev : initial.name));
+    setBlocks((prev) => (prev === initial.blocks ? prev : initial.blocks));
+    setTargetDistance((prev) => {
+      const next = initial.targetDistanceMeters ?? 0;
+      return prev === next ? prev : next;
+    });
+    setCategory((prev) => (prev === initial.category ? prev : initial.category));
   }, [syncInitial, initial.name, initial.blocks, initial.targetDistanceMeters, initial.category]);
 
   // Auto-save with debounce
@@ -176,11 +187,23 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
     setHasEdits(true);
   }, [name, blocks, targetDistance, category]);
 
-  // Report changes in session mode
+  // Report changes in session mode. Skip the mount pass so opening the
+  // screen is not treated as a configuration change.
+  const sessionReportReady = useRef(false);
+  const buildCurrentRef = useRef(buildCurrent);
+  const initialRef = useRef(initial);
+  buildCurrentRef.current = buildCurrent;
+  initialRef.current = initial;
   useEffect(() => {
     if (!sessionMode || !onSessionChange) return;
-    onSessionChange(buildCurrent());
-  }, [name, blocks, targetDistance, category, sessionMode]);
+    if (!sessionReportReady.current) {
+      sessionReportReady.current = true;
+      return;
+    }
+    const next = buildCurrentRef.current();
+    if (workoutConfigurationsEqual(next, initialRef.current)) return;
+    onSessionChange(next);
+  }, [name, blocks, targetDistance, category, sessionMode, onSessionChange]);
 
   const dismissEditHint = useCallback(() => {
     Animated.timing(hintOpacity, {
@@ -367,7 +390,7 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
   };
 
   return (
-    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' ? 100 : 0}>
+    <KeyboardAvoidingView style={styles.container} behavior="padding" keyboardVerticalOffset={Platform.OS === 'ios' ? 100 : 0}>
       {/* Auto-save header */}
       {effectiveAutoSave && !sessionMode && (
         <View style={styles.autoSaveHeader}>
@@ -439,7 +462,7 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
         </Animated.View>
       )}
 
-      <ScrollView ref={scrollRef} style={styles.scrollView} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
+      <ScrollView ref={scrollRef} style={styles.scrollView} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets>
         {showSummary && <WorkoutSummary workout={current} paceUnit={paceUnit} />}
         {!hideName && (
           <>
@@ -502,6 +525,8 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
                         segment={block}
                         onChange={(updated) => updateBlock(bi, () => updated)}
                         paceUnit={paceUnit}
+                        workoutCategory={durationCategory}
+                        quickStartType={durationQuickStartType}
                       />
                     ) : (
                       <RepeatGroupEditor
@@ -513,6 +538,8 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
                         onMoveInner={(from, to) => moveNestedBlock(bi, from, to)}
                         paceUnit={paceUnit}
                         scrollRef={scrollRef}
+                        workoutCategory={durationCategory}
+                        quickStartType={durationQuickStartType}
                       />
                     )}
 
@@ -713,7 +740,7 @@ function targetSummary(seg: Segment, paceUnit: PaceUnit): string {
   }
 }
 
-/** One-line description of a segment, e.g. "10:00 · Easy" or "1.00 mi · Tempo · Effort 8/10". */
+/** One-line description of a segment, e.g. "10:00 · 8/10 · Hard" or "1.00 mi · Zone 3". */
 function summarizeSegment(seg: Segment, paceUnit: PaceUnit): string {
   const parts = [targetSummary(seg, paceUnit)];
   if (seg.targetPace != null) {
@@ -728,8 +755,10 @@ function summarizeSegment(seg: Segment, paceUnit: PaceUnit): string {
     parts.push(seg.hrTargetMode === 'below' ? `< ${seg.targetHeartRate} bpm` : `${seg.targetHeartRate} bpm`);
   }
   if (seg.targetPace != null || seg.targetHeartRate != null || seg.hrTargetZone != null) return parts.join(' · ');
+  const effort = seg.effort ?? intensityToEffort(seg.intensity);
+  if (effort != null) parts.push(`${effort}/10`);
   if (seg.intensity) parts.push(intensityLabel(seg.intensity));
-  if (seg.effort != null && seg.effort !== intensityToEffort(seg.intensity)) parts.push(`Effort ${seg.effort}/10`);
+  else if (effort != null) parts.push(intensityLabel(effortToIntensity(effort)));
   return parts.join(' · ');
 }
 
@@ -1603,29 +1632,23 @@ function getIntensityMode(seg: Segment): IntensityMode {
   return 'none';
 }
 
-/** Quick presets for time-based duration. */
-const TIME_PRESETS = [
-  { label: '5m', seconds: 300 },
-  { label: '10m', seconds: 600 },
-  { label: '15m', seconds: 900 },
-  { label: '20m', seconds: 1200 },
-  { label: '30m', seconds: 1800 },
-];
-
 export function SegmentEditor({
   segment,
   onChange,
   paceUnit,
   onOpenAudio,
+  workoutCategory,
+  quickStartType,
 }: {
   segment: Segment;
   onChange: (s: Segment) => void;
   paceUnit: PaceUnit;
   onOpenAudio?: () => void;
+  workoutCategory?: WorkoutCategory;
+  quickStartType?: QuickStartType;
 }) {
   const [typePickerOpen, setTypePickerOpen] = useState(false);
   const [intensityMode, setIntensityMode] = useState<IntensityMode>(getIntensityMode(segment));
-  const large = useLargeText();
   const autoEffort = intensityToEffort(segment.intensity);
   const currentEffort = segment.effort ?? autoEffort ?? 5;
 
@@ -1666,12 +1689,9 @@ export function SegmentEditor({
     update({ effort: n, intensity: effortToIntensity(n), targetPace: undefined, targetHeartRate: undefined });
   };
 
-  const color = segmentColor(segment);
   const typeDot = intervalColor(segmentToIntervalType(segment.segmentType));
   const typeLabel = SEGMENT_TYPES.find((t) => t.value === segment.segmentType)?.label ?? defaultSegmentLabel(segment.segmentType);
   const current = segment.target.type;
-  const divisor = paceUnit === 'minPerMile' ? METERS_PER_MILE : METERS_PER_KM;
-  const unitLabel = paceUnit === 'minPerMile' ? 'mi' : 'km';
 
   return (
     <View style={segStyles.container}>
@@ -1736,45 +1756,13 @@ export function SegmentEditor({
       </View>
 
       {current === 'time' && (
-        <View style={segStyles.durationCard}>
-          <View style={segStyles.stepperRow}>
-            <TouchableOpacity
-              style={segStyles.stepperBtn}
-              onPress={() => { hapticTap(); onChange({ ...segment, target: { type: 'time', durationSeconds: Math.max(5, (segment.target.durationSeconds ?? 180) - 60) } }); }}
-              hitSlop={8}
-            >
-              <Ionicons name="remove" size={22} color={Colors.textPrimary} />
-            </TouchableOpacity>
-            <View style={segStyles.stepperValue}>
-              <Text style={[segStyles.stepperBigText, { color }]} maxFontSizeMultiplier={MaxFontScale.display}>
-                {formatTime(segment.target.durationSeconds ?? 180)}
-              </Text>
-              <Text style={segStyles.stepperSubtext}>Minutes</Text>
-            </View>
-            <TouchableOpacity
-              style={segStyles.stepperBtn}
-              onPress={() => { hapticTap(); onChange({ ...segment, target: { type: 'time', durationSeconds: (segment.target.durationSeconds ?? 180) + 60 } }); }}
-              hitSlop={8}
-            >
-              <Ionicons name="add" size={22} color={Colors.textPrimary} />
-            </TouchableOpacity>
-          </View>
-          <View style={segStyles.presetRow}>
-            {TIME_PRESETS.map((p) => {
-              const active = segment.target.durationSeconds === p.seconds;
-              return (
-                <TouchableOpacity
-                  key={p.label}
-                  style={[segStyles.presetChip, active && segStyles.presetChipActive]}
-                  onPress={() => { hapticTap(); onChange({ ...segment, target: { type: 'time', durationSeconds: p.seconds } }); }}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[segStyles.presetText, active && segStyles.presetTextActive]}>{p.label}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
+        <DurationInput
+          seconds={segment.target.durationSeconds ?? SEGMENT_DEFAULTS[segment.segmentType].durationSeconds}
+          onChange={(durationSeconds) => onChange({ ...segment, target: { type: 'time', durationSeconds } })}
+          segmentType={segment.segmentType}
+          category={workoutCategory}
+          quickStartType={quickStartType}
+        />
       )}
 
       {current === 'distance' && (
@@ -1923,6 +1911,8 @@ export function RepeatGroupEditor({
   paceUnit,
   scrollRef,
   onOpenInner,
+  workoutCategory,
+  quickStartType,
 }: {
   group: RepeatGroup;
   onChangeReps: (n: number) => void;
@@ -1934,6 +1924,8 @@ export function RepeatGroupEditor({
   scrollRef: React.RefObject<any>;
   /** When set, tapping an inner segment opens it instead of expanding in place. */
   onOpenInner?: (segmentId: string) => void;
+  workoutCategory?: WorkoutCategory;
+  quickStartType?: QuickStartType;
 }) {
   const [expandedInnerId, setExpandedInnerId] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -2021,6 +2013,8 @@ export function RepeatGroupEditor({
                     segment={inner}
                     onChange={(updated) => onUpdateInner(ii, () => updated)}
                     paceUnit={paceUnit}
+                    workoutCategory={workoutCategory}
+                    quickStartType={quickStartType}
                   />
                   <View style={styles.blockToolbar}>
                     <TouchableOpacity
@@ -2664,43 +2658,6 @@ function TargetDistancePicker({ meters, onChange, paceUnit }: { meters: number; 
   );
 }
 
-// ── Duration picker ──────────────────────────────────────────────────
-
-function DurationPicker({ seconds, onChange, color }: { seconds: number; onChange: (s: number) => void; color: string }) {
-  const [editing, setEditing] = useState(false);
-  const [editMins, setEditMins] = useState('');
-  const [editSecs, setEditSecs] = useState('');
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  const inputSize = useScaledSize(36, MaxFontScale.display);
-
-  const startEdit = () => { setEditMins(mins.toString()); setEditSecs(secs.toString().padStart(2, '0')); setEditing(true); };
-  const confirmEdit = () => {
-    const m = parseInt(editMins, 10) || 0;
-    const s = parseInt(editSecs, 10) || 0;
-    onChange(Math.max(5, m * 60 + Math.min(59, s)));
-    setEditing(false);
-  };
-
-  if (editing) {
-    return (
-      <View style={dpStyles.editContainer}>
-        <TextInput style={[dpStyles.editInput, { width: inputSize, height: inputSize }]} maxFontSizeMultiplier={MaxFontScale.display} value={editMins} onChangeText={setEditMins} keyboardType="number-pad" maxLength={2} selectTextOnFocus autoFocus placeholder="M" placeholderTextColor={Colors.textMuted} accessibilityLabel="Minutes" />
-        <Text style={dpStyles.editColon} maxFontSizeMultiplier={MaxFontScale.display}>:</Text>
-        <TextInput style={[dpStyles.editInput, { width: inputSize, height: inputSize }]} maxFontSizeMultiplier={MaxFontScale.display} value={editSecs} onChangeText={setEditSecs} keyboardType="number-pad" maxLength={2} selectTextOnFocus placeholder="SS" placeholderTextColor={Colors.textMuted} accessibilityLabel="Seconds" />
-        <TouchableOpacity onPress={confirmEdit} style={dpStyles.doneBtn} hitSlop={8} accessibilityRole="button" accessibilityLabel="Set duration"><Ionicons name="checkmark" size={18} color={Colors.primary} /></TouchableOpacity>
-      </View>
-    );
-  }
-
-  return (
-    <TouchableOpacity onPress={startEdit} activeOpacity={0.7} style={dpStyles.tapToEdit} accessibilityRole="button" accessibilityHint="Edit duration">
-      <Text style={[dpStyles.value, { color }]} maxFontSizeMultiplier={MaxFontScale.display}>{mins}:{secs.toString().padStart(2, '0')}</Text>
-      <View style={dpStyles.editIconCircle}><Ionicons name="pencil" size={14} color={Colors.textSecondary} /></View>
-    </TouchableOpacity>
-  );
-}
-
 // ── Distance picker ──────────────────────────────────────────────────
 
 function DistancePicker({ meters, onChange, color, paceUnit }: { meters: number; onChange: (m: number) => void; color: string; paceUnit: PaceUnit }) {
@@ -2757,19 +2714,6 @@ const segStyles = StyleSheet.create({
   tabActive: { backgroundColor: Colors.primary },
   tabText: { fontSize: FontSize.xs, fontWeight: '700', color: Colors.textMuted },
   tabTextActive: { color: Colors.background, fontWeight: '800' },
-
-  // Duration card
-  durationCard: { backgroundColor: Colors.surface, borderRadius: BorderRadius.md, padding: Spacing.md },
-  stepperRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.lg },
-  stepperBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: Colors.surfaceLight, justifyContent: 'center', alignItems: 'center' },
-  stepperValue: { alignItems: 'center', minWidth: 100 },
-  stepperBigText: { fontSize: FontSize.xxl, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  stepperSubtext: { fontSize: FontSize.xs, color: Colors.textMuted, marginTop: 2 },
-  presetRow: { flexDirection: 'row', justifyContent: 'center', gap: Spacing.xs, marginTop: Spacing.md },
-  presetChip: { paddingVertical: Spacing.xs, paddingHorizontal: Spacing.sm + 2, borderRadius: BorderRadius.md, backgroundColor: Colors.surfaceLight },
-  presetChipActive: { backgroundColor: Colors.primary + '22' },
-  presetText: { fontSize: FontSize.xs, fontWeight: '700', color: Colors.textMuted },
-  presetTextActive: { color: Colors.primary },
 
   // Manual card
   manualCard: { backgroundColor: Colors.surface, borderRadius: BorderRadius.md, padding: Spacing.md },

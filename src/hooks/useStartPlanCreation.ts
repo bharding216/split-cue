@@ -16,7 +16,7 @@ export function useStartPlanCreation() {
   return useCallback(() => {
     // While the subscription is still loading, let them in — setup re-checks before generating
     if (loading || canGeneratePlan) {
-      router.push('/(tabs)/training/setup' as any);
+      router.push('/setup' as any);
       return;
     }
 

@@ -8,6 +8,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { Colors } from '../src/constants/theme';
 import { cleanupStaleLiveActivities } from '../src/hooks/useLiveActivity';
 import { rewriteLegacySettingsPath } from '../src/navigation/settingsRoutes';
+import { rewriteLegacyTrainingPath } from '../src/navigation/activityRoutes';
 import {
   initInstallTimestamp,
   getUnseenAnnouncement,
@@ -46,6 +47,7 @@ import { useOtaUpdate } from '../src/updates/otaUpdate';
 import { RequiredUpdateScreen } from '../src/components/RequiredUpdateScreen';
 import { OptionalUpdateBanner } from '../src/components/OptionalUpdateBanner';
 import { StravaUploadToast } from '../src/strava/StravaUploadToast';
+import { AppToast } from '../src/components/AppToast';
 
 Observe.configure({ environment: appInfo().environment });
 
@@ -84,7 +86,7 @@ function RootLayoutInner() {
   const router = useRouter();
   const pathname = usePathname();
   const versionGate = useVersionGate();
-  const inWorkoutRun = pathname.startsWith('/workout/run');
+  const inWorkoutRun = pathname.startsWith('/workout/run') || pathname.startsWith('/workout/ready');
   useOtaUpdate({ safeToReload: !inWorkoutRun });
   const { user, loading: authLoading } = useAuth();
   const { tier, loading: subscriptionLoading } = useSubscription();
@@ -149,7 +151,7 @@ function RootLayoutInner() {
   // Open an in-app path when the user taps a push notification.
   useEffect(() => {
     return subscribeToNotificationOpens((url) => {
-      router.push(rewriteLegacySettingsPath(url) as any);
+      router.push(rewriteLegacyTrainingPath(rewriteLegacySettingsPath(url)) as any);
     });
   }, [router]);
 
@@ -247,7 +249,7 @@ function RootLayoutInner() {
           { text: 'OK', style: 'cancel' },
           {
             text: 'View',
-            onPress: () => router.push(`/(tabs)/training/workout-detail?workoutId=${existing.id}` as any),
+            onPress: () => router.push(`/workout-detail?workoutId=${existing.id}` as any),
           },
         ],
       );
@@ -274,7 +276,7 @@ function RootLayoutInner() {
               );
               trackSharedImport(workout, 'calendar', { planned_date: dateKey });
               await refreshPlans().catch(() => {});
-              router.push(`/(tabs)/training/workout-detail?workoutId=${added.id}` as any);
+              router.push(`/workout-detail?workoutId=${added.id}` as any);
             } catch (err) {
               console.warn('Failed to add shared workout to calendar:', err);
               Alert.alert('Could Not Add Workout', 'Check your connection and try opening the link again.');
@@ -455,11 +457,23 @@ function RootLayoutInner() {
         />
         <Stack.Screen
           name="workout/configure"
-          options={{ title: 'Configure Run', presentation: 'modal', headerShown: false }}
+          options={{
+            title: 'Configure Run',
+            presentation: 'modal',
+            headerShown: false,
+            headerBackButtonMenuEnabled: false,
+          }}
         />
         <Stack.Screen
           name="workout/new"
           options={{ title: 'New Workout', presentation: 'modal' }}
+        />
+        <Stack.Screen
+          name="workout/ready/[id]"
+          options={{
+            title: '',
+            headerShown: false,
+          }}
         />
         <Stack.Screen
           name="workout/run/[id]"
@@ -467,13 +481,6 @@ function RootLayoutInner() {
             title: '',
             headerShown: false,
             gestureEnabled: false,
-          }}
-        />
-        <Stack.Screen
-          name="recent-runs"
-          options={{
-            title: 'Run again',
-            presentation: 'modal',
           }}
         />
         <Stack.Screen
@@ -506,7 +513,7 @@ function RootLayoutInner() {
         onRun={async (workout) => {
           setIncomingShare(null);
           await saveImportedWorkout(workout, 'run_now');
-          router.push(`/workout/run/${workout.id}?autoStart=1`);
+          router.push(`/workout/ready/${workout.id}`);
         }}
         onSave={async (workout) => {
           setIncomingShare(null);
@@ -520,6 +527,7 @@ function RootLayoutInner() {
         <OptionalUpdateBanner latestVersion={versionGate.latestVersion} />
       )}
       <StravaUploadToast />
+      <AppToast />
     </>
   );
 }

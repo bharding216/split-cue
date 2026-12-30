@@ -1,7 +1,7 @@
 /**
- * Hands a day to the Training calendar across tabs. Route params don't reach
- * the Training stack's index screen when it's already mounted, so callers
- * leave a request here and the screen picks it up on focus.
+ * Hands a day to the Activity calendar across tabs. Route params don't reach
+ * the Activity screen when it's already mounted, so callers leave a request
+ * here and the calendar picks it up on focus.
  */
 
 export type CalendarHighlightSource = 'suggestion' | 'reminder' | 'home' | 'workout_complete';

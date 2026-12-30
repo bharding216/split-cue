@@ -70,7 +70,13 @@ function scopeIncludes(scope: string, target: string): boolean {
   return scope.split(' ').includes(target);
 }
 
-function consentPage(params: AuthParams, step: 'email' | 'otp', email?: string, error?: string): string {
+function consentPage(
+  params: AuthParams,
+  step: 'email' | 'otp',
+  email?: string,
+  error?: string,
+  showPassword = false,
+): string {
   const rawQuery = new URLSearchParams();
   rawQuery.set('client_id', params.client_id);
   rawQuery.set('redirect_uri', params.redirect_uri);
@@ -157,6 +163,16 @@ function consentPage(params: AuthParams, step: 'email' | 'otp', email?: string, 
     .scope-list li::before { content: "\\2713 "; color: ${COLORS.slate}; margin-right: 0.375rem; }
     .privacy { font-size: 0.75rem; color: ${COLORS.slate}; text-align: center; margin-top: 1.25rem; }
     .privacy a { color: ${COLORS.forest}; }
+    .password-option { margin: -0.25rem 0 1rem; }
+    .password-option summary {
+      color: ${COLORS.forest};
+      font-size: 0.85rem;
+      cursor: pointer;
+      width: fit-content;
+      text-decoration: underline;
+    }
+    .password-option[open] summary { margin-bottom: 0.75rem; }
+    .password-option input[type="password"] { margin-bottom: 0; }
   </style>
 </head>
 <body>
@@ -178,10 +194,32 @@ function consentPage(params: AuthParams, step: 'email' | 'otp', email?: string, 
     <form method="POST" action="/oauth/authorize?${escapeHtml(rawQuery.toString())}">
       <input type="hidden" name="action" value="send_otp">
       <label for="email">SplitCue account email</label>
-      <input type="email" id="email" name="email" placeholder="you@example.com" required autofocus>
-      <input type="password" id="password" name="password" placeholder="Password (optional)">
+      <input type="email" id="email" name="email" placeholder="you@example.com" value="${escapeHtml(email ?? '')}" required${showPassword ? '' : ' autofocus'}>
+      <details class="password-option" id="password-option"${showPassword ? ' open' : ''}>
+        <summary>Include a password</summary>
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password" autocomplete="current-password"${showPassword ? ' autofocus' : ' disabled'}>
+      </details>
+      <noscript>
+        <label for="password-fallback">Password</label>
+        <input type="password" id="password-fallback" name="password" autocomplete="current-password">
+      </noscript>
       <button type="submit">Continue</button>
     </form>
+    <script>
+      (function () {
+        var option = document.getElementById('password-option');
+        var field = document.getElementById('password');
+        if (!option || !field) return;
+        function syncPasswordField() {
+          field.disabled = !option.open;
+          if (option.open) field.focus();
+          else field.value = '';
+        }
+        option.addEventListener('toggle', syncPasswordField);
+        field.disabled = !option.open;
+      })();
+    </script>
     ` : `
     <form method="POST" action="/oauth/authorize?${escapeHtml(rawQuery.toString())}">
       <input type="hidden" name="action" value="verify_otp">
@@ -266,7 +304,7 @@ export async function handleAuthorize(request: Request, env: Env): Promise<Respo
     if (password) {
       const result = await signInWithPassword(env, email, password);
       if (!result) {
-        return new Response(consentPage(params, 'email', email, 'Invalid email or password.'), {
+        return new Response(consentPage(params, 'email', email, 'Invalid email or password.', true), {
           headers: HTML_HEADERS,
         });
       }
@@ -298,7 +336,7 @@ export async function handleAuthorize(request: Request, env: Env): Promise<Respo
         });
       } catch (err) {
         console.error('Password auth post-verify error:', err instanceof Error ? err.message : err);
-        return new Response(consentPage(params, 'email', email, 'Something went wrong. Please try again.'), {
+        return new Response(consentPage(params, 'email', email, 'Something went wrong. Please try again.', true), {
           headers: HTML_HEADERS,
         });
       }

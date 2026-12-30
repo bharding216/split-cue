@@ -1,6 +1,6 @@
 /**
  * Workout types — full-page modal explaining the four main workout types.
- * Opened from "What's the difference, anyway?" on the Run page.
+ * Opened from "What's the difference, anyway?" on the workout templates page.
  */
 
 import React, { useState } from 'react';

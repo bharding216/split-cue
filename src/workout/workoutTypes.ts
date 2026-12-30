@@ -152,6 +152,9 @@ export interface WorkoutDefinition {
   origin?: WorkoutOrigin;
   sharedFrom?: SharedFrom;
   isFavorite?: boolean;
+  /** When the workout was pinned. Used to show the most recently pinned first. */
+  pinnedAt?: number;
+  /** When this configuration was last actually started. Pin, edit, preview, and schedule do not update this. */
   lastUsedAt?: number;
   createdAt: number;
   updatedAt: number;

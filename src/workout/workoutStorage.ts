@@ -203,6 +203,14 @@ export async function loadWorkouts(): Promise<WorkoutDefinition[]> {
   return parsed.map(migrateToBlockModel);
 }
 
+const workoutsSavedListeners = new Set<() => void>();
+
+/** Called after every successful saveWorkouts(). Returns an unsubscribe function. */
+export function onWorkoutsSaved(listener: () => void): () => void {
+  workoutsSavedListeners.add(listener);
+  return () => workoutsSavedListeners.delete(listener);
+}
+
 export async function saveWorkouts(
   workouts: WorkoutDefinition[]
 ): Promise<void> {
@@ -210,6 +218,7 @@ export async function saveWorkouts(
     STORAGE_KEYS.WORKOUTS,
     JSON.stringify(workouts)
   );
+  workoutsSavedListeners.forEach((listener) => listener());
 }
 
 export async function saveWorkout(
@@ -239,7 +248,13 @@ export async function togglePin(id: string): Promise<boolean> {
   const idx = existing.findIndex((w) => w.id === id);
   if (idx < 0) return false;
   const next = !existing[idx].isFavorite;
-  existing[idx] = { ...existing[idx], isFavorite: next, updatedAt: Date.now() };
+  const now = Date.now();
+  existing[idx] = {
+    ...existing[idx],
+    isFavorite: next,
+    pinnedAt: next ? now : undefined,
+    updatedAt: now,
+  };
   await saveWorkouts(existing);
   return next;
 }
@@ -267,7 +282,8 @@ export async function markWorkoutUsed(id: string): Promise<void> {
   const existing = await loadWorkouts();
   const idx = existing.findIndex((w) => w.id === id);
   if (idx < 0) return;
-  existing[idx] = { ...existing[idx], lastUsedAt: Date.now() };
+  const now = Date.now();
+  existing[idx] = { ...existing[idx], lastUsedAt: now, updatedAt: now };
   await saveWorkouts(existing);
 }
 
@@ -364,6 +380,8 @@ export async function clearAllUserData(): Promise<void> {
     '@pacecue/deleted_workout_ids',
     '@pacecue/deleted_history_ids',
     '@pacecue/plan_cache',
+    '@pacecue/recurrence_cache',
+    '@pacecue/configure_drafts',
   ]);
   clearAllHeartRateSamples();
   await import('../heartRate/hrConsent')

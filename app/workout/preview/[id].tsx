@@ -28,7 +28,6 @@ import {
   loadWorkouts,
   deleteWorkout,
   duplicateWorkout,
-  markWorkoutUsed,
 } from '../../../src/workout/workoutStorage';
 import { WorkoutStructure } from '../../../src/components/WorkoutStructure';
 import { WorkoutActionSheet, type WorkoutAction } from '../../../src/components/WorkoutActionMenu';
@@ -38,7 +37,8 @@ import { prepareWorkoutAudio } from '../../../src/audio/prepareVoice';
 import { hapticTap } from '../../../src/audio/haptics';
 import { useAuth } from '../../../src/contexts/AuthContext';
 import { useTrainingPlan } from '../../../src/contexts/TrainingPlanContext';
-import { addWorkoutToCalendar } from '../../../src/ai/planService';
+import { scheduleCalendarWorkout } from '../../../src/workout/scheduleCalendarWorkout';
+import type { RecurrenceRule } from '../../../src/workout/workoutRecurrence';
 import { track } from '../../../src/analytics/track';
 import { useUnits } from '../../../src/hooks/useUnits';
 import { Colors, Spacing, FontSize, BorderRadius, intervalColor } from '../../../src/constants/theme';
@@ -156,13 +156,12 @@ export default function WorkoutPreviewScreen() {
   const handleStart = useCallback(() => {
     if (!workout) return;
     track('workout_start_tapped', { workout_id: workout.id, source: 'preview' });
-    markWorkoutUsed(workout.id);
-    router.push(`/workout/run/${workout.id}?autoStart=1`);
+    router.push(`/workout/ready/${workout.id}`);
   }, [workout, router]);
 
   const handleEdit = useCallback(() => {
     if (!workout) return;
-    router.push({ pathname: '/workout/configure' as any, params: { id: workout.id } });
+    router.push(`/workout/${workout.id}` as any);
   }, [workout, router]);
 
   const handleSchedule = useCallback(() => {
@@ -170,15 +169,18 @@ export default function WorkoutPreviewScreen() {
     setScheduleVisible(true);
   }, [workout]);
 
-  const handleScheduleToDate = useCallback(async (date: string) => {
+  const handleScheduleToDate = useCallback(async (date: string, rule?: RecurrenceRule | null) => {
     if (!workout || !user) return;
     try {
       const activePlan = await ensurePlan();
-      await addWorkoutToCalendar(activePlan.id, user.id, date, workout, activePlan.start_date);
-      track('workout_scheduled', {
-        workout_id: workout.id,
-        workout_name: workout.name,
+      await scheduleCalendarWorkout({
+        planId: activePlan.id,
+        userId: user.id,
+        planStartDate: activePlan.start_date,
         date,
+        workout,
+        rule,
+        screen: 'preview',
       });
       await refreshPlan();
     } catch (err) {
@@ -258,7 +260,7 @@ export default function WorkoutPreviewScreen() {
       <Stack.Screen
         options={{
           title: 'Workout Preview',
-          headerBackTitle: 'Workouts',
+          headerBackTitle: 'Activity',
           headerRight: () => (
             <TouchableOpacity
               onPress={() => setMenuVisible(true)}

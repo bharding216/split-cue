@@ -2,7 +2,7 @@
  * Audio Guidance — the single source of truth for everything the runner hears.
  *
  * Organized into four sections:
- *   1. Sound Preferences — mode, voice, ducking
+ *   1. Sound Preferences — beeps, voice guidance, voice, ducking
  *   2. Segment Cues — transitions, countdowns, progress
  *   3. Performance Announcements — pace, heart rate, distance, time
  *   4. Target Alerts — pace and heart rate alerts
@@ -63,18 +63,6 @@ import VoicePickerSheet from '../../../../src/components/VoicePickerSheet';
 import CollapsibleSection from '../../../../src/components/CollapsibleSection';
 
 /* ── Constants ── */
-
-const AUDIO_MODES: {
-  value: AudioCueMode;
-  label: string;
-  icon: React.ComponentProps<typeof Ionicons>['name'];
-  description: string;
-}[] = [
-  { value: 'beeps', label: 'Beeps', icon: 'notifications-outline', description: 'Short tones mark interval changes — no spoken announcements.' },
-  { value: 'voice', label: 'Voice', icon: 'volume-high-outline', description: 'Speaks your pace, elapsed time, and interval changes aloud.' },
-  { value: 'both', label: 'Voice & beeps', icon: 'volume-medium-outline', description: 'Beeps on interval changes plus spoken pace, time, and progress cues.' },
-  { value: 'silent', label: 'Silent', icon: 'volume-mute-outline', description: 'No audio — rely on screen and haptics only.' },
-];
 
 const WARNING_OPTIONS = [3, 5, 10, 15, 30];
 
@@ -194,8 +182,19 @@ function hrAnnouncementSummary(settings: AppSettings): string {
   return freq ? `Every ${freq.label}` : 'On';
 }
 
-function soundModeSummary(settings: AppSettings): string {
-  return AUDIO_MODES.find((m) => m.value === settings.audioCueMode)?.label ?? 'Silent';
+function beepsEnabled(mode: AudioCueMode): boolean {
+  return mode === 'beeps' || mode === 'both';
+}
+
+function voiceGuidanceEnabled(mode: AudioCueMode): boolean {
+  return mode === 'voice' || mode === 'both';
+}
+
+function audioCueModeFromToggles(beeps: boolean, voice: boolean): AudioCueMode {
+  if (beeps && voice) return 'both';
+  if (beeps) return 'beeps';
+  if (voice) return 'voice';
+  return 'silent';
 }
 
 /* ── Component ── */
@@ -239,7 +238,8 @@ export default function AudioSettingsScreen() {
     speak(VOICE_PREVIEW_TEXT);
   };
 
-  const usesVoice = settings.audioCueMode === 'voice' || settings.audioCueMode === 'both';
+  const usesVoice = voiceGuidanceEnabled(settings.audioCueMode);
+  const usesBeeps = beepsEnabled(settings.audioCueMode);
   const isSilent = settings.audioCueMode === 'silent';
 
   return (
@@ -247,35 +247,41 @@ export default function AudioSettingsScreen() {
       {/* ═══ SOUND PREFERENCES ═══ */}
       <Text style={styles.sectionTitle}>Sound Preferences</Text>
 
-      {/* Sound mode */}
-      <CollapsibleSection
-        title="Sound mode"
-        icon="musical-notes-outline"
-        summary={soundModeSummary(settings)}
-      >
-        <View style={styles.modeGrid}>
-          {AUDIO_MODES.map((mode) => (
-            <TouchableOpacity
-              key={mode.value}
-              style={[styles.modeChip, settings.audioCueMode === mode.value && styles.chipActive]}
-              onPress={() => { hapticTap(); update({ audioCueMode: mode.value }); }}
-              activeOpacity={0.7}
-            >
-              <Ionicons
-                name={mode.icon}
-                size={16}
-                color={settings.audioCueMode === mode.value ? Colors.primary : Colors.textSecondary}
-              />
-              <Text style={[styles.chipLabel, settings.audioCueMode === mode.value && styles.chipLabelActive]}>
-                {mode.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
+      <View style={styles.switchRow}>
+        <Ionicons name="notifications-outline" size={20} color={Colors.textSecondary} />
+        <View style={{ flex: 1, marginRight: Spacing.md }}>
+          <Text style={styles.switchLabel}>Beeps</Text>
+          <Text style={styles.switchHint}>Short tones mark interval changes</Text>
         </View>
-        <Text style={styles.modeDescription}>
-          {AUDIO_MODES.find((m) => m.value === settings.audioCueMode)?.description}
-        </Text>
-      </CollapsibleSection>
+        <Switch
+          value={usesBeeps}
+          onValueChange={(v) => {
+            hapticTap();
+            update({ audioCueMode: audioCueModeFromToggles(v, usesVoice) });
+          }}
+          trackColor={{ false: Colors.surfaceLight, true: Colors.primaryDim }}
+          thumbColor={Colors.white}
+          accessibilityLabel="Beeps"
+        />
+      </View>
+
+      <View style={styles.switchRow}>
+        <Ionicons name="volume-high-outline" size={20} color={Colors.textSecondary} />
+        <View style={{ flex: 1, marginRight: Spacing.md }}>
+          <Text style={styles.switchLabel}>Voice guidance</Text>
+          <Text style={styles.switchHint}>Spoken pace, time, and progress cues</Text>
+        </View>
+        <Switch
+          value={usesVoice}
+          onValueChange={(v) => {
+            hapticTap();
+            update({ audioCueMode: audioCueModeFromToggles(usesBeeps, v) });
+          }}
+          trackColor={{ false: Colors.surfaceLight, true: Colors.primaryDim }}
+          thumbColor={Colors.white}
+          accessibilityLabel="Voice guidance"
+        />
+      </View>
 
       {/* Voice — only when voice/both mode */}
       {usesVoice && (
@@ -839,31 +845,6 @@ const styles = StyleSheet.create({
     fontSize: FontSize.sm,
     color: Colors.textMuted,
     marginBottom: Spacing.sm,
-  },
-  modeGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.sm,
-  },
-  modeChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '48%',
-    flexGrow: 1,
-    backgroundColor: Colors.background,
-    paddingVertical: Spacing.sm,
-    paddingHorizontal: Spacing.md,
-    borderRadius: BorderRadius.md,
-    borderWidth: 1.5,
-    borderColor: Colors.surfaceLight,
-    gap: Spacing.xs,
-  },
-  modeDescription: {
-    fontSize: FontSize.sm,
-    color: Colors.textSecondary,
-    marginTop: Spacing.sm,
-    lineHeight: 20,
   },
   switchRow: {
     flexDirection: 'row',

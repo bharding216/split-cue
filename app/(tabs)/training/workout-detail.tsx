@@ -21,6 +21,10 @@ import { useTrainingPlan } from '../../../src/contexts/TrainingPlanContext';
 import { WorkoutStructure } from '../../../src/components/WorkoutStructure';
 import { MoveWorkoutModal } from '../../../src/components/MoveWorkoutModal';
 import { WorkoutDefinition, generateId, totalWorkoutSeconds, workRepCount } from '../../../src/workout/workoutTypes';
+import {
+  labelAlreadyHasDuration,
+  scheduledWorkoutLabel,
+} from '../../../src/workout/scheduledWorkoutDisplay';
 import { setTempWorkout } from '../../../src/workout/tempWorkoutCache';
 import { planWorkoutSource } from '../../../src/analytics/workoutContext';
 import { generateWorkoutDetails, loadCoachContext } from '../../../src/ai/planService';
@@ -73,11 +77,14 @@ export default function WorkoutDetailScreen() {
     if (workoutData?.blocks?.length) prepareWorkoutAudio(workoutData);
   }, [workoutData]);
 
+  const workoutLabel = planWorkout ? scheduledWorkoutLabel(planWorkout) : 'Training';
   const duration = useMemo(() => {
     if (!workoutData) return null;
     const secs = totalWorkoutSeconds(workoutData);
-    return secs > 0 ? Math.round(secs / 60) : null;
-  }, [workoutData]);
+    if (secs <= 0) return null;
+    const minutes = Math.round(secs / 60);
+    return labelAlreadyHasDuration(workoutLabel, minutes) ? null : minutes;
+  }, [workoutData, workoutLabel]);
 
   const repCount = useMemo(() => (workoutData ? workRepCount(workoutData) : 0), [workoutData]);
 
@@ -98,7 +105,7 @@ export default function WorkoutDetailScreen() {
       updatedAt: Date.now(),
     };
     setTempWorkout(workout, { source: planWorkoutSource(ownerPlan), planWorkoutId: planWorkout.id });
-    router.push(`/workout/run/${workout.id}?autoStart=1`);
+    router.push(`/workout/ready/${workout.id}`);
   }, [workoutData, planWorkout, ownerPlan, router]);
 
   const handleEdit = useCallback(() => {
@@ -198,7 +205,7 @@ export default function WorkoutDetailScreen() {
       {/* Workout name */}
       <View style={styles.titleRow}>
         <Text style={[styles.workoutName, { flex: 1 }]} maxFontSizeMultiplier={MaxFontScale.display}>
-          {planWorkout.day_label || 'Training'}
+          {workoutLabel}
         </Text>
         {workoutData && (
           <TouchableOpacity

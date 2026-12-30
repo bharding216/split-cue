@@ -17,6 +17,10 @@ export default function ActivityLayout() {
           ...settingsHeaderButtonOptions(),
         }}
       />
+      <Stack.Screen name="overview" options={{ title: 'Plan Overview' }} />
+      <Stack.Screen name="workout-detail" options={{ title: 'Workout' }} />
+      <Stack.Screen name="setup" options={{ title: 'Build Plan' }} />
+      <Stack.Screen name="chat" options={{ title: 'Adjust Plan' }} />
       {SETTINGS_STACK_SCREENS.map((screen) => (
         <Stack.Screen key={screen.name} name={screen.name} options={{ title: screen.title }} />
       ))}

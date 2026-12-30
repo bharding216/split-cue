@@ -8,7 +8,11 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { PlanWorkout } from '../types/database';
 import type { WorkoutDefinition } from '../workout/workoutTypes';
-import { totalWorkoutSeconds, formatTime } from '../workout/workoutTypes';
+import {
+  labelAlreadyHasDuration,
+  scheduledWorkoutDurationMinutes,
+  scheduledWorkoutLabel,
+} from '../workout/scheduledWorkoutDisplay';
 import { Colors, Spacing, FontSize, BorderRadius } from '../constants/theme';
 import { useLargeText } from '../hooks/useLargeText';
 
@@ -17,15 +21,6 @@ interface TodayWorkoutCardProps {
   onView: () => void;
   /** True when this workout was just detailed by the rolling planner this session. */
   freshlyDetailed?: boolean;
-}
-
-function estimateDuration(pw: PlanWorkout): string | null {
-  const wd = pw.workout_data as WorkoutDefinition | null;
-  if (!wd) return null;
-  const secs = totalWorkoutSeconds(wd);
-  if (secs <= 0) return null;
-  const mins = Math.round(secs / 60);
-  return `${mins} min`;
 }
 
 function getIntensityTag(label: string | null): { text: string; color: string } | null {
@@ -44,7 +39,12 @@ export function TodayWorkoutCard({ planWorkout, onView, freshlyDetailed }: Today
   const isRest = planWorkout.day_label?.toLowerCase().includes('rest');
   const isCompleted = planWorkout.status === 'completed';
   const workoutData = planWorkout.workout_data as WorkoutDefinition | null;
-  const duration = estimateDuration(planWorkout);
+  const label = scheduledWorkoutLabel(planWorkout);
+  const durationMinutes = scheduledWorkoutDurationMinutes(planWorkout);
+  const duration =
+    durationMinutes != null && !labelAlreadyHasDuration(label, durationMinutes)
+      ? `${durationMinutes} min`
+      : null;
   const intensity = getIntensityTag(planWorkout.day_label);
 
   if (isRest) {
@@ -69,7 +69,7 @@ export function TodayWorkoutCard({ planWorkout, onView, freshlyDetailed }: Today
           <Text style={styles.labelBadge}>TODAY'S WORKOUT</Text>
           <Text style={[styles.statusBadge, { color: Colors.primary }]}>Completed</Text>
         </View>
-        <Text style={styles.title}>{planWorkout.day_label || 'Workout'}</Text>
+        <Text style={styles.title}>{label}</Text>
         <Text style={styles.description}>Great work! You crushed today's session.</Text>
       </View>
     );
@@ -82,7 +82,7 @@ export function TodayWorkoutCard({ planWorkout, onView, freshlyDetailed }: Today
         <Text style={[styles.statusBadge, { color: Colors.primary }]}>Ready</Text>
       </View>
 
-      <Text style={styles.title}>{planWorkout.day_label || 'Training'}</Text>
+      <Text style={styles.title}>{label}</Text>
 
       <View style={styles.metaRow}>
         {duration && (

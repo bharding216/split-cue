@@ -5,7 +5,7 @@
  * and start/pause/resume/skip controls.
  */
 
-import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -31,6 +31,7 @@ import {
   AudioInterruptionMode,
   TimeRemainingInterval,
   isDistanceInterval,
+  isUntimedInterval,
   formatDistanceShort,
   hasDistanceFeature,
   WORKOUT_TAG_GROUPS,
@@ -57,7 +58,8 @@ import {
   AUTO_DISTANCE_STEP_LABEL,
 } from '../../../src/components/CueScheduleControls';
 import { loadWorkouts, loadSettings, saveSettings, normalizeSettings, markWorkoutUsed } from '../../../src/workout/workoutStorage';
-import { saveIndoorBikeConfig, loadIndoorBikeConfig, resolveCyclingSettings } from '../../../src/workout/quickStartDefaults';
+import { saveIndoorBikeConfig, loadIndoorBikeConfig } from '../../../src/workout/quickStartDefaults';
+import { loadSettingsForWorkout } from '../../../src/workout/workoutSettings';
 import { getTempWorkout, getTempWorkoutMeta, clearTempWorkout, setTempWorkout } from '../../../src/workout/tempWorkoutCache';
 import { loadActiveSession, type ActiveSessionSnapshot } from '../../../src/workout/activeSession';
 import { useWorkoutRunner, type SessionMeta } from '../../../src/hooks/useWorkoutRunner';
@@ -99,6 +101,7 @@ import { activityVerbs, resolveActivityType, type ActivityType } from '../../../
 import { track } from '../../../src/analytics/track';
 import { requestReviewAfterRun } from '../../../src/review/storeReview';
 import { requestCalendarDate } from '../../../src/navigation/calendarFocus';
+import { activityCalendarHref } from '../../../src/navigation/activityRoutes';
 import { loadHistory } from '../../../src/workout/workoutStorage';
 import { useTrainingPlan } from '../../../src/contexts/TrainingPlanContext';
 import { RunReviewCard } from '../../../src/components/RunReviewCard';
@@ -153,27 +156,33 @@ function intervalLengthText(
     : formatTime(interval.durationSeconds);
 }
 
-/**
- * Load global settings and overlay cycling-specific audio preferences
- * when the workout is an indoor cycling activity.
- * Uses the same resolveCyclingSettings() helper as the config screen
- * so the displayed audio summary matches the actual ride behaviour.
- */
-async function loadSettingsForWorkout(w: WorkoutDefinition): Promise<AppSettings> {
-  const globalSettings = await loadSettings();
-  if (resolveActivityType(w.activityType) !== 'indoor_cycling') return globalSettings;
-  const bike = await loadIndoorBikeConfig();
-  return resolveCyclingSettings(globalSettings, bike);
+function readCachedRunLaunch(id: string | undefined, resume: string | undefined): {
+  workout: WorkoutDefinition | null;
+  sessionMeta?: SessionMeta;
+  resumeFrom?: ActiveSessionSnapshot;
+} {
+  if (!id) return { workout: null };
+  const saved = resume === '1' ? loadActiveSession() : null;
+  if (saved && saved.workout.id === id) {
+    return { workout: saved.workout, sessionMeta: saved.sessionMeta, resumeFrom: saved };
+  }
+  const cached = getTempWorkout(id);
+  if (cached) {
+    const meta = getTempWorkoutMeta(id);
+    return { workout: cached, sessionMeta: meta ? { ...meta } : undefined };
+  }
+  return { workout: null };
 }
 
 export default function ActiveWorkoutScreen() {
   const { id, resume, autoStart } = useLocalSearchParams<{ id: string; resume?: string; autoStart?: string }>();
   const router = useRouter();
-  const [workout, setWorkout] = useState<WorkoutDefinition | null>(null);
+  const cachedLaunch = readCachedRunLaunch(id, resume);
+  const [workout, setWorkout] = useState<WorkoutDefinition | null>(cachedLaunch.workout);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
-  const [sessionMeta, setSessionMeta] = useState<SessionMeta | undefined>();
-  const [resumeFrom, setResumeFrom] = useState<ActiveSessionSnapshot | undefined>();
+  const [sessionMeta, setSessionMeta] = useState<SessionMeta | undefined>(cachedLaunch.sessionMeta);
+  const [resumeFrom, setResumeFrom] = useState<ActiveSessionSnapshot | undefined>(cachedLaunch.resumeFrom);
 
   useEffect(() => {
     const saved = resume === '1' ? loadActiveSession() : null;
@@ -219,7 +228,6 @@ export default function ActiveWorkoutScreen() {
           return;
         }
         setWorkout(found);
-        markWorkoutUsed(found.id);
         const meta: SessionMeta = {
           source: 'saved_template',
           templateId: found.id,
@@ -411,6 +419,8 @@ function ActiveWorkoutInner({
       track('gps_prewarm_at_start', gpsPrewarmRef.current);
     }
     gpsReadiness.stop();
+    const usedId = sessionMeta?.templateId ?? workout.id;
+    markWorkoutUsed(usedId).catch(() => {});
     runner.start();
   };
 
@@ -420,13 +430,27 @@ function ActiveWorkoutInner({
   // When GPS is needed but location hasn't been asked yet, delay so the
   // runner sees the in-app context card before the system permission dialog.
   const autoStarted = useRef(false);
-  useEffect(() => {
+  const autoStartPending =
+    !!autoStart &&
+    !resumeFrom &&
+    state.phase === 'idle' &&
+    !(needsGps && locationAccess === 'askable');
+  useLayoutEffect(() => {
     if (autoStart && !autoStarted.current && state.phase === 'idle' && !resumeFrom && settingsLoaded) {
       if (needsGps && (locationAccess === null || locationAccess === 'askable')) return;
       autoStarted.current = true;
       handleStart();
     }
   }, [autoStart, state.phase, locationAccess, settingsLoaded]);
+
+  // Direct visits to the run screen without resume or countdown completion
+  // go through the shared pre-workout flow instead of starting immediately.
+  useEffect(() => {
+    if (resumeFrom || autoStart || !settingsLoaded) return;
+    if (state.phase !== 'idle') return;
+    setTempWorkout(workout, sessionMeta ?? {});
+    router.replace(`/workout/ready/${workout.id}` as any);
+  }, [resumeFrom, autoStart, settingsLoaded, state.phase, workout, sessionMeta, router]);
 
   // Detect new personal records when the workout finishes
   const [moment, setMoment] = useState<AchievementMoment | null>(null);
@@ -465,7 +489,11 @@ function ActiveWorkoutInner({
       planCompletionDone.current
     ) return;
     planCompletionDone.current = true;
-    completePlanWorkout(sessionMeta.planWorkoutId, runner.completedEntryId).catch((e) =>
+    completePlanWorkout(sessionMeta.planWorkoutId, runner.completedEntryId).then(() => {
+      if (sessionMeta.planWorkoutId?.startsWith('rec:')) {
+        track('recurring_workout_completed', {});
+      }
+    }).catch((e) =>
       console.warn('Failed to complete plan workout:', e),
     );
   }, [state.phase, runner.completedEntryId, sessionMeta?.planWorkoutId, completePlanWorkout]);
@@ -618,7 +646,7 @@ function ActiveWorkoutInner({
     track('post_workout_done', { selected_feel: selectedFeel });
     leaveFinishedScreen();
     requestCalendarDate(localDateKey(0), undefined, 'workout_complete', runner.completedEntryId ?? undefined);
-    router.navigate('/(tabs)/training/calendar' as any);
+    router.navigate(activityCalendarHref() as any);
   }, [leaveFinishedScreen, router, selectedFeel, runner.completedEntryId]);
 
   const handleViewDetails = useCallback(() => {
@@ -754,7 +782,7 @@ function ActiveWorkoutInner({
       await refreshPlans().catch(() => {});
       leaveFinishedScreen();
       requestCalendarDate(nextRun.dateKey, added.id, 'suggestion');
-      router.navigate('/(tabs)/training/calendar' as any);
+      router.navigate(activityCalendarHref() as any);
       track('calendar_opened_from_suggestion', { suggested_date: nextRun.dateKey });
     } catch (e) {
       console.warn('Failed to add suggested run to calendar:', e);
@@ -769,7 +797,7 @@ function ActiveWorkoutInner({
       track('next_run_plan_suggestion_tapped', { suggested_date: nextRun.dateKey, plan_workout_id: nextRun.planWorkoutId });
       leaveFinishedScreen();
       requestCalendarDate(nextRun.dateKey, nextRun.planWorkoutId, 'plan_suggestion');
-      router.navigate('/(tabs)/training/calendar' as any);
+      router.navigate(activityCalendarHref() as any);
       return;
     }
     if (user) {
@@ -799,7 +827,9 @@ function ActiveWorkoutInner({
   );
 
   // ── IDLE state ──
-  if (state.phase === 'idle') {
+  // Auto-start launches skip this pre-run screen so Play goes straight into the workout.
+  // Keep it when location permission still needs an in-app prompt.
+  if (state.phase === 'idle' && !autoStartPending) {
     // Group intervals by blockNumber for section headers
     const sections: {
       blockNumber: number;
@@ -1145,7 +1175,7 @@ function ActiveWorkoutInner({
               const draft = { ...repeatWorkout.configuration!, id: generateId(), updatedAt: Date.now() };
               setTempWorkout(draft, { source: 'post_run_repeat', templateId: repeatWorkout.templateId });
               leaveFinishedScreen();
-              router.replace(`/workout/run/${draft.id}?autoStart=1`);
+              router.replace(`/workout/ready/${draft.id}`);
             } : undefined}
           />
         )}
@@ -1268,7 +1298,11 @@ function ActiveWorkoutInner({
             </View>
           ) : (
             <Timer
-              remainingSeconds={runner.remaining}
+              remainingSeconds={
+                autoStartPending && state.intervals[0] && !isUntimedInterval(state.intervals[0])
+                  ? state.intervals[0].durationSeconds
+                  : runner.remaining
+              }
               intervalType={runner.currentType}
               label={runner.currentLabel}
             />
@@ -1279,7 +1313,7 @@ function ActiveWorkoutInner({
         {!runner.isOpenEnded && (
           <View style={styles.progressArea}>
             <IntervalProgress
-              progress={runner.progress}
+              progress={autoStartPending ? 0 : runner.progress}
               intervalType={runner.currentType}
             />
           </View>
@@ -1396,7 +1430,7 @@ function ActiveWorkoutInner({
           { paddingBottom: Math.max(large ? Spacing.lg : Spacing.xxl, insets.bottom + Spacing.md) },
         ]}
       >
-        {state.phase === 'running' ? (
+        {state.phase === 'running' || autoStartPending ? (
           <>
             {/* Audio settings */}
             <View style={styles.controlGroup}>

@@ -20,7 +20,6 @@ import {
   loadActivePlans,
   loadArchivedPlans,
   loadDeletedPlans,
-  loadPlanWorkouts,
   loadUserPlanWorkouts,
   ensureCustomPlan,
   removePlanWorkout as removePlanWorkoutApi,
@@ -42,6 +41,25 @@ import {
 } from '../ai/planService';
 import { loadHistory } from '../workout/workoutStorage';
 import { cancelRunReminder, rescheduleRunReminder } from '../notifications/runReminders';
+import {
+  loadRecurrenceState,
+  readRecurrenceCache,
+  saveCancelledFuture,
+  saveCancelledOccurrence,
+  saveCompletedOccurrence,
+  saveModifiedOccurrence,
+  saveSplitSeries,
+  writeRecurrenceCache,
+} from '../ai/recurrenceService';
+import {
+  expandRecurrencesToPlanWorkouts,
+  mergeScheduledWorkouts,
+  occurrenceFromPlanWorkout,
+  type RecurrenceState,
+} from '../workout/workoutRecurrenceEdits';
+import type { RecurrenceRule, WorkoutOccurrenceException, WorkoutRecurrence } from '../workout/workoutRecurrence';
+import { ruleFromRecurrence, uniqueSortedWeekdays } from '../workout/workoutRecurrence';
+import { weekdayFromDateKey } from '../workout/calendarDate';
 
 // ── Types ────────────────────────────────────────────────────
 
@@ -97,10 +115,12 @@ interface TrainingPlanContextType {
   refresh: () => Promise<void>;
   /** Ensure a custom plan exists (for manual workout additions), then refresh. */
   ensurePlan: () => Promise<TrainingPlan>;
+  recurrences: WorkoutRecurrence[];
+  occurrenceExceptions: WorkoutOccurrenceException[];
   /** Remove a planned workout from the calendar entirely */
-  removeWorkout: (workoutId: string) => Promise<void>;
+  removeWorkout: (workoutId: string, scope?: 'single' | 'future') => Promise<void>;
   /** Move a planned workout to a different date */
-  moveWorkout: (workoutId: string, newDate: string) => Promise<void>;
+  moveWorkout: (workoutId: string, newDate: string, scope?: 'single' | 'future') => Promise<void>;
   /**
    * Mark a planned workout as completed. The run review is NOT started automatically;
    * call `startRunReview` after the runner selects a feel tag.
@@ -118,7 +138,17 @@ interface TrainingPlanContextType {
   /** Decline the proposed changes from the run review. */
   dismissRunReview: () => void;
   /** Replace the intervals/details of a planned workout */
-  updateWorkoutData: (workoutId: string, workout: WorkoutDefinition) => Promise<void>;
+  updateWorkoutData: (
+    workoutId: string,
+    workout: WorkoutDefinition,
+    scope?: 'single' | 'future',
+  ) => Promise<{ unmappedCount: number }>;
+  /** Apply a recurrence-rule change to this occurrence and all future ones. */
+  updateRecurringSeries: (
+    workoutId: string,
+    changes: { workout?: WorkoutDefinition; rule?: RecurrenceRule; startDate?: string },
+    dropUnmapped?: boolean,
+  ) => Promise<{ unmappedCount: number }>;
   /** Archive a specific plan */
   archivePlan: (planId?: string) => Promise<void>;
   /** Restore an archived plan back to active */
@@ -224,6 +254,9 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
   const [archivedPlans, setArchivedPlans] = useState<TrainingPlan[]>([]);
   const [deletedPlans, setDeletedPlans] = useState<TrainingPlan[]>([]);
   const [planWorkouts, setPlanWorkouts] = useState<PlanWorkout[]>([]);
+  const [recurrences, setRecurrences] = useState<WorkoutRecurrence[]>([]);
+  const [occurrenceExceptions, setOccurrenceExceptions] = useState<WorkoutOccurrenceException[]>([]);
+  const recurrenceStateRef = useRef<RecurrenceState>({ recurrences: [], exceptions: [] });
   const [history, setHistory] = useState<CompletedWorkout[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -258,6 +291,9 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
         setArchivedPlans([]);
         setDeletedPlans([]);
         setPlanWorkouts([]);
+        setRecurrences([]);
+        setOccurrenceExceptions([]);
+        recurrenceStateRef.current = { recurrences: [], exceptions: [] };
         setLoading(false);
         setRefreshing(false);
         return;
@@ -272,6 +308,10 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
           console.warn('Failed to load deleted plans:', err);
           return [] as TrainingPlan[];
         }),
+        loadRecurrenceState(user.id).catch((err) => {
+          console.warn('Failed to load recurring workouts:', err);
+          return null;
+        }),
       ]);
       // Superseded refreshes return before awaiting `remote`.
       remote.catch(() => {});
@@ -279,7 +319,11 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
       let historyData: CompletedWorkout[];
       // Show the last-known plan immediately while the network request is in flight.
       if (stateOwnerId.current !== user.id) {
-        const [loadedHistory, cached] = await Promise.all([loadHistory(), readPlanCache(user.id)]);
+        const [loadedHistory, cached, recurrenceCached] = await Promise.all([
+          loadHistory(),
+          readPlanCache(user.id),
+          readRecurrenceCache(user.id),
+        ]);
         historyData = loadedHistory;
         if (refreshEpoch.current !== epoch) return;
         setHistory(historyData);
@@ -288,6 +332,14 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
           setArchivedPlans(cached.archivedPlans);
           setDeletedPlans(cached.deletedPlans ?? []);
           setPlanWorkouts(cached.planWorkouts);
+          if (recurrenceCached) {
+            setRecurrences(recurrenceCached.recurrences);
+            setOccurrenceExceptions(recurrenceCached.exceptions);
+            recurrenceStateRef.current = {
+              recurrences: recurrenceCached.recurrences,
+              exceptions: recurrenceCached.exceptions,
+            };
+          }
           stateOwnerId.current = user.id;
           setLoading(false);
           // Cached data is visible; mark as refreshing until the network delivers fresh data.
@@ -303,7 +355,7 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
         setHistory(historyData);
       }
 
-      const [activePlans, archived, allWorkouts, deleted] = await remote;
+      const [activePlans, archived, allWorkouts, deleted, recurrenceState] = await remote;
       if (refreshEpoch.current !== epoch) return;
       setRefreshing(false);
       setPlans(activePlans);
@@ -315,7 +367,25 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
       const activeWorkouts = allWorkouts.filter(
         (w) => activePlanIds.has(w.plan_id) && !removedWorkoutIds.current.has(w.id),
       );
-      setPlanWorkouts(applyRecentMoves(activeWorkouts, movedWorkouts.current, epoch).sort((a, b) => a.date.localeCompare(b.date)));
+      const nextRecurrenceState = recurrenceState ?? recurrenceStateRef.current;
+      const activeRecurrences = nextRecurrenceState.recurrences.filter((item) => activePlanIds.has(item.planId));
+      const planStartDates = Object.fromEntries(activePlans.map((item) => [item.id, item.start_date]));
+      const expanded = expandRecurrencesToPlanWorkouts(
+        activeRecurrences,
+        nextRecurrenceState.exceptions,
+        { planStartDates },
+      );
+      const mergedWorkouts = mergeScheduledWorkouts(activeWorkouts, expanded).filter(
+        (w) => !removedWorkoutIds.current.has(w.id),
+      );
+      recurrenceStateRef.current = {
+        recurrences: activeRecurrences,
+        exceptions: nextRecurrenceState.exceptions,
+      };
+      setRecurrences(activeRecurrences);
+      setOccurrenceExceptions(nextRecurrenceState.exceptions);
+      writeRecurrenceCache(user.id, activeRecurrences, nextRecurrenceState.exceptions).catch(() => {});
+      setPlanWorkouts(applyRecentMoves(mergedWorkouts, movedWorkouts.current, epoch).sort((a, b) => a.date.localeCompare(b.date)));
       stateOwnerId.current = user.id;
 
       // Auto-fill upcoming workout details for each real training plan
@@ -394,16 +464,77 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
 
   const dayEntries = buildDayEntries(planWorkouts, history, plan?.id ?? null);
 
-  const removeWorkout = useCallback(async (workoutId: string) => {
+  const applyRecurrenceState = useCallback((next: RecurrenceState) => {
+    recurrenceStateRef.current = next;
+    setRecurrences(next.recurrences);
+    setOccurrenceExceptions(next.exceptions);
+    if (user) writeRecurrenceCache(user.id, next.recurrences, next.exceptions).catch(() => {});
+    const planStartDates = Object.fromEntries(plans.map((item) => [item.id, item.start_date]));
+    const expanded = expandRecurrencesToPlanWorkouts(next.recurrences, next.exceptions, { planStartDates });
+    setPlanWorkouts((prev) =>
+      mergeScheduledWorkouts(
+        prev.filter((workout) => !workout.is_recurring),
+        expanded,
+      ),
+    );
+  }, [plans, user]);
+
+  const removeWorkout = useCallback(async (workoutId: string, scope: 'single' | 'future' = 'single') => {
+    const workout = planWorkouts.find((w) => w.id === workoutId);
+    const occurrence = workout ? occurrenceFromPlanWorkout(workout) : null;
+    if (occurrence && user) {
+      const next = scope === 'future'
+        ? await saveCancelledFuture(recurrenceStateRef.current, occurrence)
+        : await saveCancelledOccurrence(recurrenceStateRef.current, { ...occurrence, userId: user.id });
+      cancelRunReminder(workoutId, 'removed').catch(() => {});
+      applyRecurrenceState(next);
+      return;
+    }
     await removePlanWorkoutApi(workoutId);
     cancelRunReminder(workoutId, 'removed').catch(() => {});
     removedWorkoutIds.current.add(workoutId);
     setPlanWorkouts((prev) => prev.filter((w) => w.id !== workoutId));
-  }, []);
+  }, [applyRecurrenceState, planWorkouts, user]);
 
-  const moveWorkout = useCallback(async (workoutId: string, newDate: string) => {
+  const moveWorkout = useCallback(async (workoutId: string, newDate: string, scope: 'single' | 'future' = 'single') => {
     const workout = planWorkouts.find((w) => w.id === workoutId);
     if (!workout) return;
+    const occurrence = occurrenceFromPlanWorkout(workout);
+    if (occurrence && user) {
+      if (scope === 'future') {
+        const series = recurrenceStateRef.current.recurrences.find((item) => item.id === occurrence.recurrenceId);
+        const rule = series ? ruleFromRecurrence(series) : undefined;
+        const nextRule = rule
+          ? {
+              ...rule,
+              startDate: newDate,
+              weekdays: rule.frequency === 'weekly'
+                ? uniqueSortedWeekdays(
+                    (rule.weekdays ?? []).map((day) =>
+                      day === weekdayFromDateKey(workout.date) ? weekdayFromDateKey(newDate) : day,
+                    ),
+                  )
+                : rule.weekdays,
+            }
+          : undefined;
+        const result = await saveSplitSeries(
+          recurrenceStateRef.current,
+          occurrence,
+          { startDate: newDate, rule: nextRule },
+          true,
+        );
+        applyRecurrenceState(result);
+      } else {
+        const next = await saveModifiedOccurrence(
+          recurrenceStateRef.current,
+          { ...occurrence, userId: user.id },
+          { scheduledDate: newDate },
+        );
+        applyRecurrenceState(next);
+      }
+      rescheduleRunReminder(workoutId, newDate).catch(() => {});
+      return;
+    }
     const ownerPlan = plans.find((p) => p.id === workout.plan_id);
     const startDate = ownerPlan?.start_date ?? newDate;
     await movePlanWorkoutApi(workoutId, newDate, startDate);
@@ -417,7 +548,7 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
       prev.map((w) => (w.id === workoutId ? { ...w, date: newDate, week_number: weekNumber } : w))
         .sort((a, b) => a.date.localeCompare(b.date))
     );
-  }, [planWorkouts, plans]);
+  }, [applyRecurrenceState, planWorkouts, plans, user]);
 
   const startRunReview = useCallback(
     (plannedWorkout: PlanWorkout | null, completedRun: CompletedWorkout, feelTag?: string) => {
@@ -539,6 +670,17 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
 
   const completeWorkout = useCallback(
     async (workoutId: string, completedWorkoutId: string) => {
+      const occurrence = occurrenceFromPlanWorkout({ id: workoutId } as PlanWorkout);
+      if (occurrence && user) {
+        const next = await saveCompletedOccurrence(
+          recurrenceStateRef.current,
+          { ...occurrence, userId: user.id },
+          completedWorkoutId,
+        );
+        cancelRunReminder(workoutId, 'completed').catch(() => {});
+        applyRecurrenceState(next);
+        return;
+      }
       await completePlanWorkoutApi(workoutId, completedWorkoutId);
       cancelRunReminder(workoutId, 'completed').catch(() => {});
       setPlanWorkouts((prev) =>
@@ -549,7 +691,7 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
         )
       );
     },
-    [],
+    [applyRecurrenceState, user],
   );
 
   const applyRunReviewChanges = useCallback(async (modifications: PlanModification[]) => {
@@ -568,8 +710,28 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
     setDetailFill(null);
   }, []);
 
-  const updateWorkoutData = useCallback(async (workoutId: string, workout: WorkoutDefinition) => {
+  const updateWorkoutData = useCallback(async (
+    workoutId: string,
+    workout: WorkoutDefinition,
+    scope: 'single' | 'future' = 'single',
+  ): Promise<{ unmappedCount: number }> => {
     const existing = planWorkouts.find((w) => w.id === workoutId);
+    const occurrence = existing ? occurrenceFromPlanWorkout(existing) : occurrenceFromPlanWorkout({ id: workoutId } as PlanWorkout);
+    if (occurrence && user) {
+      if (scope === 'future') {
+        const result = await saveSplitSeries(recurrenceStateRef.current, occurrence, { workout });
+        if (result.unmapped.length > 0) return { unmappedCount: result.unmapped.length };
+        applyRecurrenceState(result);
+        return { unmappedCount: 0 };
+      }
+      const next = await saveModifiedOccurrence(
+        recurrenceStateRef.current,
+        { ...occurrence, userId: user.id },
+        { workout },
+      );
+      applyRecurrenceState(next);
+      return { unmappedCount: 0 };
+    }
     const previousName = (existing?.workout_data as WorkoutDefinition | null)?.name;
     // Custom calendar entries use the workout name as their label; keep them in sync on rename
     const dayLabel = existing && existing.day_label === previousName ? workout.name : undefined;
@@ -582,7 +744,26 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
           : w
       )
     );
-  }, [planWorkouts]);
+    return { unmappedCount: 0 };
+  }, [applyRecurrenceState, planWorkouts, user]);
+
+  const updateRecurringSeries = useCallback(async (
+    workoutId: string,
+    changes: { workout?: WorkoutDefinition; rule?: RecurrenceRule; startDate?: string },
+    dropUnmapped = false,
+  ): Promise<{ unmappedCount: number }> => {
+    const existing = planWorkouts.find((w) => w.id === workoutId);
+    const occurrence = existing
+      ? occurrenceFromPlanWorkout(existing)
+      : occurrenceFromPlanWorkout({ id: workoutId } as PlanWorkout);
+    if (!occurrence) return { unmappedCount: 0 };
+    const result = await saveSplitSeries(recurrenceStateRef.current, occurrence, changes, dropUnmapped);
+    if (result.unmapped.length > 0 && !dropUnmapped) {
+      return { unmappedCount: result.unmapped.length };
+    }
+    applyRecurrenceState(result);
+    return { unmappedCount: 0 };
+  }, [applyRecurrenceState, planWorkouts]);
 
   const archivePlanFn = useCallback(async (planId?: string) => {
     const targetId = planId ?? plan?.id;
@@ -605,10 +786,9 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
     }
     // Reload workouts to include the restored plan's workouts
     if (user) {
-      const allWorkouts = await loadUserPlanWorkouts(user.id);
-      setPlanWorkouts(allWorkouts);
+      await refresh();
     }
-  }, [archivedPlans, user]);
+  }, [archivedPlans, refresh, user]);
 
   const deletePlanFn = useCallback(async (planId: string) => {
     const deletedAt = await deletePlanApi(planId);
@@ -656,6 +836,8 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
         deletedPlans,
         plan,
         planWorkouts,
+        recurrences,
+        occurrenceExceptions,
         history,
         dayEntries,
         loading,
@@ -672,6 +854,7 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
         applyRunReviewChanges,
         dismissRunReview,
         updateWorkoutData,
+        updateRecurringSeries,
         archivePlan: archivePlanFn,
         restorePlan: restorePlanFn,
         deletePlan: deletePlanFn,

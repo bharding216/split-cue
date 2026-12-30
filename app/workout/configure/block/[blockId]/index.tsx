@@ -10,8 +10,10 @@ import { ScrollView } from 'react-native-gesture-handler';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   Segment,
+  categorizeWorkout,
   defaultSegmentLabel,
 } from '../../../../../src/workout/workoutTypes';
+import { resolveDurationQuickStartType } from '../../../../../src/workout/durationInput';
 import {
   RepeatGroupEditor,
   SegmentEditor,
@@ -45,6 +47,7 @@ export default function ConfigureBlockScreen() {
     convertToRepeatGroup,
     ungroupRepeat,
     heading,
+    quickStart,
   } = useConfigureSession();
   const scrollRef = useRef<ScrollView>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -52,6 +55,8 @@ export default function ConfigureBlockScreen() {
   // the block is gone, and a second back dismisses the Quick Start sheet.
   const leavingRef = useRef(false);
   const liveWorkout = latestRef.current ?? workout;
+  const durationCategory = liveWorkout ? categorizeWorkout(liveWorkout) : undefined;
+  const durationQuickStartType = resolveDurationQuickStartType(liveWorkout, quickStart);
   const block = findConfigureBlock(liveWorkout, blockId);
 
   const closeEditor = useCallback(() => {
@@ -185,6 +190,8 @@ export default function ConfigureBlockScreen() {
             onChange={(updated) => updateBlock(block.id, () => updated)}
             paceUnit={paceUnit}
             onOpenAudio={openAudio}
+            workoutCategory={durationCategory}
+            quickStartType={durationQuickStartType}
           />
         ) : (
           <RepeatGroupEditor
@@ -192,6 +199,8 @@ export default function ConfigureBlockScreen() {
             paceUnit={paceUnit}
             scrollRef={scrollRef}
             onOpenInner={openInner}
+            workoutCategory={durationCategory}
+            quickStartType={durationQuickStartType}
             onChangeReps={(reps) =>
               updateBlock(block.id, (current) =>
                 current.blockType === 'repeat'

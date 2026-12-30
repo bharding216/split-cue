@@ -1,6 +1,7 @@
 import { Tabs } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
+
 import { Colors } from '../../src/constants/theme';
 import { trackTabFocused } from '../../src/analytics/tabTracking';
 
@@ -45,20 +46,6 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="training"
-        options={{
-          title: 'Workouts',
-          headerShown: false,
-          tabBarIcon: ({ color }) => (
-            <MaterialCommunityIcons
-              name="clipboard-list-outline"
-              size={22}
-              color={color}
-            />
-          ),
-        }}
-      />
-      <Tabs.Screen
         name="(activity)"
         options={{
           title: 'Activity',
@@ -72,6 +59,7 @@ export default function TabLayout() {
         }}
       />
       {/* Hidden — merged into Activity tab */}
+      <Tabs.Screen name="training" options={{ href: null }} />
       <Tabs.Screen name="history" options={{ href: null }} />
       <Tabs.Screen name="stats" options={{ href: null }} />
     </Tabs>

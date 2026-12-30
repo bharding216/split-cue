@@ -1,4 +1,5 @@
 import { rewriteLegacySettingsPath } from '../src/navigation/settingsRoutes';
+import { rewriteLegacyTrainingPath } from '../src/navigation/activityRoutes';
 
 // OAuth redirects (Supabase Google sign-in, Strava) are consumed by
 // WebBrowser.openAuthSessionAsync, but Expo Router also receives them and
@@ -23,7 +24,7 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
     if (SHARE_CODE.test(path) || LEGACY_SHARE.test(path)) {
       return initial ? '/' : null;
     }
-    return rewriteLegacySettingsPath(path);
+    return rewriteLegacyTrainingPath(rewriteLegacySettingsPath(path));
   } catch {
     return path;
   }

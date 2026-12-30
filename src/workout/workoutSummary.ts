@@ -54,6 +54,7 @@ function defaultEffort(interval: FlatInterval): number {
       return 3;
     case 'recovery':
     case 'rest':
+    case 'walk':
       return 2;
     case 'run':
       return interval.type === 'easy' ? 3 : 8;

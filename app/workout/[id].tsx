@@ -4,9 +4,8 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet, Alert, Modal, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet, Alert } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useShareSheet } from '../../src/components/ShareSheet';
 import { WorkoutDefinition, generateId, withResolvedCategory } from '../../src/workout/workoutTypes';
@@ -15,16 +14,16 @@ import { withEditedAttribution } from '../../src/sharing/shareWorkout';
 import { getTempWorkout, getTempWorkoutMeta, clearTempWorkout } from '../../src/workout/tempWorkoutCache';
 import { WorkoutEditorForm } from '../../src/components/WorkoutEditorForm';
 import { VoiceEditSheet } from '../../src/components/VoiceEditSheet';
-import { applyPlanModifications, addWorkoutToCalendar, type PlanModification } from '../../src/ai/planService';
+import { applyPlanModifications, type PlanModification } from '../../src/ai/planService';
+import { scheduleCalendarWorkout } from '../../src/workout/scheduleCalendarWorkout';
+import { isRecurringOccurrenceId, type RecurrenceRule } from '../../src/workout/workoutRecurrence';
+import { RecurringScopeSheet, type RecurringScope } from '../../src/components/RecurringScopeSheet';
+import { ScheduleWorkoutModal } from '../../src/components/ScheduleWorkoutModal';
+import { hasMeaningfulConfigurationChange } from '../../src/workout/configurePersistence';
 import { useTrainingPlan } from '../../src/contexts/TrainingPlanContext';
 import { useAuth } from '../../src/contexts/AuthContext';
 import { Colors, Spacing, FontSize, BorderRadius } from '../../src/constants/theme';
 import { track } from '../../src/analytics/track';
-
-function todayDateKey(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
 
 function tomorrowDateKey(): string {
   const d = new Date();
@@ -32,28 +31,25 @@ function tomorrowDateKey(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function formatDateDisplay(dateStr: string): string {
-  const d = new Date(dateStr + 'T12:00:00');
-  return d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
-}
-
 export default function EditWorkoutScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { user } = useAuth();
-  const { plans, planWorkouts, refresh, ensurePlan, updateWorkoutData } = useTrainingPlan();
+  const { plans, planWorkouts, refresh, ensurePlan, updateWorkoutData, updateRecurringSeries } = useTrainingPlan();
+  const [editScopeVisible, setEditScopeVisible] = useState(false);
+  const pendingSaveRef = useRef<WorkoutDefinition | null>(null);
   const [workout, setWorkout] = useState<WorkoutDefinition | null>(null);
   const [fromPlan, setFromPlan] = useState(false);
   const [planWorkoutId, setPlanWorkoutId] = useState<string | undefined>();
   const [aiEditOpen, setAiEditOpen] = useState(false);
   const [calendarPickerOpen, setCalendarPickerOpen] = useState(false);
   const [calendarDate, setCalendarDate] = useState(tomorrowDateKey());
-  const [addingToCalendar, setAddingToCalendar] = useState(false);
   const planWorkout = planWorkoutId ? planWorkouts.find((w) => w.id === planWorkoutId) : undefined;
   const ownerPlan = planWorkout ? plans.find((p) => p.id === planWorkout.plan_id) : undefined;
   const canAiEdit = !!user && !!planWorkout && !!ownerPlan && planWorkout.status === 'planned';
   /** The latest autosaved version, so sharing picks up edits. */
   const latest = useRef<WorkoutDefinition | null>(null);
+  const permanentlyEditedTracked = useRef(false);
   const { openShare, shareSheet } = useShareSheet();
 
   useEffect(() => {
@@ -71,35 +67,58 @@ export default function EditWorkoutScreen() {
     }
   }, [id]);
 
-  const handleAddToCalendar = async () => {
+  const handleAddToCalendar = async (date: string, rule?: RecurrenceRule | null) => {
     if (!user) {
-      Alert.alert('Sign In Required', 'Sign in to add workouts to your training calendar.');
+      Alert.alert('Sign in required', 'Sign in to add workouts to your training calendar.');
       return;
     }
     const current = latest.current ?? workout;
     if (!current) return;
-    setAddingToCalendar(true);
     try {
       const activePlan = await ensurePlan();
-      await addWorkoutToCalendar(activePlan.id, user.id, calendarDate, current, activePlan.start_date);
+      const added = await scheduleCalendarWorkout({
+        planId: activePlan.id,
+        userId: user.id,
+        planStartDate: activePlan.start_date,
+        date,
+        workout: current,
+        rule,
+        screen: 'editor',
+      });
       track('workout_added_to_plan', {
         workout_id: current.id,
         workout_name: current.name,
-        date: calendarDate,
+        date: added.date,
         source: 'editor',
       });
       await refresh();
       setCalendarPickerOpen(false);
-      Alert.alert(
-        'Added to Calendar',
-        `"${current.name}" was added to ${formatDateDisplay(calendarDate)}.`,
-        [{ text: 'OK' }],
-      );
     } catch (e) {
-      Alert.alert('Failed', e instanceof Error ? e.message : 'Could not add workout to calendar.');
-    } finally {
-      setAddingToCalendar(false);
+      Alert.alert('Couldn\u2019t schedule', e instanceof Error ? e.message : 'Could not add workout to calendar.');
     }
+  };
+
+  const savePlanWorkout = async (updated: WorkoutDefinition, scope: RecurringScope) => {
+    if (!planWorkoutId) return;
+    const result = await updateWorkoutData(planWorkoutId, updated, scope);
+    if (result.unmappedCount > 0 && scope === 'future') {
+      const drop = await new Promise<boolean>((resolve) => {
+        Alert.alert(
+          'Some workouts no longer match',
+          'A few individually changed workouts no longer fit this schedule. Continue and remove those changes?',
+          [
+            { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+            { text: 'Continue', onPress: () => resolve(true) },
+          ],
+        );
+      });
+      if (!drop) return;
+      await updateRecurringSeries(planWorkoutId, { workout: updated }, true);
+    }
+    if (isRecurringOccurrenceId(planWorkoutId)) {
+      track('recurring_workout_edited', { edit_scope: scope });
+    }
+    router.back();
   };
 
   if (!workout) {
@@ -163,12 +182,16 @@ export default function EditWorkoutScreen() {
         onSave={async (updated) => {
           if (planWorkoutId) {
             try {
-              await updateWorkoutData(planWorkoutId, updated);
+              if (isRecurringOccurrenceId(planWorkoutId) && hasMeaningfulConfigurationChange(updated, workout)) {
+                pendingSaveRef.current = updated;
+                setEditScopeVisible(true);
+                return;
+              }
+              await savePlanWorkout(updated, 'single');
             } catch (e) {
               Alert.alert('Save Failed', e instanceof Error ? e.message : 'Could not update this workout.');
               return;
             }
-            router.back();
             return;
           }
           const attributed = withEditedAttribution(workout, updated);
@@ -181,6 +204,14 @@ export default function EditWorkoutScreen() {
             trigger: 'user',
             screen: 'editor',
           });
+          if (!permanentlyEditedTracked.current) {
+            permanentlyEditedTracked.current = true;
+            track('workout_permanently_edited', {
+              workout_id: updated.id,
+              workout_name: updated.name,
+              is_favorite: !!updated.isFavorite,
+            });
+          }
           if (fromPlan) router.back();
         }}
         onSaveAsNew={async (updated) => {
@@ -229,79 +260,36 @@ export default function EditWorkoutScreen() {
       )}
       {shareSheet}
 
-      {/* Add to Calendar date picker modal */}
-      <Modal
+      <ScheduleWorkoutModal
         visible={calendarPickerOpen}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setCalendarPickerOpen(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <TouchableOpacity
-            style={styles.modalBackdrop}
-            onPress={() => setCalendarPickerOpen(false)}
-            activeOpacity={1}
-            accessibilityLabel="Close"
-          />
-          <View style={styles.modalSheet}>
-            <View style={styles.modalHandle} />
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Add to Calendar</Text>
-              <TouchableOpacity
-                onPress={() => setCalendarPickerOpen(false)}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Close"
-              >
-                <Ionicons name="close" size={24} color={Colors.textSecondary} />
-              </TouchableOpacity>
-            </View>
-
-            <Text style={styles.modalSubtitle}>
-              Choose a date to add "{workout.name}" to your training calendar.
-            </Text>
-
-            <View style={styles.datePickerWrapper}>
-              <DateTimePicker
-                value={new Date(calendarDate + 'T12:00:00')}
-                mode="date"
-                display={Platform.OS === 'ios' ? 'inline' : 'calendar'}
-                minimumDate={new Date(todayDateKey() + 'T00:00:00')}
-                onChange={(_event: DateTimePickerEvent, selected?: Date) => {
-                  if (Platform.OS === 'android' && _event.type === 'dismissed') {
-                    return;
-                  }
-                  if (selected) {
-                    const y = selected.getFullYear();
-                    const m = String(selected.getMonth() + 1).padStart(2, '0');
-                    const d = String(selected.getDate()).padStart(2, '0');
-                    setCalendarDate(`${y}-${m}-${d}`);
-                  }
-                }}
-                themeVariant="dark"
-              />
-            </View>
-
-            <TouchableOpacity
-              style={styles.addToCalendarBtn}
-              onPress={handleAddToCalendar}
-              activeOpacity={0.8}
-              disabled={addingToCalendar}
-            >
-              {addingToCalendar ? (
-                <ActivityIndicator color={Colors.black} size="small" />
-              ) : (
-                <>
-                  <Ionicons name="calendar" size={18} color={Colors.black} />
-                  <Text style={styles.addToCalendarBtnText}>
-                    Add to {formatDateDisplay(calendarDate)}
-                  </Text>
-                </>
-              )}
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+        workoutName={workout.name}
+        initialDate={calendarDate}
+        title="Schedule workout"
+        confirmLabel="Schedule"
+        onSchedule={handleAddToCalendar}
+        onClose={() => setCalendarPickerOpen(false)}
+      />
+      <RecurringScopeSheet
+        visible={editScopeVisible}
+        title="Edit Recurring Workout"
+        message="How would you like to apply these changes?"
+        futureLabel="This and all future workouts"
+        onSelect={async (scope) => {
+          const updated = pendingSaveRef.current;
+          pendingSaveRef.current = null;
+          setEditScopeVisible(false);
+          if (!updated) return;
+          try {
+            await savePlanWorkout(updated, scope);
+          } catch (e) {
+            Alert.alert('Save Failed', e instanceof Error ? e.message : 'Could not update this workout.');
+          }
+        }}
+        onClose={() => {
+          pendingSaveRef.current = null;
+          setEditScopeVisible(false);
+        }}
+      />
     </>
   );
 }

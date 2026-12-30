@@ -35,24 +35,31 @@ import {
   quickStartLabel,
 } from './quickStartDefaults';
 import { getRunHistoryContext } from '../analytics/workoutContext';
+import { track } from '../analytics/track';
 import { loadSettings } from './workoutStorage';
 import type { PaceUnit } from '../pace/paceTypes';
 import { localeDefaultPaceUnit } from '../i18n/localeUnits';
 import { prepareWorkoutAudio } from '../audio/prepareVoice';
+import { loadConfigureDraft } from './configureDraft';
+import { configureSessionKey, restoreConfigureDraft } from './configureLifecycle';
 
 interface ConfigureSessionValue {
   workout: WorkoutDefinition | null;
   original: WorkoutDefinition | null;
+  comparisonBaseline: WorkoutDefinition | null;
+  sessionKey: string | null;
   meta: TempWorkoutMeta;
   setMeta: React.Dispatch<React.SetStateAction<TempWorkoutMeta>>;
   setOriginal: React.Dispatch<React.SetStateAction<WorkoutDefinition | null>>;
   latestRef: React.MutableRefObject<WorkoutDefinition | null>;
+  baselineRef: React.MutableRefObject<WorkoutDefinition | null>;
   newRunnerRef: React.MutableRefObject<boolean>;
   quickStart?: QuickStartType;
   heading: string;
   compactActions: boolean;
   paceUnit: PaceUnit;
   setWorkout: (workout: WorkoutDefinition) => void;
+  setComparisonBaseline: (workout: WorkoutDefinition | null) => void;
   updateBlock: (blockId: string, updater: (block: WorkoutBlock) => WorkoutBlock) => void;
   removeBlock: (blockId: string) => void;
   convertToRepeatGroup: (blockId: string) => string | null;
@@ -84,16 +91,46 @@ export function ConfigureSessionProvider({ children }: { children: React.ReactNo
   const [workout, setWorkoutState] = useState<WorkoutDefinition | null>(null);
   const [meta, setMeta] = useState<TempWorkoutMeta>({});
   const [original, setOriginal] = useState<WorkoutDefinition | null>(null);
+  const [comparisonBaseline, setComparisonBaselineState] = useState<WorkoutDefinition | null>(null);
   const [paceUnit, setPaceUnit] = useState<PaceUnit>(localeDefaultPaceUnit);
   const latestRef = useRef<WorkoutDefinition | null>(null);
+  const baselineRef = useRef<WorkoutDefinition | null>(null);
   const newRunnerRef = useRef(false);
   const preparedRef = useRef(false);
   const loadedKeyRef = useRef<string | null>(null);
+  const sessionKey = configureSessionKey({
+    quickStart,
+    templateId: meta.templateId,
+    workoutId: id,
+  });
 
   const setWorkout = useCallback((next: WorkoutDefinition) => {
     latestRef.current = next;
     setWorkoutState(next);
   }, []);
+
+  const setComparisonBaseline = useCallback((next: WorkoutDefinition | null) => {
+    baselineRef.current = next;
+    setComparisonBaselineState(next);
+  }, []);
+
+  const applyLoadedWorkout = useCallback(async (
+    loaded: WorkoutDefinition,
+    loadedMeta: TempWorkoutMeta,
+    loadedOriginal: WorkoutDefinition | null,
+  ) => {
+    const key = configureSessionKey({
+      quickStart: loadedMeta.quickStartType,
+      templateId: loadedMeta.templateId,
+      workoutId: loaded.id,
+    });
+    const draft = key ? await loadConfigureDraft(key) : undefined;
+    const restored = restoreConfigureDraft(loaded, draft);
+    setOriginal(loadedOriginal);
+    setMeta(loadedMeta);
+    setComparisonBaseline(restored.baseline);
+    setWorkout(restored.workout);
+  }, [setComparisonBaseline, setWorkout]);
 
   useEffect(() => {
     loadSettings().then((s) => setPaceUnit(s.paceUnit));
@@ -108,11 +145,23 @@ export function ConfigureSessionProvider({ children }: { children: React.ReactNo
     loadedKeyRef.current = loadKey;
 
     if (quickStart) {
-      Promise.all([loadQuickStartDefault(quickStart), getRunHistoryContext()]).then(([saved, history]) => {
-        setWorkout(saved ?? quickStartFactory(quickStart, { newRunner: history.is_first_run }));
+      Promise.all([loadQuickStartDefault(quickStart), getRunHistoryContext(), loadSettings()]).then(([saved, history, settings]) => {
+        setPaceUnit(settings.paceUnit);
+        const loaded = saved ?? quickStartFactory(quickStart, {
+          newRunner: history.is_first_run,
+          paceUnit: settings.paceUnit,
+        });
+        applyLoadedWorkout(loaded, { source: 'quick_start', quickStartType: quickStart }, null).catch(() => {
+          setOriginal(null);
+          setMeta({ source: 'quick_start', quickStartType: quickStart });
+          setComparisonBaseline(loaded);
+          setWorkout(loaded);
+        });
       });
-      setOriginal(null);
-      setMeta({ source: 'quick_start', quickStartType: quickStart });
+      track('workout_config_opened', {
+        source: 'quick_start',
+        quick_start_type: quickStart,
+      });
       return;
     }
 
@@ -122,20 +171,37 @@ export function ConfigureSessionProvider({ children }: { children: React.ReactNo
     if (cached) {
       const cachedMeta = getTempWorkoutMeta(id) ?? {};
       clearTempWorkout(id);
-      setWorkout(cached);
-      setOriginal(cached);
-      setMeta(cachedMeta);
+      applyLoadedWorkout(cached, cachedMeta, cached).catch(() => {
+        setWorkout(cached);
+        setOriginal(cached);
+        setComparisonBaseline(cached);
+        setMeta(cachedMeta);
+      });
+      track('workout_config_opened', {
+        source: cachedMeta.source ?? 'saved_template',
+        workout_id: cached.id,
+        template_id: cachedMeta.templateId,
+      });
     } else {
       loadWorkouts().then((all) => {
         const found = all.find((w) => w.id === id);
         if (found) {
-          setWorkout(found);
-          setOriginal(found);
-          setMeta({ source: 'saved_template', templateId: found.id, templateCreatedAt: found.createdAt });
+          const loadedMeta = { source: 'saved_template' as const, templateId: found.id, templateCreatedAt: found.createdAt };
+          applyLoadedWorkout(found, loadedMeta, found).catch(() => {
+            setWorkout(found);
+            setOriginal(found);
+            setComparisonBaseline(found);
+            setMeta(loadedMeta);
+          });
+          track('workout_config_opened', {
+            source: 'saved_template',
+            workout_id: found.id,
+            template_id: found.id,
+          });
         }
       });
     }
-  }, [id, quickStart, setWorkout]);
+  }, [id, quickStart, applyLoadedWorkout, setComparisonBaseline, setWorkout]);
 
   useEffect(() => {
     if (!workout || preparedRef.current) return;
@@ -203,16 +269,20 @@ export function ConfigureSessionProvider({ children }: { children: React.ReactNo
     () => ({
       workout,
       original,
+      comparisonBaseline,
+      sessionKey,
       meta,
       setMeta,
       setOriginal,
       latestRef,
+      baselineRef,
       newRunnerRef,
       quickStart,
       heading,
       compactActions,
       paceUnit,
       setWorkout,
+      setComparisonBaseline,
       updateBlock,
       removeBlock,
       convertToRepeatGroup,
@@ -221,12 +291,15 @@ export function ConfigureSessionProvider({ children }: { children: React.ReactNo
     [
       workout,
       original,
+      comparisonBaseline,
+      sessionKey,
       meta,
       quickStart,
       heading,
       compactActions,
       paceUnit,
       setWorkout,
+      setComparisonBaseline,
       updateBlock,
       removeBlock,
       convertToRepeatGroup,

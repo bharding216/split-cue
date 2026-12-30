@@ -181,6 +181,10 @@ export type PlanWorkout = {
   completed_workout_id: string | null;
   created_at: string;
   updated_at: string;
+  /** Present on generated recurring occurrences. Not stored on one-time plan_workouts. */
+  recurrence_id?: string;
+  original_date?: string;
+  is_recurring?: boolean;
 };
 
 // ── Push notifications ───────────────────────────────────────

@@ -14,6 +14,7 @@ import {
   Image,
   Switch,
 } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useStrava } from '../../../../src/strava/useStrava';
 import {
@@ -24,27 +25,18 @@ import { loadSettings, onSettingsSaved } from '../../../../src/workout/workoutSt
 import { Colors, Spacing, FontSize, BorderRadius } from '../../../../src/constants/theme';
 import { hapticTap } from '../../../../src/audio/haptics';
 import { useLargeText } from '../../../../src/hooks/useLargeText';
+import { track } from '../../../../src/analytics/track';
 import {
   useChatGpt,
-  CHATGPT_INTEGRATION_ENABLED,
+  CHATGPT_PLUGIN_URL,
   type ChatGptConnectionState,
 } from '../../../../src/chatgpt/useChatGpt';
-import { ChatGptSetupSheet } from '../../../../src/components/ChatGptSetupSheet';
-
-/** Benefits shown to users who haven't connected yet. */
-const CHATGPT_BENEFITS = [
-  { icon: 'analytics-outline' as const, text: 'Analyze your previous runs' },
-  { icon: 'trending-up-outline' as const, text: 'Review training trends' },
-  { icon: 'barbell-outline' as const, text: 'Create personalized workouts' },
-  { icon: 'calendar-outline' as const, text: 'Plan future training' },
-];
 
 export default function ConnectedAppsScreen() {
   const large = useLargeText();
   const strava = useStrava();
   const chatGpt = useChatGpt();
   const [autoUpload, setAutoUpload] = useState(false);
-  const [setupSheetVisible, setSetupSheetVisible] = useState(false);
 
   useEffect(() => {
     const refresh = () => {
@@ -68,6 +60,48 @@ export default function ConnectedAppsScreen() {
         },
       ],
     );
+  };
+
+  const showOpenChatGptError = (retry: () => void) => {
+    Alert.alert(
+      'Couldn\u2019t open ChatGPT',
+      'SplitCue couldn\u2019t open the ChatGPT plugin. Try again, or copy the plugin link and paste it in your browser.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Copy link',
+          onPress: async () => {
+            hapticTap();
+            await Clipboard.setStringAsync(CHATGPT_PLUGIN_URL);
+            Alert.alert('Link copied', 'Paste it in your browser to open the SplitCue plugin.');
+          },
+        },
+        {
+          text: 'Try again',
+          onPress: retry,
+        },
+      ],
+    );
+  };
+
+  const openChatGptPlugin = async () => {
+    const opened = await chatGpt.openChatGpt();
+    if (!opened) {
+      showOpenChatGptError(() => {
+        openChatGptPlugin();
+      });
+    }
+  };
+
+  const handleConnectChatGpt = () => {
+    hapticTap();
+    track('chatgpt_connect_tapped');
+    openChatGptPlugin();
+  };
+
+  const handleOpenChatGpt = () => {
+    hapticTap();
+    openChatGptPlugin();
   };
 
   return (
@@ -152,79 +186,54 @@ export default function ConnectedAppsScreen() {
       </View>
 
       {/* ChatGPT */}
-      {CHATGPT_INTEGRATION_ENABLED && (
-        <View style={styles.card}>
-          <View style={[styles.row, large && styles.rowLarge]}>
-            <View style={[styles.info, large && styles.infoStacked]}>
-              <View style={styles.brand}>
-                <Ionicons name="chatbubbles-outline" size={22} color="#10A37F" />
-                <Text style={styles.name}>ChatGPT</Text>
-              </View>
-              <ChatGptStatusText state={chatGpt.connectionState} connection={chatGpt.connection} />
+      <View style={styles.card}>
+        <View style={[styles.row, large && styles.rowLarge]}>
+          <View style={[styles.info, large && styles.infoStacked]}>
+            <View style={styles.brand}>
+              <Ionicons name="chatbubbles-outline" size={22} color="#10A37F" />
+              <Text style={styles.name}>ChatGPT</Text>
             </View>
-            {chatGpt.connectionState === 'connected' && (
-              <TouchableOpacity
-                style={styles.disconnectBtn}
-                onPress={handleDisconnectChatGpt}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel="Disconnect ChatGPT"
-              >
-                <Text style={styles.disconnectText}>Disconnect</Text>
-              </TouchableOpacity>
-            )}
+            <ChatGptStatusText state={chatGpt.connectionState} connection={chatGpt.connection} />
           </View>
-
-          {chatGpt.loading ? (
-            <ActivityIndicator color="#10A37F" style={styles.chatGptLoading} />
-          ) : chatGpt.connectionState === 'connected' ? (
-            /* Connected — show Open ChatGPT action */
+          {chatGpt.connectionState === 'connected' && (
             <TouchableOpacity
-              style={styles.chatGptOpenBtn}
-              onPress={() => {
-                hapticTap();
-                chatGpt.openChatGpt();
-              }}
-              activeOpacity={0.8}
+              style={styles.disconnectBtn}
+              onPress={handleDisconnectChatGpt}
+              activeOpacity={0.7}
               accessibilityRole="button"
-              accessibilityLabel="Open ChatGPT"
+              accessibilityLabel="Disconnect ChatGPT"
             >
-              <Ionicons name="open-outline" size={16} color="#10A37F" />
-              <Text style={styles.chatGptOpenText}>Open ChatGPT</Text>
+              <Text style={styles.disconnectText}>Disconnect</Text>
             </TouchableOpacity>
-          ) : (
-            /* Not connected — show benefits and connect */
-            <View>
-              <View style={styles.benefits}>
-                {CHATGPT_BENEFITS.map((b) => (
-                  <View key={b.text} style={styles.benefitRow}>
-                    <Ionicons name={b.icon} size={16} color="#10A37F" />
-                    <Text style={styles.benefitText}>{b.text}</Text>
-                  </View>
-                ))}
-              </View>
-              <TouchableOpacity
-                style={styles.chatGptConnectBtn}
-                onPress={() => {
-                  hapticTap();
-                  setSetupSheetVisible(true);
-                }}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel="Connect to ChatGPT"
-              >
-                <Text style={styles.chatGptConnectText}>Connect to ChatGPT</Text>
-                <Ionicons name="arrow-forward" size={16} color={Colors.white} />
-              </TouchableOpacity>
-            </View>
           )}
         </View>
-      )}
 
-      <ChatGptSetupSheet
-        visible={setupSheetVisible}
-        onClose={() => setSetupSheetVisible(false)}
-      />
+        {chatGpt.loading ? (
+          <ActivityIndicator color="#10A37F" style={styles.chatGptLoading} />
+        ) : chatGpt.connectionState === 'connected' ? (
+          <TouchableOpacity
+            style={styles.chatGptOpenBtn}
+            onPress={handleOpenChatGpt}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel="Open ChatGPT"
+          >
+            <Ionicons name="open-outline" size={16} color="#10A37F" />
+            <Text style={styles.chatGptOpenText}>Open ChatGPT</Text>
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity
+            style={styles.chatGptConnectBtn}
+            onPress={handleConnectChatGpt}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel="Connect to ChatGPT"
+          >
+            <Text style={styles.chatGptConnectText}>Connect to ChatGPT</Text>
+            <Ionicons name="arrow-forward" size={16} color={Colors.white} />
+          </TouchableOpacity>
+        )}
+      </View>
     </ScrollView>
   );
 }
@@ -255,7 +264,7 @@ function ChatGptStatusText({
     default:
       return (
         <Text style={styles.status}>
-          Let ChatGPT work with your training data
+          Analyze your runs, explore training trends, and create personalized workouts with ChatGPT.
         </Text>
       );
   }
@@ -302,6 +311,7 @@ const styles = StyleSheet.create({
     color: Colors.textMuted,
     marginTop: 2,
     marginLeft: 22 + Spacing.sm,
+    lineHeight: 16,
   },
   scopes: {
     fontSize: FontSize.xs,
@@ -363,26 +373,6 @@ const styles = StyleSheet.create({
     height: 44,
   },
 
-  // Benefits list (disconnected state)
-  benefits: {
-    marginTop: Spacing.md,
-    paddingTop: Spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: Colors.surfaceLight,
-    gap: Spacing.xs + 2,
-  },
-  benefitRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-  },
-  benefitText: {
-    flex: 1,
-    fontSize: FontSize.sm,
-    color: Colors.textSecondary,
-    lineHeight: 20,
-  },
-
   // Connect button
   chatGptConnectBtn: {
     flexDirection: 'row',
@@ -421,5 +411,4 @@ const styles = StyleSheet.create({
     fontSize: FontSize.sm,
     fontWeight: '600',
   },
-
 });

@@ -1,36 +1,26 @@
 /**
- * React hook for ChatGPT MCP connection management.
+ * React hook for ChatGPT plugin connection management.
  *
  * Queries the mcp_connections table (via RLS) to check whether the user
  * has an active ChatGPT connection, and provides disconnect functionality.
  *
  * Automatically refreshes when the screen gains focus or the app returns
- * to the foreground.
+ * to the foreground. Opening the plugin URL never marks the account as
+ * connected — status updates only after a verified refresh.
  */
 
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { AppState, Linking, Platform } from 'react-native';
+import { AppState, Linking } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../analytics/supabaseClient';
-import { isInternalBuild } from '../diagnostics/internalFlags';
+import { track } from '../analytics/track';
+import {
+  CHATGPT_PLUGIN_URL,
+  isNewlyVerifiedConnection,
+} from './chatgptPlugin';
 
-const MCP_SERVER_URL = 'https://mcp.splitcue.app';
-
-/**
- * Feature flag — controls whether the ChatGPT integration is visible.
- *
- * Production builds hide this until the official plugin listing is live.
- * Internal builds always see it for testing.
- */
-export const CHATGPT_INTEGRATION_ENABLED = isInternalBuild;
-
-/**
- * URL for connecting to SplitCue from within ChatGPT. Update this once
- * a verified public listing or direct-connect URL is available.
- * For now, falls back to the web setup guide.
- */
-export const CHATGPT_CONNECT_URL = 'https://chatgpt.com';
+export { CHATGPT_PLUGIN_URL };
 
 export type ChatGptConnectionState =
   | 'disconnected'
@@ -59,8 +49,11 @@ export interface UseChatGptReturn {
   disconnecting: boolean;
   /** Revoke the active ChatGPT connection. */
   disconnect: () => Promise<void>;
-  /** Open ChatGPT (connected users) or the setup guide (new users). */
-  openChatGpt: () => void;
+  /**
+   * Open the official SplitCue plugin in ChatGPT or the browser.
+   * Resolves true if the OS opened the URL.
+   */
+  openChatGpt: () => Promise<boolean>;
   /** Re-check connection status. */
   refresh: () => Promise<void>;
 }
@@ -71,6 +64,8 @@ export function useChatGpt(): UseChatGptReturn {
   const [loading, setLoading] = useState(true);
   const [disconnecting, setDisconnecting] = useState(false);
   const mountedRef = useRef(true);
+  /** Last successful verification result; null until the first successful check. */
+  const verifiedRef = useRef<boolean | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -98,18 +93,26 @@ export function useChatGpt(): UseChatGptReturn {
       if (error) {
         console.warn('Failed to fetch ChatGPT connection:', error.message);
         setConnection(null);
-      } else if (data && data.length > 0) {
-        const row = data[0];
-        setConnection({
-          id: row.id,
-          clientId: row.client_id,
-          scopes: row.scopes,
-          createdAt: row.created_at,
-          lastUsedAt: row.last_used_at,
-          expiresAt: row.expires_at,
-        });
       } else {
-        setConnection(null);
+        const nowConnected = Boolean(data && data.length > 0);
+        if (isNewlyVerifiedConnection(verifiedRef.current, nowConnected)) {
+          track('chatgpt_connected');
+        }
+        verifiedRef.current = nowConnected;
+
+        if (nowConnected && data) {
+          const row = data[0];
+          setConnection({
+            id: row.id,
+            clientId: row.client_id,
+            scopes: row.scopes,
+            createdAt: row.created_at,
+            lastUsedAt: row.last_used_at,
+            expiresAt: row.expires_at,
+          });
+        } else {
+          setConnection(null);
+        }
       }
     } catch (err) {
       console.warn('ChatGPT connection check failed:', err);
@@ -152,7 +155,9 @@ export function useChatGpt(): UseChatGptReturn {
       if (error) {
         console.warn('Failed to revoke ChatGPT connection:', error.message);
       } else {
+        verifiedRef.current = false;
         setConnection(null);
+        track('chatgpt_disconnected');
       }
     } catch (err) {
       console.warn('ChatGPT disconnect failed:', err);
@@ -161,11 +166,13 @@ export function useChatGpt(): UseChatGptReturn {
     }
   }, [connection]);
 
-  const openChatGpt = useCallback(() => {
-    Linking.openURL(CHATGPT_CONNECT_URL).catch(() => {
-      // ChatGPT app not installed or URL not supported — the OS shows
-      // its own "can't open" prompt, so we don't need to alert again.
-    });
+  const openChatGpt = useCallback(async (): Promise<boolean> => {
+    try {
+      await Linking.openURL(CHATGPT_PLUGIN_URL);
+      return true;
+    } catch {
+      return false;
+    }
   }, []);
 
   // Derive connection state.

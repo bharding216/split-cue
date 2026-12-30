@@ -10,12 +10,12 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import type { PlanWorkout } from '../types/database';
 import {
   type CompletedWorkout,
-  type WorkoutDefinition,
   formatTime,
   totalWorkoutSeconds,
   workRepCount,
 } from '../workout/workoutTypes';
 import { formatRelativeDate } from './RecentRunsSheet';
+import { scheduledWorkoutDetail } from '../workout/scheduledWorkoutDisplay';
 import { Colors, Spacing, FontSize, BorderRadius } from '../constants/theme';
 import { useLargeText } from '../hooks/useLargeText';
 
@@ -39,8 +39,6 @@ export function NextRunCard({ lastRun, upcoming, onRepeat, onOpenUpcoming }: Nex
   const config = lastRun.configuration!;
   const secs = totalWorkoutSeconds(config);
   const reps = workRepCount(config);
-  const upcomingData = upcoming?.workout_data as WorkoutDefinition | null | undefined;
-  const upcomingSecs = upcomingData ? totalWorkoutSeconds(upcomingData) : 0;
 
   return (
     <View style={styles.card}>
@@ -87,8 +85,7 @@ export function NextRunCard({ lastRun, upcoming, onRepeat, onOpenUpcoming }: Nex
           <View style={styles.upcomingText}>
             <Text style={styles.upcomingLabel}>On your calendar · {dayName(upcoming.date)}</Text>
             <Text style={styles.upcomingName} numberOfLines={large ? 3 : 1}>
-              {upcoming.day_label || upcomingData?.name || 'Workout'}
-              {upcomingSecs > 0 ? ` · ${Math.round(upcomingSecs / 60)} min` : ''}
+              {scheduledWorkoutDetail(upcoming)}
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />

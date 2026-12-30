@@ -1,24 +1,30 @@
 /**
- * Calendar route — redirects to the Workouts hub with the calendar panel active.
- *
- * Deep links and existing navigation to this route will land on the
- * combined Library / Calendar screen with the Calendar view shown.
+ * Legacy calendar route — redirects to Activity with the Calendar tab open.
  */
 
 import { useEffect } from 'react';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { activityCalendarHref } from '../../../src/navigation/activityRoutes';
 
 export default function CalendarRedirect() {
   const router = useRouter();
-  const params = useLocalSearchParams();
+  const params = useLocalSearchParams<{
+    date?: string;
+    highlight?: string;
+    from?: string;
+    kind?: string;
+  }>();
 
   useEffect(() => {
-    // Forward any deep link params (date, highlight, from, kind) to the index route.
-    router.replace({
-      pathname: '/(tabs)/training' as any,
-      params: { ...params, view: 'calendar' },
-    });
-  }, []);
+    router.replace(
+      activityCalendarHref({
+        date: params.date,
+        highlight: params.highlight,
+        from: params.from,
+        kind: params.kind,
+      }) as any,
+    );
+  }, [params.date, params.highlight, params.from, params.kind, router]);
 
   return null;
 }

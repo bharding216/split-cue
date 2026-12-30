@@ -87,8 +87,14 @@ async function ensurePermission(): Promise<boolean> {
 }
 
 function reminderUrl(planWorkoutId: string, date: string, kind: ReminderKind): string {
-  const params = new URLSearchParams({ date, highlight: planWorkoutId, from: 'reminder', kind });
-  return `/training?${params.toString()}`;
+  const params = new URLSearchParams({
+    view: 'calendar',
+    date,
+    highlight: planWorkoutId,
+    from: 'reminder',
+    kind,
+  });
+  return `/activity?${params.toString()}`;
 }
 
 async function scheduleAt(

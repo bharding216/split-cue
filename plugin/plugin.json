@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "splitcue",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Access your SplitCue running data in ChatGPT. View completed workouts, analyze pace and training trends, compare runs, and create new structured workouts that sync to the SplitCue app.",
   "author": {
     "name": "Surmount Web Services LLC",
@@ -41,8 +41,8 @@
         "privacyPolicyURL": "https://www.brandonharding.dev/pacecue/privacy",
         "termsOfServiceURL": "https://www.brandonharding.dev/pacecue/terms",
         "defaultPrompt": [
-          "Show my recent runs",
-          "Summarize my training this month",
+          "Analyze my runs from this past week",
+          "What workout should I do today based on my previous runs",
           "Build me a 30-minute tempo workout"
         ],
         "brandColor": "#17251F",
@@ -104,7 +104,7 @@
       },
       "publication": {
         "countries": [],
-        "release_notes": "Initial release. Connect your SplitCue account to browse workouts, analyze training trends, and create new structured workouts from ChatGPT."
+        "release_notes": "Updated starter prompts so Try in chat can open with a ready-to-send request, such as analyzing this week's runs."
       }
     }
   }
