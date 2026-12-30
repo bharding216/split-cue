@@ -9,28 +9,15 @@
  */
 
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { AppState, Linking, Platform } from 'react-native';
+import { AppState, Linking } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../analytics/supabaseClient';
-import { isInternalBuild } from '../diagnostics/internalFlags';
 
 const MCP_SERVER_URL = 'https://mcp.splitcue.app';
 
-/**
- * Feature flag — controls whether the ChatGPT integration is visible.
- *
- * Production builds hide this until the official plugin listing is live.
- * Internal builds always see it for testing.
- */
-export const CHATGPT_INTEGRATION_ENABLED = isInternalBuild;
-
-/**
- * URL for connecting to SplitCue from within ChatGPT. Update this once
- * a verified public listing or direct-connect URL is available.
- * For now, falls back to the web setup guide.
- */
-export const CHATGPT_CONNECT_URL = 'https://chatgpt.com';
+export const CHATGPT_INTEGRATION_ENABLED = true;
+export const CHATGPT_CONNECT_URL = 'https://chatgpt.com/plugins/plugin_asdk_app_6b255264a8cc819181372263e050b2a9';
 
 export type ChatGptConnectionState =
   | 'disconnected'
@@ -59,7 +46,7 @@ export interface UseChatGptReturn {
   disconnecting: boolean;
   /** Revoke the active ChatGPT connection. */
   disconnect: () => Promise<void>;
-  /** Open ChatGPT (connected users) or the setup guide (new users). */
+  /** Open ChatGPT for connected users. */
   openChatGpt: () => void;
   /** Re-check connection status. */
   refresh: () => Promise<void>;
@@ -162,7 +149,7 @@ export function useChatGpt(): UseChatGptReturn {
   }, [connection]);
 
   const openChatGpt = useCallback(() => {
-    Linking.openURL(CHATGPT_CONNECT_URL).catch(() => {
+    Linking.openURL('https://chatgpt.com').catch(() => {
       // ChatGPT app not installed or URL not supported — the OS shows
       // its own "can't open" prompt, so we don't need to alert again.
     });
