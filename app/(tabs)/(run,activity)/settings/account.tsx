@@ -15,11 +15,11 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useAuth } from '../../../src/contexts/AuthContext';
-import { useSubscription } from '../../../src/contexts/SubscriptionContext';
-import { getSyncStatus, onSyncStatusChange, SyncStatus } from '../../../src/sync/cloudSync';
-import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../../src/constants/theme';
-import { hapticTap } from '../../../src/audio/haptics';
+import { useAuth } from '../../../../src/contexts/AuthContext';
+import { useSubscription } from '../../../../src/contexts/SubscriptionContext';
+import { getSyncStatus, onSyncStatusChange, SyncStatus } from '../../../../src/sync/cloudSync';
+import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../../../src/constants/theme';
+import { hapticTap } from '../../../../src/audio/haptics';
 
 export default function AccountScreen() {
   const router = useRouter();

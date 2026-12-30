@@ -14,23 +14,24 @@ import {
   ScrollView,
   Switch,
 } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useRouter, useSegments } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   AppSettings,
   DEFAULT_SETTINGS,
   type DistanceAlgorithm,
-} from '../../../src/workout/workoutTypes';
-import type { PaceWindowSize } from '../../../src/pace/paceTypes';
-import { loadSettings, saveSettings } from '../../../src/workout/workoutStorage';
+} from '../../../../src/workout/workoutTypes';
+import type { PaceWindowSize } from '../../../../src/pace/paceTypes';
+import { loadSettings, saveSettings } from '../../../../src/workout/workoutStorage';
 import {
   Colors,
   Spacing,
   FontSize,
   BorderRadius,
-} from '../../../src/constants/theme';
-import { hapticTap } from '../../../src/audio/haptics';
-import { isInternalBuild } from '../../../src/diagnostics/internalFlags';
+} from '../../../../src/constants/theme';
+import { hapticTap } from '../../../../src/audio/haptics';
+import { isInternalBuild } from '../../../../src/diagnostics/internalFlags';
+import { settingsHref } from '../../../../src/navigation/settingsRoutes';
 
 const ALGORITHM_OPTIONS: { value: DistanceAlgorithm; label: string; desc: string }[] = [
   { value: 'speed', label: 'Speed integration', desc: 'Production default — Doppler speed × time' },
@@ -46,6 +47,7 @@ const WINDOW_OPTIONS: { value: PaceWindowSize; label: string; desc: string }[] =
 
 export default function PaceSettingsScreen() {
   const router = useRouter();
+  const segments = useSegments();
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [smoothingOpen, setSmoothingOpen] = useState(false);
 
@@ -164,7 +166,7 @@ export default function PaceSettingsScreen() {
         style={styles.linkRow}
         onPress={() => {
           hapticTap();
-          router.push('/settings/audio' as any);
+          router.push(settingsHref(segments, '/settings/audio') as any);
         }}
         activeOpacity={0.7}
         accessibilityRole="link"

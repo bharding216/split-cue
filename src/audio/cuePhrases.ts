@@ -509,7 +509,10 @@ export function paceCue(
 // ── Clip lists for pre-generation ────────────────────────────────────
 
 /** Common custom labels that should be pre-generated alongside default labels. */
-const EXTRA_SHARED_LABELS = ['Walk', 'Jog', 'Easy Jog'];
+const EXTRA_SHARED_LABELS = [
+  'Walk', 'Jog', 'Easy Jog',
+  'Easy Run', 'Easy', 'Hard', 'Tempo', 'Stride', 'Sprint', 'Race Pace',
+];
 
 /** Pieces any workout can use, independent of its labels and names. */
 function sharedCuePieces(unit: PaceUnit): Piece[] {

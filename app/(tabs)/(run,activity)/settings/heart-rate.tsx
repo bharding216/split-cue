@@ -19,46 +19,47 @@ import {
   Switch,
   Alert,
 } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useRouter, useSegments } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Colors, Spacing, FontSize, BorderRadius } from '../../../src/constants/theme';
-import { hapticTap } from '../../../src/audio/haptics';
-import { track } from '../../../src/analytics/track';
-import { AppSettings, DEFAULT_SETTINGS } from '../../../src/workout/workoutTypes';
-import { loadSettings, saveSettings } from '../../../src/workout/workoutStorage';
+import { Colors, Spacing, FontSize, BorderRadius } from '../../../../src/constants/theme';
+import { hapticTap } from '../../../../src/audio/haptics';
+import { track } from '../../../../src/analytics/track';
+import { AppSettings, DEFAULT_SETTINGS } from '../../../../src/workout/workoutTypes';
+import { loadSettings, saveSettings } from '../../../../src/workout/workoutStorage';
 import {
   requestBluetoothAccess,
   retryHeartRateConnection,
   scanForHeartRateMonitors,
   setPairedHrDevice,
   type BluetoothStatus,
-} from '../../../src/heartRate/hrMonitor';
+} from '../../../../src/heartRate/hrMonitor';
 import {
   NOT_FOUND_TIPS,
   NOT_FOUND_TIPS_BY_KIND,
   NO_READINGS_TIP,
   type DeviceGuide,
-} from '../../../src/heartRate/deviceGuides';
-import { openHeartRateHelp } from '../../../src/heartRate/openHeartRateHelp';
-import type { DiscoveredHrDevice } from '../../../src/heartRate/hrTypes';
-import { useHeartRateMonitor } from '../../../src/hooks/useHeartRateMonitor';
-import { hrConnectionLabel } from '../../../src/components/HeartRateBadge';
-import { trackHr } from '../../../src/analytics/hrEvents';
-import { useAuth } from '../../../src/contexts/AuthContext';
+} from '../../../../src/heartRate/deviceGuides';
+import { openHeartRateHelp } from '../../../../src/heartRate/openHeartRateHelp';
+import type { DiscoveredHrDevice } from '../../../../src/heartRate/hrTypes';
+import { useHeartRateMonitor } from '../../../../src/hooks/useHeartRateMonitor';
+import { hrConnectionLabel } from '../../../../src/components/HeartRateBadge';
+import { trackHr } from '../../../../src/analytics/hrEvents';
+import { useAuth } from '../../../../src/contexts/AuthContext';
 import {
   PRIVACY_POLICY_URL,
   revokeHrCloudConsent,
   setHrCloudConsent,
   useHrCloudConsent,
-} from '../../../src/heartRate/hrConsent';
-import { syncAll } from '../../../src/sync/cloudSync';
+} from '../../../../src/heartRate/hrConsent';
+import { syncAll } from '../../../../src/sync/cloudSync';
+import { settingsHref } from '../../../../src/navigation/settingsRoutes';
 import {
   ZONE_META,
   zoneColor,
   loadZoneConfig,
   type HeartRateZoneConfig,
   DEFAULT_ZONE_CONFIG,
-} from '../../../src/heartRate/hrZones';
+} from '../../../../src/heartRate/hrZones';
 
 const SCAN_DURATION_MS = 15_000;
 
@@ -70,6 +71,7 @@ const ACCESS_MESSAGES: Record<Exclude<BluetoothStatus, 'ready'>, string> = {
 
 export default function HeartRateSettingsScreen() {
   const router = useRouter();
+  const segments = useSegments();
   const { device, connection, bpm, noReadings } = useHeartRateMonitor();
   const { user } = useAuth();
   const consent = useHrCloudConsent();
@@ -388,7 +390,7 @@ export default function HeartRateSettingsScreen() {
       {/* Heart rate zones card with colored bar preview */}
       <TouchableOpacity
         style={styles.zonesCard}
-        onPress={() => { hapticTap(); router.push('/settings/heart-rate-zones' as any); }}
+        onPress={() => { hapticTap(); router.push(settingsHref(segments, '/settings/heart-rate-zones') as any); }}
         activeOpacity={0.7}
         accessibilityRole="button"
       >
@@ -422,7 +424,7 @@ export default function HeartRateSettingsScreen() {
       {/* Heart rate announcements — navigate to audio settings */}
       <TouchableOpacity
         style={styles.navRow}
-        onPress={() => { hapticTap(); router.push('/settings/audio' as any); }}
+        onPress={() => { hapticTap(); router.push(settingsHref(segments, '/settings/audio') as any); }}
         activeOpacity={0.7}
         accessibilityRole="link"
       >

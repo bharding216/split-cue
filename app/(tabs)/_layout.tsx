@@ -28,13 +28,11 @@ export default function TabLayout() {
           fontSize: 12,
           fontWeight: '600',
         },
-        headerStyle: { backgroundColor: Colors.background },
-        headerTintColor: Colors.textPrimary,
-        headerTitleStyle: { fontWeight: '800', fontSize: 20 },
+        headerShown: false,
       }}
     >
       <Tabs.Screen
-        name="index"
+        name="(run)"
         options={{
           title: 'Run',
           tabBarIcon: ({ color }) => (
@@ -61,26 +59,12 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="activity"
+        name="(activity)"
         options={{
           title: 'Activity',
           tabBarIcon: ({ color, focused }) => (
             <Ionicons
               name={focused ? 'bar-chart' : 'bar-chart-outline'}
-              size={22}
-              color={color}
-            />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="settings"
-        options={{
-          title: 'Settings',
-          headerShown: false,
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons
-              name={focused ? 'settings' : 'settings-outline'}
               size={22}
               color={color}
             />

@@ -21,6 +21,7 @@ export type WorkoutSource =
   | 'recent_edit'
   | 'history_repeat'
   | 'saved_template'
+  | 'favorites'
   | 'calendar'
   | 'ai_plan'
   | 'reminder'
@@ -37,6 +38,15 @@ export interface TempWorkoutMeta {
   planWorkoutId?: string;
   /** Which Quick Start tile produced this draft. */
   quickStartType?: QuickStartType;
+
+  // ── Engagement tracking fields ─────────────────────────────
+
+  /** Epoch ms when the library template was created (for saved-workout lag). */
+  templateCreatedAt?: number;
+  /** Epoch ms when the original history run was completed (for repeat gap). */
+  originalRunCompletedAt?: number;
+  /** Scheduled date string (YYYY-MM-DD) for calendar workouts. */
+  plannedDate?: string;
 }
 
 interface CacheEntry {

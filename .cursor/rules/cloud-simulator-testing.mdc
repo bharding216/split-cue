@@ -1,14 +1,17 @@
 ---
-description: EAS cloud simulator workflow for visual UI verification
+description: When and how to use EAS cloud simulator verification
 alwaysApply: true
 ---
 
 # Cloud simulator testing
 
-For changes affecting user-facing functionality:
+Do not start an Expo cloud simulator unless the current request asks for it. Tasks like implementing a change, fixing a bug, or answering a question do not include simulator testing by default.
 
-- Use Expo cloud simulators to verify changes when practical.
-- Reproduce reported bugs before implementing fixes.
+Start a simulator only when the user explicitly asks to test, verify, or reproduce on a simulator or device, or when they approve a simulator run you offered. If visual verification would help and they did not ask, mention that and wait.
+
+When a simulator run is requested or approved:
+
+- Reproduce reported bugs before implementing fixes when practical.
 - Test the affected workflow after implementation.
 - Inspect screenshots and runtime logs for issues.
 - Fix discovered regressions and retest.

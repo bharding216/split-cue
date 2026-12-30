@@ -1,13 +1,14 @@
 /**
  * LibraryWorkoutCard — compact card for the workout library.
  *
- * Shows name, subtitle, proportional segment bars, favorite star,
+ * Shows name, subtitle, proportional segment bars, pin toggle,
  * and a three-dot menu trigger.
  */
 
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import {
   WorkoutDefinition,
   flattenWorkout,
@@ -25,7 +26,7 @@ import { useUnits } from '../hooks/useUnits';
 interface LibraryWorkoutCardProps {
   workout: WorkoutDefinition;
   onPress: () => void;
-  onToggleFavorite: () => void;
+  onTogglePin: () => void;
   onMenu: () => void;
 }
 
@@ -138,7 +139,7 @@ function SegmentBars({ workout }: { workout: WorkoutDefinition }) {
 export function LibraryWorkoutCard({
   workout,
   onPress,
-  onToggleFavorite,
+  onTogglePin,
   onMenu,
 }: LibraryWorkoutCardProps) {
   const unit = useUnits();
@@ -163,17 +164,17 @@ export function LibraryWorkoutCard({
         </View>
         <View style={styles.actions}>
           <TouchableOpacity
-            onPress={onToggleFavorite}
+            onPress={onTogglePin}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             accessibilityRole="button"
             accessibilityLabel={
-              workout.isFavorite ? `Remove ${workout.name} from favorites` : `Add ${workout.name} to favorites`
+              workout.isFavorite ? `Unpin ${workout.name}` : `Pin ${workout.name}`
             }
           >
-            <Ionicons
-              name={workout.isFavorite ? 'star' : 'star-outline'}
+            <MaterialCommunityIcons
+              name={workout.isFavorite ? 'pin' : 'pin-outline'}
               size={20}
-              color={workout.isFavorite ? Colors.warning : Colors.textMuted}
+              color={workout.isFavorite ? Colors.primary : Colors.textMuted}
             />
           </TouchableOpacity>
           <TouchableOpacity

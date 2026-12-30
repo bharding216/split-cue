@@ -229,6 +229,40 @@ export interface EngineState {
   startedAt: number;
 }
 
+// ── Mid-workout audio mute ────────────────────────────────────────────
+
+/** How long audio alerts are muted for. */
+export type MuteDuration =
+  | { type: 'minutes'; minutes: number }
+  | { type: 'next_segment' }
+  | { type: 'remainder' };
+
+/** Runtime audio mute override applied during a workout. */
+export interface AudioMuteOverride {
+  /** Whether all audio is currently muted. */
+  allMuted: boolean;
+  /** When the mute expires (epoch ms). Null for segment/remainder mutes. */
+  expiresAt: number | null;
+  /** The mute type for auto-clearing logic. */
+  muteDuration: MuteDuration | null;
+  /** Independent per-category mutes (e.g. HR alerts muted while keeping segment announcements). */
+  categoryMutes: {
+    heartRateAlerts?: boolean;
+    paceAlerts?: boolean;
+    segmentAnnouncements?: boolean;
+    countdowns?: boolean;
+    timeUpdates?: boolean;
+    distanceUpdates?: boolean;
+  };
+}
+
+export const DEFAULT_AUDIO_MUTE: AudioMuteOverride = {
+  allMuted: false,
+  expiresAt: null,
+  muteDuration: null,
+  categoryMutes: {},
+};
+
 // ── GPS & history ────────────────────────────────────────────────────
 
 export interface RoutePoint {

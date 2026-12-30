@@ -16,6 +16,7 @@ import {
 import { ScrollView } from 'react-native-gesture-handler';
 import { useRouter, useFocusEffect } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import {
   WorkoutDefinition,
   CompletedWorkout,
@@ -23,20 +24,20 @@ import {
   totalWorkoutSeconds,
   formatTime,
   type QuickStartType,
-} from '../../src/workout/workoutTypes';
-import { loadHistory } from '../../src/workout/workoutStorage';
-import { setTempWorkout } from '../../src/workout/tempWorkoutCache';
-import { quickStartFactory, indoorBikeWorkout, loadIndoorBikeConfig } from '../../src/workout/quickStartDefaults';
-import { hapticTap } from '../../src/audio/haptics';
-import { useAuth } from '../../src/contexts/AuthContext';
-import { useTrainingPlan } from '../../src/contexts/TrainingPlanContext';
-import { LapsedSurveySheet } from '../../src/components/LapsedSurveySheet';
-import { formatRelativeDate } from '../../src/components/RecentRunsSheet';
-import { onSyncStatusChange } from '../../src/sync/cloudSync';
-import { track } from '../../src/analytics/track';
-import { requestCalendarDate } from '../../src/navigation/calendarFocus';
-import type { PlanWorkout } from '../../src/types/database';
-import { Colors, Spacing, FontSize, BorderRadius } from '../../src/constants/theme';
+} from '../../../src/workout/workoutTypes';
+import { loadHistory, loadWorkouts, togglePin } from '../../../src/workout/workoutStorage';
+import { setTempWorkout } from '../../../src/workout/tempWorkoutCache';
+import { quickStartFactory } from '../../../src/workout/quickStartDefaults';
+import { hapticTap } from '../../../src/audio/haptics';
+import { useAuth } from '../../../src/contexts/AuthContext';
+import { useTrainingPlan } from '../../../src/contexts/TrainingPlanContext';
+import { LapsedSurveySheet } from '../../../src/components/LapsedSurveySheet';
+import { formatRelativeDate } from '../../../src/components/RecentRunsSheet';
+import { onSyncStatusChange } from '../../../src/sync/cloudSync';
+import { track } from '../../../src/analytics/track';
+import { requestCalendarDate } from '../../../src/navigation/calendarFocus';
+import type { PlanWorkout } from '../../../src/types/database';
+import { Colors, Spacing, FontSize, BorderRadius } from '../../../src/constants/theme';
 
 /* ── Constants ─────────────────────────────────────────────────────── */
 
@@ -59,7 +60,7 @@ const WORKOUT_TEMPLATES: {
 /* ── Helpers ────────────────────────────────────────────────────────── */
 
 function structureKey(w: WorkoutDefinition): string {
-  const stripBlock = (b: import('../../src/workout/workoutTypes').WorkoutBlock): any => {
+  const stripBlock = (b: import('../../../src/workout/workoutTypes').WorkoutBlock): any => {
     if (b.blockType === 'segment') {
       return { t: b.segmentType, tgt: b.target, i: b.intensity };
     }
@@ -138,11 +139,13 @@ export default function HomeScreen() {
   const { user } = useAuth();
   const { dayEntries, planWorkouts } = useTrainingPlan();
   const [recentRuns, setRecentRuns] = useState<CompletedWorkout[]>([]);
+  const [pinnedWorkouts, setPinnedWorkouts] = useState<WorkoutDefinition[]>([]);
   const [loading, setLoading] = useState(true);
 
   const reload = useCallback(async () => {
-    const history = await loadHistory();
+    const [history, workouts] = await Promise.all([loadHistory(), loadWorkouts()]);
     setRecentRuns(getRecentWorkouts(history, RECENT_SHEET_LIMIT));
+    setPinnedWorkouts(workouts.filter((w) => w.isFavorite));
     setLoading(false);
   }, []);
 
@@ -187,12 +190,6 @@ export default function HomeScreen() {
     router.push(`/workout/run/${draft.id}?autoStart=1` as any);
   };
 
-  const openIndoorBike = () => {
-    hapticTap();
-    track('home_indoor_bike_tapped');
-    router.push('/workout/indoor-bike' as any);
-  };
-
   const openQuickStart = (type: QuickStartType) => {
     hapticTap();
     track('home_template_tapped', { type });
@@ -207,15 +204,54 @@ export default function HomeScreen() {
 
   const openRecentRun = (run: CompletedWorkout) => {
     const draft = { ...run.configuration!, id: generateId(), updatedAt: Date.now() };
-    setTempWorkout(draft, { source: 'recent_edit', templateId: run.templateId });
+    setTempWorkout(draft, {
+      source: 'recent_edit',
+      templateId: run.templateId,
+      originalRunCompletedAt: run.completedAt,
+    });
     router.push({ pathname: '/workout/configure' as any, params: { id: draft.id } });
   };
 
   const repeatRecentRun = (run: CompletedWorkout) => {
     hapticTap();
     const draft = { ...run.configuration!, id: generateId(), updatedAt: Date.now() };
-    setTempWorkout(draft, { source: 'recent_repeat', templateId: run.templateId });
+    setTempWorkout(draft, {
+      source: 'recent_repeat',
+      templateId: run.templateId,
+      originalRunCompletedAt: run.completedAt,
+    });
     router.push(`/workout/run/${draft.id}?autoStart=1` as any);
+  };
+
+  const openPinnedWorkout = (workout: WorkoutDefinition) => {
+    hapticTap();
+    track('home_favorite_tapped', { workout_id: workout.id });
+    const draft = { ...workout, id: generateId(), updatedAt: Date.now() };
+    setTempWorkout(draft, {
+      source: 'favorites',
+      templateId: workout.id,
+      templateCreatedAt: workout.createdAt,
+    });
+    router.push({ pathname: '/workout/configure' as any, params: { id: draft.id } });
+  };
+
+  const runPinnedWorkout = (workout: WorkoutDefinition) => {
+    hapticTap();
+    track('home_favorite_run', { workout_id: workout.id });
+    const draft = { ...workout, id: generateId(), updatedAt: Date.now() };
+    setTempWorkout(draft, {
+      source: 'favorites',
+      templateId: workout.id,
+      templateCreatedAt: workout.createdAt,
+    });
+    router.push(`/workout/run/${draft.id}?autoStart=1` as any);
+  };
+
+  const handleUnpin = async (workout: WorkoutDefinition) => {
+    hapticTap();
+    await togglePin(workout.id);
+    track('workout_favorite_toggled', { workout_id: workout.id, is_favorite: false });
+    setPinnedWorkouts((prev) => prev.filter((w) => w.id !== workout.id));
   };
 
   if (loading) {
@@ -274,25 +310,6 @@ export default function HomeScreen() {
           <Ionicons name="chevron-forward" size={20} color={Colors.black} />
         </TouchableOpacity>
 
-        {/* ── Indoor bike ── */}
-        <TouchableOpacity
-          style={styles.indoorBikeCard}
-          onPress={openIndoorBike}
-          activeOpacity={0.7}
-          accessibilityRole="button"
-          accessibilityLabel="Indoor bike: record time and heart rate"
-          accessibilityHint="Opens indoor cycling workout configuration"
-        >
-          <View style={styles.indoorBikeLeft}>
-            <Ionicons name="bicycle-outline" size={20} color={Colors.textSecondary} />
-            <View>
-              <Text style={styles.indoorBikeTitle}>Indoor bike</Text>
-              <Text style={styles.indoorBikeSubtitle}>Record time and heart rate</Text>
-            </View>
-          </View>
-          <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
-        </TouchableOpacity>
-
         {/* ── Workout templates ── */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Workout templates</Text>
@@ -324,11 +341,56 @@ export default function HomeScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* ── Recent workouts ── */}
+        {/* ── Pinned workouts ── */}
+        {pinnedWorkouts.length > 0 && (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Pinned</Text>
+            {pinnedWorkouts.map((workout) => {
+              const secs = totalWorkoutSeconds(workout);
+              return (
+                <TouchableOpacity
+                  key={workout.id}
+                  style={styles.recentCard}
+                  onPress={() => openPinnedWorkout(workout)}
+                  activeOpacity={0.7}
+                >
+                  <TouchableOpacity
+                    style={styles.pinBtn}
+                    onPress={() => handleUnpin(workout)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Unpin ${workout.name}`}
+                  >
+                    <MaterialCommunityIcons name="pin" size={16} color={Colors.primary} />
+                  </TouchableOpacity>
+                  <View style={styles.recentCardMain}>
+                    <Text style={styles.recentName} numberOfLines={1}>
+                      {workout.name}
+                    </Text>
+                    <Text style={styles.recentMeta}>
+                      {secs > 0 ? formatTime(secs) : ''}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.repeatBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Run ${workout.name}`}
+                    onPress={() => runPinnedWorkout(workout)}
+                    activeOpacity={0.7}
+                  >
+                    <Ionicons name="play" size={14} color={Colors.black} />
+                  </TouchableOpacity>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+
+        {/* ── Run again ── */}
         {inlineRecent.length > 0 && (
           <View style={styles.section}>
             <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionTitle}>Recent workouts</Text>
+              <Text style={styles.sectionTitle}>Run again</Text>
               {recentRuns.length > RECENT_INLINE_LIMIT && (
                 <TouchableOpacity
                   onPress={() => router.push('/recent-runs' as any)}
@@ -588,5 +650,10 @@ const styles = StyleSheet.create({
     fontSize: FontSize.xs,
     fontWeight: '800',
     color: Colors.black,
+  },
+  pinBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: Spacing.sm,
   },
 });

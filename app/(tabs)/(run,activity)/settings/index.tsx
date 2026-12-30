@@ -14,21 +14,22 @@ import {
   Linking,
   Platform,
 } from 'react-native';
-import { Stack, useFocusEffect, useRouter } from 'expo-router';
+import { Stack, useFocusEffect, useRouter, useSegments } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Constants from 'expo-constants';
-import { Colors, Spacing, FontSize, BorderRadius } from '../../../src/constants/theme';
-import { hapticTap } from '../../../src/audio/haptics';
-import { useSubscription } from '../../../src/contexts/SubscriptionContext';
-import { useUnits } from '../../../src/hooks/useUnits';
-import { loadSettings, saveSettings } from '../../../src/workout/workoutStorage';
-import { AppSettings, DEFAULT_SETTINGS } from '../../../src/workout/workoutTypes';
-import type { PaceUnit } from '../../../src/pace/paceTypes';
-import { useFeedbackButton } from '../../../src/components/FeedbackHeaderButton';
-import { useHeartRateMonitor } from '../../../src/hooks/useHeartRateMonitor';
-import { shareSplitCue } from '../../../src/sharing/shareApp';
-import { PREMIUM_VOICES } from '../../../src/audio/voiceCatalog';
-import { CHATGPT_INTEGRATION_ENABLED } from '../../../src/chatgpt/useChatGpt';
+import { Colors, Spacing, FontSize, BorderRadius } from '../../../../src/constants/theme';
+import { hapticTap } from '../../../../src/audio/haptics';
+import { useSubscription } from '../../../../src/contexts/SubscriptionContext';
+import { useUnits } from '../../../../src/hooks/useUnits';
+import { loadSettings, saveSettings } from '../../../../src/workout/workoutStorage';
+import { AppSettings, DEFAULT_SETTINGS } from '../../../../src/workout/workoutTypes';
+import type { PaceUnit } from '../../../../src/pace/paceTypes';
+import { useFeedbackButton } from '../../../../src/components/FeedbackHeaderButton';
+import { useHeartRateMonitor } from '../../../../src/hooks/useHeartRateMonitor';
+import { shareSplitCue } from '../../../../src/sharing/shareApp';
+import { PREMIUM_VOICES } from '../../../../src/audio/voiceCatalog';
+import { CHATGPT_INTEGRATION_ENABLED } from '../../../../src/chatgpt/useChatGpt';
+import { settingsHref } from '../../../../src/navigation/settingsRoutes';
 
 const APP_STORE_URL =
   'https://apps.apple.com/us/app/pacecue-interval-timer/id6809834816';
@@ -100,6 +101,7 @@ function workoutPrefsDescription(s: AppSettings): string {
 
 export default function SettingsHubScreen() {
   const router = useRouter();
+  const segments = useSegments();
   const feedback = useFeedbackButton('settings');
   const { tier, devOverrideTier, setDevOverrideTier } = useSubscription();
   const unit = useUnits();
@@ -216,7 +218,18 @@ export default function SettingsHubScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ headerRight: () => feedback.button }} />
+      <Stack.Screen
+        options={{
+          headerRight: () => feedback.button,
+          unstable_headerRightItems: () => [
+            {
+              type: 'custom',
+              element: feedback.button,
+              hidesSharedBackground: true,
+            },
+          ],
+        }}
+      />
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
         {SECTIONS.map((section) => (
           <View key={section.title} style={styles.section}>
@@ -256,7 +269,7 @@ export default function SettingsHubScreen() {
                     style={styles.card}
                     onPress={() => {
                       hapticTap();
-                      router.push(item.route as any);
+                      router.push(settingsHref(segments, item.route) as any);
                     }}
                     activeOpacity={0.7}
                     accessibilityRole="button"

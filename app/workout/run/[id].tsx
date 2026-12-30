@@ -28,6 +28,7 @@ import {
   AppSettings,
   DEFAULT_SETTINGS,
   AudioCueMode,
+  AudioInterruptionMode,
   TimeRemainingInterval,
   isDistanceInterval,
   formatDistanceShort,
@@ -76,10 +77,12 @@ import {
 } from '../../../src/constants/theme';
 import { useLargeText, useScaledSize } from '../../../src/hooks/useLargeText';
 import { hapticTap } from '../../../src/audio/haptics';
-import { setDuckingEnabled, setVoiceIdentifier, playCue } from '../../../src/audio/audioManager';
+import { setAudioInterruptionMode, setVoiceIdentifier, playCue } from '../../../src/audio/audioManager';
 import { prepareWorkoutAudio } from '../../../src/audio/prepareVoice';
 import CollapsibleSection from '../../../src/components/CollapsibleSection';
 import { SheetContainer } from '../../../src/components/SheetContainer';
+import { MidRunAudioSheet } from '../../../src/components/MidRunAudioSheet';
+import { EditWorkoutSheet } from '../../../src/components/EditWorkoutSheet';
 import { HeartRateBadge } from '../../../src/components/HeartRateBadge';
 import { PreRunHeartRateCard } from '../../../src/components/PreRunHeartRateCard';
 import { PreRunLocationCard, BackgroundLocationCard } from '../../../src/components/LocationPermissionCards';
@@ -217,7 +220,11 @@ export default function ActiveWorkoutScreen() {
         }
         setWorkout(found);
         markWorkoutUsed(found.id);
-        const meta: SessionMeta = { source: 'saved_template', templateId: found.id };
+        const meta: SessionMeta = {
+          source: 'saved_template',
+          templateId: found.id,
+          templateCreatedAt: found.createdAt,
+        };
         setSessionMeta(meta);
         trackOpened(found, meta);
         const s = await loadSettingsForWorkout(found);
@@ -247,8 +254,8 @@ export default function ActiveWorkoutScreen() {
       await saveSettings(next);
     }
 
-    if ('duckOtherAudio' in partial) {
-      setDuckingEnabled(next.duckOtherAudio);
+    if ('audioInterruptionMode' in partial) {
+      setAudioInterruptionMode(next.audioInterruptionMode);
     }
     if ('voiceIdentifier' in partial) {
       setVoiceIdentifier(next.voiceIdentifier);
@@ -267,6 +274,7 @@ export default function ActiveWorkoutScreen() {
     <ActiveWorkoutInner
       workout={workout}
       settings={settings}
+      settingsLoaded={settingsLoaded}
       onUpdateSettings={updateSettings}
       sessionMeta={sessionMeta}
       resumeFrom={resumeFrom}
@@ -278,6 +286,7 @@ export default function ActiveWorkoutScreen() {
 function ActiveWorkoutInner({
   workout,
   settings,
+  settingsLoaded,
   onUpdateSettings,
   sessionMeta,
   resumeFrom,
@@ -285,6 +294,7 @@ function ActiveWorkoutInner({
 }: {
   workout: WorkoutDefinition;
   settings: AppSettings;
+  settingsLoaded: boolean;
   onUpdateSettings: (partial: Partial<AppSettings>) => Promise<void>;
   sessionMeta?: SessionMeta;
   resumeFrom?: ActiveSessionSnapshot;
@@ -303,6 +313,8 @@ function ActiveWorkoutInner({
   } = useTrainingPlan();
   const { user } = useAuth();
   const [settingsVisible, setSettingsVisible] = useState(false);
+  const [audioSheetVisible, setAudioSheetVisible] = useState(false);
+  const [editSheetVisible, setEditSheetVisible] = useState(false);
   const preMuteMode = useRef<AudioCueMode>('voice');
   useEffect(() => {
     if (settings.audioCueMode !== 'silent') {
@@ -403,16 +415,18 @@ function ActiveWorkoutInner({
   };
 
   // Auto-start the workout immediately when navigated with autoStart flag.
+  // Wait for settings to load so the correct voice and audio interruption
+  // mode are applied before the first cue fires.
   // When GPS is needed but location hasn't been asked yet, delay so the
   // runner sees the in-app context card before the system permission dialog.
   const autoStarted = useRef(false);
   useEffect(() => {
-    if (autoStart && !autoStarted.current && state.phase === 'idle' && !resumeFrom) {
+    if (autoStart && !autoStarted.current && state.phase === 'idle' && !resumeFrom && settingsLoaded) {
       if (needsGps && (locationAccess === null || locationAccess === 'askable')) return;
       autoStarted.current = true;
       handleStart();
     }
-  }, [autoStart, state.phase, locationAccess]);
+  }, [autoStart, state.phase, locationAccess, settingsLoaded]);
 
   // Detect new personal records when the workout finishes
   const [moment, setMoment] = useState<AchievementMoment | null>(null);
@@ -1361,6 +1375,19 @@ function ActiveWorkoutInner({
         )}
       </ScrollView>
 
+      {/* Mute banner (shown when audio is muted via the new mute system) */}
+      {runner.audioMute.allMuted && (
+        <TouchableOpacity
+          style={styles.muteBanner}
+          onPress={() => { hapticTap(); setAudioSheetVisible(true); }}
+          activeOpacity={0.7}
+        >
+          <Ionicons name="volume-mute" size={14} color={Colors.warning} />
+          <Text style={styles.muteBannerText}>Audio muted</Text>
+          <Text style={styles.muteBannerAction}>Tap to manage</Text>
+        </TouchableOpacity>
+      )}
+
       {/* Controls */}
       <View
         style={[
@@ -1371,18 +1398,22 @@ function ActiveWorkoutInner({
       >
         {state.phase === 'running' ? (
           <>
-            {/* Audio mute/unmute */}
+            {/* Audio settings */}
             <View style={styles.controlGroup}>
               <TouchableOpacity
                 style={[styles.controlBtn, styles.sideBtn]}
-                onPress={handleToggleMute}
+                onPress={() => {
+                  hapticTap();
+                  runner.noteSettingsOpened();
+                  setAudioSheetVisible(true);
+                }}
                 accessibilityRole="button"
-                accessibilityLabel={isMuted ? 'Unmute audio' : 'Mute audio'}
+                accessibilityLabel="Audio settings"
               >
                 <Ionicons
-                  name={isMuted ? 'volume-mute' : 'volume-high'}
+                  name={runner.audioMute.allMuted || isMuted ? 'volume-mute' : 'volume-high'}
                   size={22}
-                  color={Colors.textPrimary}
+                  color={runner.audioMute.allMuted ? Colors.warning : Colors.textPrimary}
                 />
               </TouchableOpacity>
               <Text style={styles.controlLabel}>Audio</Text>
@@ -1404,25 +1435,34 @@ function ActiveWorkoutInner({
               <Text style={styles.controlLabel}>Pause</Text>
             </View>
 
-            {/* Next segment / Finish */}
+            {/* Edit workout / Next segment */}
             <View style={styles.controlGroup}>
               <TouchableOpacity
                 style={[styles.controlBtn, styles.sideBtn]}
                 onPress={() => {
                   hapticTap();
+                  if (finishesRun) {
+                    runner.skip();
+                  } else {
+                    runner.noteSettingsOpened();
+                    setEditSheetVisible(true);
+                  }
+                }}
+                onLongPress={finishesRun ? undefined : () => {
+                  hapticTap();
                   runner.skip();
                 }}
                 accessibilityRole="button"
-                accessibilityLabel={finishesRun ? 'Finish run' : 'Next segment'}
+                accessibilityLabel={finishesRun ? 'Finish run' : 'Edit workout'}
               >
                 <Ionicons
-                  name={finishesRun ? 'flag' : 'play-skip-forward'}
+                  name={finishesRun ? 'flag' : 'create-outline'}
                   size={22}
                   color={Colors.textPrimary}
                 />
               </TouchableOpacity>
               <Text style={styles.controlLabel}>
-                {finishesRun ? (activityType === 'indoor_cycling' ? 'Finish' : 'Finish') : 'Next segment'}
+                {finishesRun ? 'Finish' : 'Edit'}
               </Text>
             </View>
           </>
@@ -1459,9 +1499,53 @@ function ActiveWorkoutInner({
               </TouchableOpacity>
               <Text style={styles.controlLabel}>Resume</Text>
             </View>
+
+            {/* Edit workout */}
+            <View style={styles.controlGroup}>
+              <TouchableOpacity
+                style={[styles.controlBtn, styles.sideBtn]}
+                onPress={() => {
+                  hapticTap();
+                  runner.noteSettingsOpened();
+                  setEditSheetVisible(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Edit workout"
+              >
+                <Ionicons name="create-outline" size={22} color={Colors.textPrimary} />
+              </TouchableOpacity>
+              <Text style={styles.controlLabel}>Edit</Text>
+            </View>
           </>
         )}
       </View>
+
+      {/* Bottom sheets */}
+      <MidRunAudioSheet
+        visible={audioSheetVisible}
+        onClose={() => setAudioSheetVisible(false)}
+        audioMute={runner.audioMute}
+        onMute={runner.setAudioMute}
+        onUnmute={runner.clearAudioMute}
+        onToggleCategory={runner.toggleCategoryMute}
+        settings={settings}
+        onUpdateSettings={onUpdateSettings}
+      />
+      <EditWorkoutSheet
+        visible={editSheetVisible}
+        onClose={() => setEditSheetVisible(false)}
+        state={state}
+        paceUnit={settings.paceUnit}
+        isPaused={state.phase === 'paused'}
+        onExtendCurrent={runner.extendCurrentSegment}
+        onUpdateTargets={runner.updateSegmentTargets}
+        onUpdateMatching={runner.updateMatchingUpcoming}
+        onDeleteUpcoming={runner.deleteUpcoming}
+        onDuplicateSegment={runner.duplicateSegment}
+        onAppendSegment={runner.appendSegment}
+        onSkip={runner.skip}
+        onPause={runner.pause}
+      />
     </View>
   );
 }
@@ -1593,17 +1677,29 @@ function MidRunSettingsSheet({
               </View>
 
               {settings.audioCueMode !== 'silent' && (
-                <View style={sheetStyles.toggleRow}>
-                  <Text style={sheetStyles.toggleLabel}>Lower music during cues</Text>
-                  <Switch
-                    value={settings.duckOtherAudio}
-                    onValueChange={(v) => {
-                      hapticTap();
-                      onUpdate({ duckOtherAudio: v });
-                    }}
-                    trackColor={{ false: Colors.surfaceLight, true: Colors.primaryDim }}
-                    thumbColor={Colors.white}
-                  />
+                <View style={sheetStyles.musicRow}>
+                  <Text style={sheetStyles.toggleLabel}>Music during cues</Text>
+                  <View style={sheetStyles.musicChips}>
+                    {([
+                      { value: 'mix' as AudioInterruptionMode, label: 'Mix' },
+                      { value: 'duck' as AudioInterruptionMode, label: 'Lower' },
+                      { value: 'pause' as AudioInterruptionMode, label: 'Pause' },
+                    ]).map((opt) => {
+                      const active = settings.audioInterruptionMode === opt.value;
+                      return (
+                        <TouchableOpacity
+                          key={opt.value}
+                          style={[sheetStyles.musicChip, active && sheetStyles.musicChipActive]}
+                          onPress={() => { hapticTap(); onUpdate({ audioInterruptionMode: opt.value }); }}
+                          activeOpacity={0.7}
+                        >
+                          <Text style={[sheetStyles.musicChipLabel, active && sheetStyles.musicChipLabelActive]}>
+                            {opt.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
                 </View>
               )}
 
@@ -2098,6 +2194,39 @@ const sheetStyles = StyleSheet.create({
     fontSize: FontSize.xs,
     color: Colors.textMuted,
     marginTop: 2,
+  },
+  musicRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: Colors.surface,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.md,
+    marginTop: Spacing.sm,
+  },
+  musicChips: {
+    flexDirection: 'row',
+    gap: Spacing.xs,
+  },
+  musicChip: {
+    paddingVertical: Spacing.xs,
+    paddingHorizontal: Spacing.sm,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1.5,
+    borderColor: Colors.surfaceLight,
+    backgroundColor: Colors.background,
+  },
+  musicChipActive: {
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primary + '18',
+  },
+  musicChipLabel: {
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  musicChipLabelActive: {
+    color: Colors.primary,
   },
 });
 
@@ -2810,6 +2939,31 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: Colors.primary,
     letterSpacing: 0.3,
+  },
+  muteBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.xs,
+    paddingVertical: Spacing.xs,
+    marginHorizontal: Spacing.lg,
+    marginBottom: Spacing.sm,
+    backgroundColor: Colors.warning + '18',
+    borderRadius: BorderRadius.md,
+    paddingHorizontal: Spacing.md,
+    minHeight: 36,
+  },
+  muteBannerText: {
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Colors.warning,
+    flex: 1,
+  },
+  muteBannerAction: {
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    color: Colors.warning,
+    opacity: 0.7,
   },
   runScroll: {
     flex: 1,

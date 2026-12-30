@@ -627,7 +627,11 @@ export default function RunDetailsScreen() {
                 router.push(`/workout/run/${run.templateId}?autoStart=1` as any);
               } else if (run.configuration) {
                 const draft = { ...run.configuration, id: generateId(), updatedAt: Date.now() };
-                setTempWorkout(draft, { source: 'history_repeat', templateId: run.templateId });
+                setTempWorkout(draft, {
+                  source: 'history_repeat',
+                  templateId: run.templateId,
+                  originalRunCompletedAt: run.completedAt,
+                });
                 router.push({ pathname: '/workout/configure' as any, params: { id: draft.id } });
               } else {
                 router.push(`/workout/run/${run.workoutId}?autoStart=1` as any);

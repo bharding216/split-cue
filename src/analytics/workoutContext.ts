@@ -58,6 +58,8 @@ export function resolveEntryPoint(meta?: SessionMeta): EntryPoint {
       return 'calendar';
     case 'history_repeat':
       return 'history';
+    case 'favorites':
+      return 'favorites';
     case 'saved_template':
       return 'library';
     case 'recent_repeat':
@@ -95,6 +97,7 @@ export function resolveCreationMethod(meta?: SessionMeta, workout?: WorkoutDefin
     case 'recent_edit':
       return 'modified_repeat';
     case 'saved_template':
+    case 'favorites':
       return 'saved';
     case 'calendar':
     case 'ai_plan':

@@ -1,1 +1,1 @@
-export { default } from '../training/profile';
+export { default } from '../../training/profile';

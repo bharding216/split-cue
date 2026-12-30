@@ -15,21 +15,21 @@ import {
   Switch,
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useStrava } from '../../../src/strava/useStrava';
+import { useStrava } from '../../../../src/strava/useStrava';
 import {
   setStravaAutoUpload,
   STRAVA_AT_CAPACITY_MESSAGE,
-} from '../../../src/strava/stravaService';
-import { loadSettings, onSettingsSaved } from '../../../src/workout/workoutStorage';
-import { Colors, Spacing, FontSize, BorderRadius } from '../../../src/constants/theme';
-import { hapticTap } from '../../../src/audio/haptics';
-import { useLargeText } from '../../../src/hooks/useLargeText';
+} from '../../../../src/strava/stravaService';
+import { loadSettings, onSettingsSaved } from '../../../../src/workout/workoutStorage';
+import { Colors, Spacing, FontSize, BorderRadius } from '../../../../src/constants/theme';
+import { hapticTap } from '../../../../src/audio/haptics';
+import { useLargeText } from '../../../../src/hooks/useLargeText';
 import {
   useChatGpt,
   CHATGPT_INTEGRATION_ENABLED,
   type ChatGptConnectionState,
-} from '../../../src/chatgpt/useChatGpt';
-import { ChatGptSetupSheet } from '../../../src/components/ChatGptSetupSheet';
+} from '../../../../src/chatgpt/useChatGpt';
+import { ChatGptSetupSheet } from '../../../../src/components/ChatGptSetupSheet';
 
 /** Benefits shown to users who haven't connected yet. */
 const CHATGPT_BENEFITS = [
@@ -144,7 +144,7 @@ export default function ConnectedAppsScreen() {
               accessibilityLabel="Connect with Strava"
             >
               <Image
-                source={require('../../../assets/strava/connect-with-strava.png')}
+                source={require('../../../../assets/strava/connect-with-strava.png')}
                 style={styles.stravaConnectImage}
               />
             </TouchableOpacity>

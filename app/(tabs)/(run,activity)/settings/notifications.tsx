@@ -16,14 +16,14 @@ import {
 } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { useFocusEffect } from 'expo-router';
-import { Colors, Spacing, FontSize, BorderRadius } from '../../../src/constants/theme';
-import { hapticTap } from '../../../src/audio/haptics';
+import { Colors, Spacing, FontSize, BorderRadius } from '../../../../src/constants/theme';
+import { hapticTap } from '../../../../src/audio/haptics';
 import {
   disablePushNotifications,
   enablePushNotifications,
   getPushToggleState,
-} from '../../../src/notifications/pushRegistration';
-import { loadSettings, saveSettings } from '../../../src/workout/workoutStorage';
+} from '../../../../src/notifications/pushRegistration';
+import { loadSettings, saveSettings } from '../../../../src/workout/workoutStorage';
 
 export default function NotificationsScreen() {
   // ── Push (feature updates) ──

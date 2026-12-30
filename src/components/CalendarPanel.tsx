@@ -225,7 +225,11 @@ export function CalendarPanel({ isActive }: CalendarPanelProps) {
       plan_workout_id: planWorkoutId ?? null,
       date: selectedDate,
     });
-    setTempWorkout(workout, { source: fromReminder ? 'reminder' : planWorkoutSource(ownerPlan), planWorkoutId });
+    setTempWorkout(workout, {
+      source: fromReminder ? 'reminder' : planWorkoutSource(ownerPlan),
+      planWorkoutId,
+      plannedDate: pw?.date ?? selectedDate,
+    });
     if (planWorkoutId && highlight?.id === planWorkoutId) setHighlight(null);
     router.push(`/workout/run/${workout.id}?autoStart=1`);
   }, [router, planWorkouts, plans, highlight, selectedDate]);
@@ -288,7 +292,11 @@ export function CalendarPanel({ isActive }: CalendarPanelProps) {
       router.push(`/workout/run/${run.templateId}?autoStart=1` as any);
     } else if (run.configuration) {
       const draft = { ...run.configuration, id: generateId(), updatedAt: Date.now() };
-      setTempWorkout(draft, { source: 'history_repeat', templateId: run.templateId });
+      setTempWorkout(draft, {
+        source: 'history_repeat',
+        templateId: run.templateId,
+        originalRunCompletedAt: run.completedAt,
+      });
       router.push({ pathname: '/workout/configure' as any, params: { id: draft.id } });
     } else {
       router.push(`/workout/run/${run.workoutId}?autoStart=1` as any);

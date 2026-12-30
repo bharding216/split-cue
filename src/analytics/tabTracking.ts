@@ -5,7 +5,7 @@
  * an in-tab view toggle switches (e.g. Library ↔ Calendar inside Workouts).
  *
  * Each event includes:
- *   - tab: the bottom-level tab name (run, workouts, activity, settings)
+ *   - tab: the bottom-level tab name (run, workouts, activity) or settings
  *   - view: the sub-view if applicable (library, calendar, etc.)
  *   - previous_tab / previous_view: what the user came from
  *   - duration_ms: time spent on the previous tab/view
@@ -22,10 +22,13 @@ let viewEnteredAt = 0;
 function normalizeTab(routeSegment: string): string {
   switch (routeSegment) {
     case 'index':
+    case 'run':
+    case '(run)':
       return 'run';
     case 'training':
       return 'workouts';
     case 'activity':
+    case '(activity)':
       return 'activity';
     case 'settings':
       return 'settings';

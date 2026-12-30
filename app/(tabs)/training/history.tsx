@@ -144,7 +144,11 @@ export default function HistoryScreen() {
   const handleRunAgain = useCallback((item: CompletedWorkout) => {
     if (item.configuration) {
       const draft = { ...item.configuration, id: generateId(), updatedAt: Date.now() };
-      setTempWorkout(draft, { source: 'history_repeat', templateId: item.templateId });
+      setTempWorkout(draft, {
+        source: 'history_repeat',
+        templateId: item.templateId,
+        originalRunCompletedAt: item.completedAt,
+      });
       router.push(`/workout/run/${draft.id}?autoStart=1`);
     } else {
       router.push(`/workout/run/${item.workoutId}?autoStart=1`);

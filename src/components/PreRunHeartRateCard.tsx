@@ -6,7 +6,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useSegments } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../constants/theme';
 import { hapticTap } from '../audio/haptics';
@@ -16,6 +16,7 @@ import { NO_READINGS_TIP } from '../heartRate/deviceGuides';
 import { openHeartRateHelp } from '../heartRate/openHeartRateHelp';
 import { hrConnectionLabel } from './HeartRateBadge';
 import { HrCloudConsentCard } from './HrCloudConsentCard';
+import { settingsHref } from '../navigation/settingsRoutes';
 
 /** Show troubleshooting tips once connecting has taken this long. */
 const SLOW_CONNECT_MS = 10_000;
@@ -35,6 +36,7 @@ function HelpLink({ section }: { section: string }) {
 
 export function PreRunHeartRateCard() {
   const router = useRouter();
+  const segments = useSegments();
   const { device, connection, bpm, noReadings } = useHeartRateMonitor();
   const [slow, setSlow] = useState(false);
 
@@ -54,7 +56,7 @@ export function PreRunHeartRateCard() {
   const connect = async () => {
     hapticTap();
     if ((await requestBluetoothAccess()) === 'ready') retryHeartRateConnection();
-    else router.push('/settings/heart-rate');
+    else router.push(settingsHref(segments, '/settings/heart-rate') as any);
   };
 
   return (

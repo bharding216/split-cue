@@ -28,11 +28,12 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { WorkoutDefinition } from '../../../src/workout/workoutTypes';
 import {
   loadWorkouts,
   deleteWorkout,
-  toggleFavorite,
+  togglePin,
   duplicateWorkout,
   markWorkoutUsed,
 } from '../../../src/workout/workoutStorage';
@@ -55,7 +56,7 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 }
 
 type ActiveView = 'library' | 'calendar';
-type FilterTab = 'all' | 'favorites';
+type FilterTab = 'all' | 'pinned';
 type SortMode = 'recent' | 'created';
 
 const SORT_LABELS: Record<SortMode, string> = {
@@ -148,7 +149,7 @@ export default function WorkoutsHubScreen() {
 
   const displayedWorkouts = useMemo(() => {
     let list = workouts;
-    if (filter === 'favorites') {
+    if (filter === 'pinned') {
       list = list.filter((w) => w.isFavorite);
     }
     if (search.trim()) {
@@ -159,9 +160,9 @@ export default function WorkoutsHubScreen() {
 
   // ── Library handlers ──
 
-  const handleToggleFavorite = useCallback(async (id: string) => {
+  const handleTogglePin = useCallback(async (id: string) => {
     hapticTap();
-    const next = await toggleFavorite(id);
+    const next = await togglePin(id);
     track('workout_favorite_toggled', { workout_id: id, is_favorite: next });
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setWorkouts((prev) =>
@@ -322,7 +323,7 @@ export default function WorkoutsHubScreen() {
 
           {/* Filter chips */}
           <View style={styles.filterRow}>
-            {(['all', 'favorites'] as const).map((tab) => {
+            {(['all', 'pinned'] as const).map((tab) => {
               const active = filter === tab;
               return (
                 <TouchableOpacity
@@ -332,7 +333,7 @@ export default function WorkoutsHubScreen() {
                   activeOpacity={0.7}
                 >
                   <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
-                    {tab === 'all' ? 'All' : 'Favorites'}
+                    {tab === 'all' ? 'All' : 'Pinned'}
                   </Text>
                 </TouchableOpacity>
               );
@@ -362,12 +363,12 @@ export default function WorkoutsHubScreen() {
             keyboardShouldPersistTaps="handled"
             ListEmptyComponent={
               <View style={styles.emptyBlock}>
-                {filter === 'favorites' ? (
+                {filter === 'pinned' ? (
                   <>
-                    <Ionicons name="star-outline" size={48} color={Colors.textMuted} />
-                    <Text style={styles.emptyTitle}>No favorites yet</Text>
+                    <MaterialCommunityIcons name="pin-outline" size={48} color={Colors.textMuted} />
+                    <Text style={styles.emptyTitle}>No pinned workouts yet</Text>
                     <Text style={styles.emptyText}>
-                      Tap the star on any workout to add it here.
+                      Tap the pin on any workout to add it here.
                     </Text>
                   </>
                 ) : search.trim() ? (
@@ -393,7 +394,7 @@ export default function WorkoutsHubScreen() {
               <LibraryWorkoutCard
                 workout={item}
                 onPress={() => handleCardPress(item)}
-                onToggleFavorite={() => handleToggleFavorite(item.id)}
+                onTogglePin={() => handleTogglePin(item.id)}
                 onMenu={() => setMenuWorkout(item)}
               />
             )}

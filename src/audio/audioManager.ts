@@ -9,6 +9,7 @@
 
 import {
   setAudioModeAsync,
+  setIsAudioActiveAsync,
   createAudioPlayer,
   type AudioPlayer,
 } from 'expo-audio';
@@ -42,6 +43,14 @@ let interruptionPref: AudioInterruptionMode = 'duck';
 let restoreTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
+ * Tracks the iOS audio session's current interruption mode so we know
+ * when a deactivate-reactivate cycle is needed. Only meaningful for the
+ * 'pause' preference where `doNotMix` requires a fresh session activation
+ * to interrupt other apps in the background.
+ */
+let sessionMode: 'mixWithOthers' | 'duckOthers' | 'doNotMix' = 'mixWithOthers';
+
+/**
  * Set how SplitCue handles competing audio during cues.
  * - 'mix': No interference.
  * - 'duck': Lower volume during cues.
@@ -54,6 +63,7 @@ export function setAudioInterruptionMode(mode: AudioInterruptionMode): void {
       clearTimeout(restoreTimer);
       restoreTimer = null;
     }
+    sessionMode = 'mixWithOthers';
     setAudioModeAsync({
       playsInSilentMode: true,
       shouldPlayInBackground: true,
@@ -67,20 +77,46 @@ export function setDuckingEnabled(enabled: boolean): void {
   setAudioInterruptionMode(enabled ? 'duck' : 'mix');
 }
 
-/** Temporarily interrupt other audio before playing a cue. */
+/**
+ * Temporarily interrupt other audio before playing a cue.
+ *
+ * For 'pause' mode on iOS: changing an already-active session's category
+ * from `mixWithOthers` to `doNotMix` does NOT re-trigger the interruption
+ * notification to other apps (especially while backgrounded). The session
+ * must be deactivated and reactivated to force a fresh interruption. We
+ * only cycle when transitioning away from `mixWithOthers` so rapid-fire
+ * sub-cues (beep → voice) don't cause audible blips in Spotify.
+ */
 async function activateInterruption(): Promise<void> {
   if (interruptionPref === 'mix') return;
   if (restoreTimer) {
     clearTimeout(restoreTimer);
     restoreTimer = null;
   }
-  const mode = interruptionPref === 'pause' ? 'doNotMix' : 'duckOthers';
+  const target = interruptionPref === 'pause' ? 'doNotMix' : 'duckOthers';
   try {
+    const needsCycle =
+      target === 'doNotMix' && sessionMode === 'mixWithOthers';
+
+    if (needsCycle) {
+      // Deactivate briefly so the next activation triggers a fresh iOS
+      // interruption notification — required for backgrounded playback.
+      await setIsAudioActiveAsync(false);
+    }
+
     await setAudioModeAsync({
       playsInSilentMode: true,
       shouldPlayInBackground: true,
-      interruptionMode: mode,
+      interruptionMode: target,
     });
+
+    if (needsCycle) {
+      // Reactivate the session with doNotMix now set, which interrupts
+      // Spotify/podcasts even when SplitCue is in the background.
+      await setIsAudioActiveAsync(true);
+    }
+
+    sessionMode = target;
   } catch (e) {
     console.warn('Failed to activate audio interruption:', e);
   }
@@ -90,6 +126,15 @@ async function activateInterruption(): Promise<void> {
  * Schedule a return to mixWithOthers after a cue finishes.
  * The delay gives a brief buffer so back-to-back cues don't cause
  * rapid interrupt/restore flicker.
+ *
+ * For 'pause' mode: iOS only resumes interrupted apps (Spotify, podcasts)
+ * when the interrupting audio session deactivates with
+ * `.notifyOthersOnDeactivation`. Simply switching back to `mixWithOthers`
+ * while the silent background loop is running isn't enough. So we:
+ *   1. Deactivate the session (this pauses all our players and notifies
+ *      other apps they can resume).
+ *   2. Re-set the audio mode to mixWithOthers.
+ *   3. Re-activate and resume the silent background loop.
  */
 function scheduleRestore(delayMs = 500): void {
   if (interruptionPref === 'mix') return;
@@ -97,11 +142,20 @@ function scheduleRestore(delayMs = 500): void {
   restoreTimer = setTimeout(async () => {
     restoreTimer = null;
     try {
+      if (interruptionPref === 'pause') {
+        await setIsAudioActiveAsync(false);
+      }
       await setAudioModeAsync({
         playsInSilentMode: true,
         shouldPlayInBackground: true,
         interruptionMode: 'mixWithOthers',
       });
+      sessionMode = 'mixWithOthers';
+      if (interruptionPref === 'pause' && silentPlayer) {
+        // setIsAudioActiveAsync(false) paused all players; restart the
+        // background loop so iOS doesn't suspend the JS thread.
+        silentPlayer.play();
+      }
     } catch (e) {
       console.warn('Failed to restore audio mode:', e);
     }
@@ -158,6 +212,7 @@ export async function configureAudio(): Promise<void> {
       shouldPlayInBackground: true,
       interruptionMode: 'mixWithOthers',
     });
+    sessionMode = 'mixWithOthers';
     isAudioConfigured = true;
   } catch (e) {
     console.warn('Failed to configure audio:', e);

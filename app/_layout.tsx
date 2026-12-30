@@ -7,6 +7,7 @@ import { Observe, ObserveRoot, useObserve } from 'expo-observe';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { Colors } from '../src/constants/theme';
 import { cleanupStaleLiveActivities } from '../src/hooks/useLiveActivity';
+import { rewriteLegacySettingsPath } from '../src/navigation/settingsRoutes';
 import {
   initInstallTimestamp,
   getUnseenAnnouncement,
@@ -148,7 +149,7 @@ function RootLayoutInner() {
   // Open an in-app path when the user taps a push notification.
   useEffect(() => {
     return subscribeToNotificationOpens((url) => {
-      router.push(url as any);
+      router.push(rewriteLegacySettingsPath(url) as any);
     });
   }, [router]);
 
@@ -471,7 +472,7 @@ function RootLayoutInner() {
         <Stack.Screen
           name="recent-runs"
           options={{
-            title: 'Recent workouts',
+            title: 'Run again',
             presentation: 'modal',
           }}
         />

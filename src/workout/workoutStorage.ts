@@ -234,7 +234,7 @@ export async function deleteWorkout(id: string): Promise<void> {
   }).catch(() => {});
 }
 
-export async function toggleFavorite(id: string): Promise<boolean> {
+export async function togglePin(id: string): Promise<boolean> {
   const existing = await loadWorkouts();
   const idx = existing.findIndex((w) => w.id === id);
   if (idx < 0) return false;

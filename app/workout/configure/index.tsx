@@ -73,17 +73,18 @@ export default function ConfigureWorkoutScreen() {
   }, []);
 
   // Snapshot the workout when it first loads so we can detect unsaved edits.
-  const initialSnapshot = useRef<string | null>(null);
+  // State (not a ref) so that post-save updates invalidate the memo below.
+  const [initialSnapshot, setInitialSnapshot] = useState<string | null>(null);
   useEffect(() => {
-    if (workout && initialSnapshot.current === null) {
-      initialSnapshot.current = JSON.stringify(stripMeta(workout));
+    if (workout && initialSnapshot === null) {
+      setInitialSnapshot(JSON.stringify(stripMeta(workout)));
     }
-  }, [workout]);
+  }, [workout, initialSnapshot]);
 
   const hasUnsavedEdits = useMemo(() => {
-    if (!workout || initialSnapshot.current === null) return false;
-    return JSON.stringify(stripMeta(workout)) !== initialSnapshot.current;
-  }, [workout]);
+    if (!workout || initialSnapshot === null) return false;
+    return JSON.stringify(stripMeta(workout)) !== initialSnapshot;
+  }, [workout, initialSnapshot]);
 
   // Guard against losing unsaved edits on back-swipe / hardware back.
   // `guardBypass` is flipped to true when the user intentionally navigates
@@ -166,7 +167,7 @@ export default function ConfigureWorkoutScreen() {
       hapticSuccess();
       // Refresh the snapshot so the unsaved-edits guard no longer fires.
       const current = latestRef.current ?? workout;
-      if (current) initialSnapshot.current = JSON.stringify(stripMeta(current));
+      if (current) setInitialSnapshot(JSON.stringify(stripMeta(current)));
     } catch {
       hapticWarning();
       Alert.alert('Save Failed', 'Your workout could not be saved. Please try again.');
@@ -204,6 +205,10 @@ export default function ConfigureWorkoutScreen() {
       return;
     }
 
+    // If a fallback name was applied, sync it to the workout state so
+    // isModified won't flag a name-only difference after the save.
+    if (w !== raw) setWorkout(w);
+
     if (meta.templateId && original) {
       hapticTap();
       Alert.alert(
@@ -230,7 +235,7 @@ export default function ConfigureWorkoutScreen() {
       // Quick Start or plan workout without a library original — save as new
       runSave(() => saveAsNew(w, false));
     }
-  }, [workout, meta, original, runSave, saveAsNew, latestRef, setOriginal]);
+  }, [workout, meta, original, runSave, saveAsNew, latestRef, setOriginal, setWorkout]);
 
   const handleResetToSaved = useCallback(() => {
     if (original) {

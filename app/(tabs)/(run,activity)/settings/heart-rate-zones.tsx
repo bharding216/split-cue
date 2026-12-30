@@ -15,9 +15,9 @@ import {
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../../src/constants/theme';
-import { hapticTap, hapticSuccess } from '../../../src/audio/haptics';
-import { track } from '../../../src/analytics/track';
+import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../../../src/constants/theme';
+import { hapticTap, hapticSuccess } from '../../../../src/audio/haptics';
+import { track } from '../../../../src/analytics/track';
 import {
   HeartRateZoneConfig,
   HeartRateZone,
@@ -30,7 +30,7 @@ import {
   validateZones,
   loadZoneConfig,
   saveZoneConfig,
-} from '../../../src/heartRate/hrZones';
+} from '../../../../src/heartRate/hrZones';
 
 export default function HeartRateZonesScreen() {
   const router = useRouter();

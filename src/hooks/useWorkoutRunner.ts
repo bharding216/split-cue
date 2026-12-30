@@ -12,6 +12,7 @@ import { useRef, useState, useCallback, useEffect } from 'react';
 import { AppState, Platform } from 'react-native';
 import {
   EngineState,
+  FlatInterval,
   WorkoutDefinition,
   AppSettings,
   CompletedWorkout,
@@ -56,7 +57,7 @@ import {
   stopBackgroundLoop,
   setVoiceIdentifier,
   setPremiumVoice,
-  setDuckingEnabled,
+  setAudioInterruptionMode,
 } from '../audio/audioManager';
 import {
   buildCueContext,
@@ -86,6 +87,28 @@ import {
   type HrAlertState,
 } from '../heartRate/heartRateAlertEngine';
 import { resolveSegmentAudio } from '../audio/segmentAudioResolver';
+import {
+  AudioMuteOverride,
+  DEFAULT_AUDIO_MUTE,
+  type MuteDuration,
+} from '../workout/workoutTypes';
+import {
+  extendCurrentSegment as engineExtendSegment,
+  updateSegmentTargets as engineUpdateTargets,
+  updateMatchingUpcomingTargets,
+  deleteUpcomingSegment,
+  reorderUpcomingSegment,
+  duplicateSegment as engineDuplicateSegment,
+  appendSegment as engineAppendSegment,
+  replaceUpcomingSegments,
+  createMuteOverride,
+  clearMuteOverride,
+  toggleCategoryMute as engineToggleCategoryMute,
+  checkMuteExpiry,
+  clearSegmentMute,
+  isAudioSuppressed,
+  type SegmentTargetUpdate,
+} from '../workout/midWorkoutEdits';
 import { useHeartRate } from './useHeartRate';
 import {
   downsampleHeartRate,
@@ -139,7 +162,8 @@ import {
   type EndMethod,
 } from '../analytics/workoutContext';
 import { rememberFalseStart, takeRestartContext } from '../analytics/falseStarts';
-import type { WorkoutSource } from '../workout/tempWorkoutCache';
+import { buildEngagementProps } from '../analytics/engagementTracking';
+import type { WorkoutSource, TempWorkoutMeta } from '../workout/tempWorkoutCache';
 import { resolveActivityType, getActivityCapabilities, type ActivityType } from '../workout/activityType';
 import {
   startLiveActivity,
@@ -301,6 +325,36 @@ export interface WorkoutRunnerControls {
   discard: () => void;
   /** Record that the run settings sheet was opened mid-run. */
   noteSettingsOpened: () => void;
+
+  // ── Mid-workout editing controls ──
+
+  /** Audio mute state for suppressing alerts/announcements during the run. */
+  audioMute: import('../workout/workoutTypes').AudioMuteOverride;
+  /** Set a timed or segment/remainder mute. */
+  setAudioMute: (duration: import('../workout/workoutTypes').MuteDuration) => void;
+  /** Clear any active audio mute. */
+  clearAudioMute: () => void;
+  /** Toggle a single audio category mute independently. */
+  toggleCategoryMute: (category: keyof import('../workout/workoutTypes').AudioMuteOverride['categoryMutes'], muted: boolean) => void;
+
+  /** Add or subtract seconds from the current segment. */
+  extendCurrentSegment: (deltaSeconds: number) => boolean;
+  /** Update targets on a specific interval. */
+  updateSegmentTargets: (intervalIndex: number, update: import('../workout/midWorkoutEdits').SegmentTargetUpdate) => boolean;
+  /** Update all remaining intervals of a given segment type. */
+  updateMatchingUpcoming: (segmentType: string, update: import('../workout/midWorkoutEdits').SegmentTargetUpdate) => void;
+  /** Delete an upcoming segment. */
+  deleteUpcoming: (intervalIndex: number) => boolean;
+  /** Reorder an upcoming segment. */
+  reorderUpcoming: (fromIndex: number, toIndex: number) => boolean;
+  /** Duplicate a segment (current or upcoming). */
+  duplicateSegment: (intervalIndex: number) => boolean;
+  /** Append a new segment at the end. */
+  appendSegment: (interval: Omit<import('../workout/workoutTypes').FlatInterval, 'index'>) => void;
+  /** Replace all upcoming segments at once (requires paused state). */
+  replaceUpcoming: (intervals: import('../workout/workoutTypes').FlatInterval[]) => boolean;
+  /** Whether the workout structure has been modified mid-run. */
+  hasBeenEdited: boolean;
 }
 
 /** Session metadata passed through from the temp cache to the history entry. */
@@ -310,6 +364,11 @@ export interface SessionMeta {
   planWorkoutId?: string;
   quickStartType?: QuickStartType;
   activityType?: import('../workout/activityType').ActivityType;
+
+  // ── Engagement tracking (carried from TempWorkoutMeta) ──
+  templateCreatedAt?: number;
+  originalRunCompletedAt?: number;
+  plannedDate?: string;
 }
 
 export function useWorkoutRunner(
@@ -598,6 +657,10 @@ export function useWorkoutRunner(
       hrSamples: heartRateRef.current.getSamples(),
       appState: AppState.currentState,
       activityType: activityType !== 'running' ? activityType : undefined,
+      audioMute: audioMuteRef.current.allMuted || Object.keys(audioMuteRef.current.categoryMutes).length > 0
+        ? audioMuteRef.current
+        : undefined,
+      hasBeenEdited: hasBeenEditedRef.current || undefined,
     });
   }, [workout, sessionMeta]);
 
@@ -785,6 +848,19 @@ export function useWorkoutRunner(
   const tick = useCallback(() => {
     let s = engineRef.current;
 
+    // Check timed mute expiry
+    const muteNow = checkMuteExpiry(audioMuteRef.current);
+    if (muteNow !== audioMuteRef.current) {
+      audioMuteRef.current = muteNow;
+      setAudioMuteState(muteNow);
+    }
+
+    /** Resolve the effective audio mode considering the global mute override. */
+    const effectiveAudioMode = (): typeof settingsRef.current.audioCueMode => {
+      if (audioMuteRef.current.allMuted) return 'silent';
+      return settingsRef.current.audioCueMode;
+    };
+
     if (s.phase === 'running') {
       paceTrackerRef.current.sync();
 
@@ -863,9 +939,12 @@ export function useWorkoutRunner(
           }
         } else {
           // New interval started — voice cue for the current interval only
+          clearSegmentMuteIfNeeded();
           markIntervalStart();
           const cueCtx = buildVerboseCueContext(next, 'intervalStart', settingsRef.current);
-          playCue('intervalStart', settingsRef.current.audioCueMode, cueCtx);
+          if (!isAudioSuppressed(audioMuteRef.current, 'segmentAnnouncements')) {
+            playCue('intervalStart', settingsRef.current.audioCueMode, cueCtx);
+          }
           if (settingsRef.current.hapticEnabled) hapticIntervalChange();
           firedWarnings.current.clear();
           firedCountdowns.current.clear();
@@ -1070,7 +1149,9 @@ export function useWorkoutRunner(
                 event.type === 'above_target' ? hrAboveTargetCue(event.bpm)
                 : event.type === 'still_above_target' ? hrStillAboveTargetCue(event.bpm)
                 : hrBackInTargetCue(event.bpm);
-              playHrAlertCue(alertPhrase, settingsNow.audioCueMode, isRecoveryEvent ? 'recovery' : 'above');
+              if (!isAudioSuppressed(audioMuteRef.current, 'heartRateAlerts')) {
+                playHrAlertCue(alertPhrase, settingsNow.audioCueMode, isRecoveryEvent ? 'recovery' : 'above');
+              }
             }
           }
 
@@ -1123,7 +1204,7 @@ export function useWorkoutRunner(
             }
           }
 
-          if (phrases.length > 0) {
+          if (phrases.length > 0 && !isAudioSuppressed(audioMuteRef.current)) {
             speakCuePhrases(phrases, settingsNow.audioCueMode);
           }
         }
@@ -1134,18 +1215,22 @@ export function useWorkoutRunner(
         );
         if (newlyTriggered.length > 0) {
           newlyTriggered.forEach((w) => firedWarnings.current.add(w));
-          // Announce the most relevant (closest to now) warning
-          const closest = Math.min(...newlyTriggered);
-          const warnCtx = buildVerboseCueContext(s, 'warning', settingsRef.current);
-          warnCtx.warningSeconds = closest;
-          playCue('warning', settingsRef.current.audioCueMode, warnCtx);
+          if (!isAudioSuppressed(audioMuteRef.current)) {
+            // Announce the most relevant (closest to now) warning
+            const closest = Math.min(...newlyTriggered);
+            const warnCtx = buildVerboseCueContext(s, 'warning', settingsRef.current);
+            warnCtx.warningSeconds = closest;
+            playCue('warning', settingsRef.current.audioCueMode, warnCtx);
+          }
           if (settingsRef.current.hapticEnabled) hapticWarning();
         }
 
         // 3-2-1 countdown beeps
         if (secs <= 3 && secs >= 1 && !firedCountdowns.current.has(secs)) {
           firedCountdowns.current.add(secs);
-          playCue('countdown', settingsRef.current.audioCueMode);
+          if (!isAudioSuppressed(audioMuteRef.current, 'countdowns')) {
+            playCue('countdown', settingsRef.current.audioCueMode);
+          }
           if (settingsRef.current.hapticEnabled) hapticCountdown();
         }
 
@@ -1211,10 +1296,10 @@ export function useWorkoutRunner(
   // Ensure audio is configured and voice is set
   useEffect(() => {
     configureAudio();
-    setDuckingEnabled(settings.duckOtherAudio);
+    setAudioInterruptionMode(settings.audioInterruptionMode);
     setVoiceIdentifier(settings.voiceIdentifier);
     setPremiumVoice(settings.voiceEngine === 'premium' ? settings.premiumVoiceId : null);
-  }, [settings.voiceIdentifier, settings.duckOtherAudio, settings.voiceEngine, settings.premiumVoiceId]);
+  }, [settings.voiceIdentifier, settings.audioInterruptionMode, settings.voiceEngine, settings.premiumVoiceId]);
 
   // Activity capabilities gate: indoor cycling never uses GPS regardless
   // of global running preferences.
@@ -1388,8 +1473,10 @@ export function useWorkoutRunner(
         workoutSessionId: workoutSessionIdRef.current,
       },
     );
+    const engagement = buildEngagementProps(sessionMeta, sessionMeta as TempWorkoutMeta | undefined);
     const startProps = {
       ...standardizedProps,
+      ...engagement,
       interval_count: next.intervals.length,
       total_duration_seconds: estimatedPlannedSeconds(next.intervals),
       gps_enabled: needsGps,
@@ -1611,6 +1698,133 @@ export function useWorkoutRunner(
     settingsOpenedCountRef.current += 1;
   }, []);
 
+  // ── Mid-workout editing state ──────────────────────────────────────
+
+  const [audioMute, setAudioMuteState] = useState<AudioMuteOverride>(DEFAULT_AUDIO_MUTE);
+  const audioMuteRef = useRef(audioMute);
+  audioMuteRef.current = audioMute;
+  const [hasBeenEdited, setHasBeenEdited] = useState(false);
+  const hasBeenEditedRef = useRef(false);
+
+  // Check timed mute expiry in the tick loop
+  const prevMuteRef = useRef(audioMute);
+  if (audioMute.allMuted && audioMute.expiresAt != null) {
+    const checked = checkMuteExpiry(audioMute);
+    if (checked !== audioMute && prevMuteRef.current === audioMute) {
+      prevMuteRef.current = checked;
+      // Schedule the state update outside of render
+      setTimeout(() => setAudioMuteState(checked), 0);
+    }
+  }
+
+  const handleSetAudioMute = useCallback((duration: MuteDuration) => {
+    const mute = createMuteOverride(duration);
+    audioMuteRef.current = mute;
+    setAudioMuteState(mute);
+    track('mid_run_mute_set', { mute_type: duration.type, minutes: duration.type === 'minutes' ? duration.minutes : null });
+  }, []);
+
+  const handleClearAudioMute = useCallback(() => {
+    const cleared = clearMuteOverride();
+    audioMuteRef.current = cleared;
+    setAudioMuteState(cleared);
+  }, []);
+
+  const handleToggleCategoryMute = useCallback((
+    category: keyof AudioMuteOverride['categoryMutes'],
+    muted: boolean,
+  ) => {
+    const next = engineToggleCategoryMute(audioMuteRef.current, category, muted);
+    audioMuteRef.current = next;
+    setAudioMuteState(next);
+    track('mid_run_category_mute', { category, muted });
+  }, []);
+
+  // Clear segment mute on interval transitions (called from the tick loop)
+  const clearSegmentMuteIfNeeded = useCallback(() => {
+    const mute = audioMuteRef.current;
+    const cleared = clearSegmentMute(mute);
+    if (cleared !== mute) {
+      audioMuteRef.current = cleared;
+      setAudioMuteState(cleared);
+    }
+  }, []);
+
+  const handleExtendCurrentSegment = useCallback((deltaSeconds: number): boolean => {
+    const result = engineExtendSegment(engineRef.current, deltaSeconds);
+    if (!result) return false;
+    engineRef.current = result;
+    setEngine(result);
+    hasBeenEditedRef.current = true; setHasBeenEdited(true);
+    track('mid_run_extend_segment', { delta_seconds: deltaSeconds });
+    return true;
+  }, []);
+
+  const handleUpdateSegmentTargets = useCallback((intervalIndex: number, update: SegmentTargetUpdate): boolean => {
+    const result = engineUpdateTargets(engineRef.current, intervalIndex, update);
+    if (!result) return false;
+    engineRef.current = result;
+    setEngine(result);
+    hasBeenEditedRef.current = true; setHasBeenEdited(true);
+    track('mid_run_update_targets', { interval_index: intervalIndex });
+    return true;
+  }, []);
+
+  const handleUpdateMatchingUpcoming = useCallback((segmentType: string, update: SegmentTargetUpdate) => {
+    const result = updateMatchingUpcomingTargets(engineRef.current, segmentType, update);
+    engineRef.current = result;
+    setEngine(result);
+    hasBeenEditedRef.current = true; setHasBeenEdited(true);
+    track('mid_run_update_matching', { segment_type: segmentType });
+  }, []);
+
+  const handleDeleteUpcoming = useCallback((intervalIndex: number): boolean => {
+    const result = deleteUpcomingSegment(engineRef.current, intervalIndex);
+    if (!result) return false;
+    engineRef.current = result;
+    setEngine(result);
+    hasBeenEditedRef.current = true; setHasBeenEdited(true);
+    track('mid_run_delete_segment', { interval_index: intervalIndex });
+    return true;
+  }, []);
+
+  const handleReorderUpcoming = useCallback((fromIndex: number, toIndex: number): boolean => {
+    const result = reorderUpcomingSegment(engineRef.current, fromIndex, toIndex);
+    if (!result) return false;
+    engineRef.current = result;
+    setEngine(result);
+    hasBeenEditedRef.current = true; setHasBeenEdited(true);
+    return true;
+  }, []);
+
+  const handleDuplicateSegment = useCallback((intervalIndex: number): boolean => {
+    const result = engineDuplicateSegment(engineRef.current, intervalIndex);
+    if (!result) return false;
+    engineRef.current = result;
+    setEngine(result);
+    hasBeenEditedRef.current = true; setHasBeenEdited(true);
+    track('mid_run_duplicate_segment', { interval_index: intervalIndex });
+    return true;
+  }, []);
+
+  const handleAppendSegment = useCallback((interval: Omit<FlatInterval, 'index'>) => {
+    const result = engineAppendSegment(engineRef.current, interval);
+    engineRef.current = result;
+    setEngine(result);
+    hasBeenEditedRef.current = true; setHasBeenEdited(true);
+    track('mid_run_append_segment', { label: interval.label });
+  }, []);
+
+  const handleReplaceUpcoming = useCallback((intervals: FlatInterval[]): boolean => {
+    if (engineRef.current.phase !== 'paused') return false;
+    const result = replaceUpcomingSegments(engineRef.current, intervals);
+    engineRef.current = result;
+    setEngine(result);
+    hasBeenEditedRef.current = true; setHasBeenEdited(true);
+    track('mid_run_replace_upcoming', { new_count: intervals.length });
+    return true;
+  }, []);
+
   // Derived display values
   const ci = currentInterval(engine);
   const ni = nextInterval(engine);
@@ -1694,5 +1908,20 @@ export function useWorkoutRunner(
     stop: stop_,
     discard,
     noteSettingsOpened,
+
+    // Mid-workout editing
+    audioMute,
+    setAudioMute: handleSetAudioMute,
+    clearAudioMute: handleClearAudioMute,
+    toggleCategoryMute: handleToggleCategoryMute,
+    extendCurrentSegment: handleExtendCurrentSegment,
+    updateSegmentTargets: handleUpdateSegmentTargets,
+    updateMatchingUpcoming: handleUpdateMatchingUpcoming,
+    deleteUpcoming: handleDeleteUpcoming,
+    reorderUpcoming: handleReorderUpcoming,
+    duplicateSegment: handleDuplicateSegment,
+    appendSegment: handleAppendSegment,
+    replaceUpcoming: handleReplaceUpcoming,
+    hasBeenEdited,
   };
 }

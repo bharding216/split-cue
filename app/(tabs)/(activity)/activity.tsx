@@ -5,9 +5,9 @@
 
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { Colors, Spacing, FontSize, BorderRadius } from '../../src/constants/theme';
-import HistoryScreen from './history';
-import StatsScreen from './stats';
+import { Colors, Spacing, FontSize, BorderRadius } from '../../../src/constants/theme';
+import HistoryScreen from '../history';
+import StatsScreen from '../stats';
 
 type Segment = 'history' | 'stats';
 

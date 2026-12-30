@@ -106,29 +106,29 @@ ${urls}
 export function llmsTxt(): Response {
   const body = `# SplitCue
 
-> SplitCue is a running app with adaptive AI training plans and real-time voice coaching for interval workouts and pace tracking.
+> SplitCue is a running app for iPhone and Android with real-time audio pace announcements, voice-coached interval workouts, and heart rate monitor support.
 
 ## What SplitCue Does
 
-SplitCue is an iPhone and Android app for runners who want structured training. It builds AI training plans around a race or pace goal and adapts them after every run. During workouts it announces interval transitions, current pace, elapsed time, and countdown warnings through voice audio — so runners don't need to check their phone or watch.
+SplitCue is an iPhone and Android app for runners. During workouts it announces interval transitions, current pace, elapsed time, and countdown warnings through voice audio — so runners don't need to check their phone or watch. It can record heart rate from Bluetooth monitors and watches, and it also offers training plans, structured interval workouts, and an AI workout builder.
 
 ## Key Features
 
+- Real-time GPS pace tracking with voice announcements (min/mile or min/km)
+- Structured interval workouts with warmup, hard, easy, and cooldown phases
+- Heart rate from Bluetooth chest straps and watches that broadcast heart rate (Garmin, Polar, COROS, Amazfit, WHOOP, Wahoo, and more)
+- Configurable audio cues: voice, beeps, both, or silent with haptics
+- Target pace alerts on individual intervals
+- Background operation with screen locked
+- Music ducking during announcements
+- 11 built-in workout presets (5K Speed, Tempo Run, Fartlek, Hill Repeats, Run/Walk, etc.)
 - AI training plans for 5K, 10K, half marathon, marathon, custom distances, or a target pace, organized into training phases on a calendar
 - Adaptive plans: the AI coach reviews each completed plan workout and proposes changes to upcoming workouts, which the runner approves
 - Plan adjustments by chat or voice (e.g. "make this week easier", "swap days", "help me taper")
-- Heart rate from Bluetooth chest straps and watches that broadcast heart rate (Garmin, Polar, COROS, Amazfit, WHOOP, Wahoo, and more)
+- AI workout builder: describe a workout in plain English, get a structured plan
 - Route maps, elevation profiles, and pace by terrain (uphill, flat, downhill)
 - Strava upload, including heart rate
 - Personal records, awards, and progress trends
-- Real-time GPS pace tracking with voice announcements (min/mile or min/km)
-- Structured interval workouts with warmup, hard, easy, and cooldown phases
-- Configurable audio cues: voice, beeps, both, or silent with haptics
-- AI workout builder: describe a workout in plain English, get a structured plan
-- Target pace alerts on individual intervals
-- 11 built-in workout presets (5K Speed, Tempo Run, Fartlek, Hill Repeats, Run/Walk, etc.)
-- Background operation with screen locked
-- Music ducking during announcements
 - Workout sharing via links, including challenging a friend to beat a result
 - iOS Live Activities and home screen widgets
 - Cloud sync across devices
@@ -136,10 +136,10 @@ SplitCue is an iPhone and Android app for runners who want structured training. 
 
 ## Who It's For
 
-- Runners training for a 5K, 10K, half marathon, or marathon who want an adaptive plan
 - Interval runners doing speed work, tempo runs, fartlek, or hill repeats
-- Beginners using run/walk programs
 - Pace-conscious runners who want audio feedback without screen-checking
+- Beginners using run/walk programs
+- Runners training for a 5K, 10K, half marathon, or marathon who want an adaptive plan
 - Self-coached runners who want structured workout guidance
 
 ## Platforms

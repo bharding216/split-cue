@@ -1,12 +1,10 @@
 /**
- * FeedbackSheet — in-app feedback form presented as a bottom sheet modal.
- *
- * Categories: "Something isn't working", "I have an idea", "Other feedback"
- * Optional email + "I'm open to a follow-up" toggle.
+ * FeedbackSheet — personal in-app feedback conversation presented as a
+ * bottom sheet. Sentiment is optional and independent of written notes.
  * Submits to the submit-feedback edge function.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -15,43 +13,53 @@ import {
   TextInput,
   TouchableOpacity,
   ActivityIndicator,
-  KeyboardAvoidingView,
   Platform,
   Alert,
   Keyboard,
   ScrollView,
   Pressable,
+  Dimensions,
+  useWindowDimensions,
+  type KeyboardEvent,
 } from 'react-native';
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Constants from 'expo-constants';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors, Spacing, FontSize, BorderRadius } from '../constants/theme';
 import { SheetContainer } from './SheetContainer';
-import { hapticTap } from '../audio/haptics';
+import { hapticSuccess, hapticTap } from '../audio/haptics';
 import { track } from '../analytics/track';
-import { supabase } from '../analytics/supabaseClient';
 import { staticDeviceInfo, devicePlatform, deviceOsVersion } from '../analytics/deviceInfo';
-
-type FeedbackCategory = 'bug' | 'idea' | 'other';
-
-interface CategoryOption {
-  value: FeedbackCategory;
-  label: string;
-  icon: React.ComponentProps<typeof Ionicons>['name'];
-}
-
-const CATEGORIES: CategoryOption[] = [
-  { value: 'bug', label: 'Something isn\'t working', icon: 'bug-outline' },
-  { value: 'idea', label: 'I have an idea', icon: 'bulb-outline' },
-  { value: 'other', label: 'Other feedback', icon: 'chatbubble-outline' },
-];
-
-const PLACEHOLDER: Record<FeedbackCategory, string> = {
-  bug: 'What happened? What did you expect?',
-  idea: 'What would make SplitCue better?',
-  other: 'What\'s on your mind?',
-};
+import { invokeEdgeFunction } from '../ai/invokeEdgeFunction';
+import { useAuth } from '../contexts/AuthContext';
+import { useLargeText } from '../hooks/useLargeText';
+import {
+  beginFeedbackSubmit,
+  buildFeedbackSubmitBody,
+  canSubmitFeedback,
+  createInitialFeedbackForm,
+  FEEDBACK_PLACEHOLDER,
+  feedbackAnalyticsMetadata,
+  feedbackPrompt,
+  finishFeedbackSubmitFailure,
+  finishFeedbackSubmitSuccess,
+  followUpEmailError,
+  SENTIMENT_OPTIONS,
+  setFeedbackEmail,
+  setFeedbackMessage,
+  setFollowUp,
+  toggleSentiment,
+  type FeedbackFormState,
+  type FeedbackSentiment,
+} from '../feedback/feedbackForm';
 
 interface FeedbackSheetProps {
   visible: boolean;
@@ -62,108 +70,247 @@ interface FeedbackSheetProps {
 
 const FEEDBACK_COOLDOWN_KEY = 'feedback_last_submitted_at';
 const FEEDBACK_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes
+/** Matches SheetContainer drag-zone minHeight. */
+const SHEET_HANDLE_HEIGHT = 56;
+
+async function readFunctionErrorMessage(error: unknown): Promise<string | null> {
+  const context = (error as { context?: { json?: () => Promise<unknown> } })?.context;
+  if (context && typeof context.json === 'function') {
+    const body = await context.json().catch(() => null);
+    if (body && typeof body === 'object' && typeof (body as { error?: unknown }).error === 'string') {
+      return (body as { error: string }).error;
+    }
+  }
+  return null;
+}
+
+function WavingHand({ play }: { play: boolean }) {
+  const rotation = useSharedValue(0);
+
+  useEffect(() => {
+    rotation.value = 0;
+    if (!play) return;
+    rotation.value = withSequence(
+      withTiming(18, { duration: 140, reduceMotion: ReduceMotion.System }),
+      withTiming(-18, { duration: 140, reduceMotion: ReduceMotion.System }),
+      withTiming(18, { duration: 140, reduceMotion: ReduceMotion.System }),
+      withTiming(0, { duration: 160, reduceMotion: ReduceMotion.System }),
+    );
+  }, [play, rotation]);
+
+  const waveStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${rotation.value}deg` }],
+  }));
+
+  return (
+    <Animated.Text
+      style={[styles.waveHand, waveStyle]}
+      accessibilityElementsHidden
+      importantForAccessibility="no"
+    >
+      👋
+    </Animated.Text>
+  );
+}
 
 export function FeedbackSheet({ visible, onDismiss, screen }: FeedbackSheetProps) {
   const insets = useSafeAreaInsets();
-  const [category, setCategory] = useState<FeedbackCategory>('bug');
-  const [message, setMessage] = useState('');
-  const [email, setEmail] = useState('');
-  const [openToFollowup, setOpenToFollowup] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
+  const largeText = useLargeText();
+  const { height: windowHeight } = useWindowDimensions();
+  const { user } = useAuth();
+  const [form, setForm] = useState<FeedbackFormState>(() => createInitialFeedbackForm(user?.email));
   const [coolingDown, setCoolingDown] = useState(false);
+  const [emailTouched, setEmailTouched] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const messageRef = useRef<TextInput>(null);
+  const scrollRef = useRef<ScrollView>(null);
+  const openedRef = useRef(false);
+  const submittingLock = useRef(false);
 
-  // Check cooldown when the sheet opens.
-  useEffect(() => {
-    if (!visible) return;
-    AsyncStorage.getItem(FEEDBACK_COOLDOWN_KEY).then((ts) => {
-      if (ts && Date.now() - Number(ts) < FEEDBACK_COOLDOWN_MS) {
-        setCoolingDown(true);
-      } else {
-        setCoolingDown(false);
-      }
-    });
-  }, [visible]);
-
-  const reset = useCallback(() => {
-    setCategory('bug');
-    setMessage('');
-    setEmail('');
-    setOpenToFollowup(true);
-    setSubmitting(false);
-    setSubmitted(false);
+  const resetForm = useCallback((email?: string | null) => {
+    setForm(createInitialFeedbackForm(email));
+    setEmailTouched(false);
+    submittingLock.current = false;
   }, []);
 
-  const handleDismiss = useCallback(() => {
-    Keyboard.dismiss();
-    onDismiss();
-    // Reset after animation
-    setTimeout(reset, 300);
-  }, [onDismiss, reset]);
+  const resolvedEmail = emailTouched ? form.email : (form.email || user?.email || '');
+  const formWithEmail = useMemo(
+    () => ({ ...form, email: resolvedEmail }),
+    [form, resolvedEmail],
+  );
 
-  const handleSubmit = useCallback(async () => {
-    const trimmed = message.trim();
-    if (!trimmed) {
-      Alert.alert('Feedback', 'Please enter your feedback before submitting.');
+  useEffect(() => {
+    if (!visible) {
+      openedRef.current = false;
       return;
     }
 
+    if (!openedRef.current) {
+      openedRef.current = true;
+      resetForm(user?.email);
+      track('feedback_sheet_opened', { screen: screen ?? null });
+      AsyncStorage.getItem(FEEDBACK_COOLDOWN_KEY).then((ts) => {
+        if (ts && Date.now() - Number(ts) < FEEDBACK_COOLDOWN_MS) {
+          setCoolingDown(true);
+        } else {
+          setCoolingDown(false);
+        }
+      });
+    }
+  }, [visible, user?.email, screen, resetForm]);
+
+  useEffect(() => {
+    if (!visible) {
+      setKeyboardHeight(0);
+      return;
+    }
+
+    const updateKeyboardHeight = (event: KeyboardEvent) => {
+      const screenHeight = Dimensions.get('screen').height;
+      const { height, screenY } = event.endCoordinates;
+      const overlap = Math.max(
+        0,
+        windowHeight - screenY,
+        screenHeight - screenY,
+      );
+
+      // Keyboard is off-screen or fully dismissed. iOS still reports a
+      // non-zero height on some hide frames, so trust screenY here.
+      if (overlap <= 1 || screenY >= Math.min(windowHeight, screenHeight) - 1) {
+        setKeyboardHeight(0);
+        return;
+      }
+
+      setKeyboardHeight(Math.max(height, overlap));
+      requestAnimationFrame(() => {
+        scrollRef.current?.scrollToEnd({ animated: true });
+      });
+    };
+    const onHide = () => {
+      setKeyboardHeight(0);
+    };
+
+    const showSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
+      updateKeyboardHeight,
+    );
+    const didShowSub = Platform.OS === 'ios'
+      ? Keyboard.addListener('keyboardDidShow', updateKeyboardHeight)
+      : null;
+    const hideSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
+      onHide,
+    );
+    const frameSub = Platform.OS === 'ios'
+      ? Keyboard.addListener('keyboardWillChangeFrame', updateKeyboardHeight)
+      : null;
+
+    return () => {
+      showSub.remove();
+      didShowSub?.remove();
+      hideSub.remove();
+      frameSub?.remove();
+    };
+  }, [visible, windowHeight]);
+
+  const handleDismiss = useCallback(() => {
+    Keyboard.dismiss();
+    setKeyboardHeight(0);
+    onDismiss();
+    setTimeout(() => resetForm(user?.email), 300);
+  }, [onDismiss, resetForm, user?.email]);
+
+  const handleSentimentPress = useCallback((sentiment: FeedbackSentiment) => {
+    hapticTap();
+    setForm((current) => {
+      const next = toggleSentiment(current, sentiment);
+      track('feedback_sentiment_selected', {
+        sentiment: next.sentiment,
+        screen: screen ?? null,
+      });
+      return next;
+    });
+  }, [screen]);
+
+  const handleSubmit = useCallback(async () => {
+    if (submittingLock.current || coolingDown) return;
+
+    const emailError = followUpEmailError(formWithEmail);
+    if (emailError) {
+      Alert.alert('Feedback', emailError);
+      return;
+    }
+
+    const started = beginFeedbackSubmit(formWithEmail);
+    if (!started) return;
+
+    submittingLock.current = true;
     hapticTap();
     Keyboard.dismiss();
-    setSubmitting(true);
+    setForm(started);
 
     try {
       const info = staticDeviceInfo();
       const deviceModel = [info.manufacturer, info.model_name].filter(Boolean).join(' ') || null;
 
-      const { data: { session } } = await supabase.auth.getSession();
-
-      const res = await supabase.functions.invoke('submit-feedback', {
-        body: {
-          category,
-          message: trimmed,
-          email: openToFollowup && email.trim() ? email.trim() : null,
-          open_to_followup: openToFollowup,
-          app_version: Constants.expoConfig?.version ?? null,
+      const res = await invokeEdgeFunction('submit-feedback', {
+        body: buildFeedbackSubmitBody(formWithEmail, {
+          appVersion: Constants.expoConfig?.version ?? null,
           platform: devicePlatform(),
-          os_version: deviceOsVersion(),
-          device_model: deviceModel,
+          osVersion: deviceOsVersion(),
+          deviceModel,
           screen: screen ?? null,
-        },
+        }),
       });
 
       if (res.error) {
-        // Surface user-friendly server messages (quality gate / rate limit).
-        const serverMsg =
-          typeof res.error === 'object' && res.error?.context?.body
-            ? JSON.parse(res.error.context.body)?.error
-            : typeof res.error === 'string'
-              ? res.error
-              : null;
-        if (serverMsg) {
-          Alert.alert('Feedback', serverMsg, [{ text: 'OK' }]);
-          return;
-        }
-        throw res.error;
+        const serverMsg = await readFunctionErrorMessage(res.error);
+        track('feedback_submit_failed', feedbackAnalyticsMetadata(form, {
+          screen: screen ?? null,
+          reason: serverMsg ? 'server' : 'network',
+        }));
+        setForm((current) => finishFeedbackSubmitFailure(current));
+        Alert.alert(
+          serverMsg ? 'Feedback' : 'Couldn\'t send that',
+          serverMsg ?? 'Please check your connection and try again.',
+          [{ text: 'OK' }],
+        );
+        return;
       }
 
-      // Record cooldown timestamp.
       await AsyncStorage.setItem(FEEDBACK_COOLDOWN_KEY, String(Date.now()));
-
-      track('feedback_submitted', { category });
-      setSubmitted(true);
+      track('feedback_submitted', feedbackAnalyticsMetadata(form, { screen: screen ?? null }));
+      hapticSuccess();
+      setForm((current) => finishFeedbackSubmitSuccess(current));
     } catch (err) {
       console.error('Feedback submission failed:', err);
+      track('feedback_submit_failed', feedbackAnalyticsMetadata(form, {
+        screen: screen ?? null,
+        reason: 'network',
+      }));
+      setForm((current) => finishFeedbackSubmitFailure(current));
       Alert.alert(
-        'Couldn\'t send feedback',
+        'Couldn\'t send that',
         'Please check your connection and try again.',
         [{ text: 'OK' }],
       );
     } finally {
-      setSubmitting(false);
+      submittingLock.current = false;
     }
-  }, [category, message, email, openToFollowup, screen]);
+  }, [coolingDown, form, formWithEmail, screen]);
+
+  const submitEnabled = canSubmitFeedback(formWithEmail) && !coolingDown;
+  const emailError = followUpEmailError(formWithEmail);
+  const keyboardOpen = keyboardHeight > 0;
+  const keyboardGap = Spacing.sm;
+  const sheetPaddingBottom = keyboardOpen ? Spacing.md : insets.bottom + Spacing.lg;
+  const sheetMaxHeight = keyboardOpen
+    ? Math.max(240, windowHeight - keyboardHeight - keyboardGap - insets.top)
+    : windowHeight * 0.9;
+  const scrollMaxHeight = Math.max(
+    160,
+    sheetMaxHeight - SHEET_HANDLE_HEIGHT - sheetPaddingBottom,
+  );
 
   return (
     <Modal
@@ -173,20 +320,24 @@ export function FeedbackSheet({ visible, onDismiss, screen }: FeedbackSheetProps
       onRequestClose={handleDismiss}
       statusBarTranslucent
     >
-      <KeyboardAvoidingView
-        style={styles.overlay}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
+      <View style={[styles.overlay, keyboardOpen && { paddingBottom: keyboardHeight + keyboardGap }]}>
         <TouchableOpacity
           style={styles.backdrop}
           activeOpacity={1}
           onPress={handleDismiss}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
         />
         <SheetContainer
           onDismiss={handleDismiss}
-          style={[styles.sheet, { paddingBottom: insets.bottom + Spacing.lg }]}
+          style={[
+            styles.sheet,
+            {
+              maxHeight: sheetMaxHeight,
+              paddingBottom: sheetPaddingBottom,
+            },
+          ]}
         >
-          {/* Close button — always visible regardless of keyboard state */}
           <Pressable
             onPress={handleDismiss}
             hitSlop={12}
@@ -197,137 +348,158 @@ export function FeedbackSheet({ visible, onDismiss, screen }: FeedbackSheetProps
             <Ionicons name="close" size={24} color={Colors.textSecondary} />
           </Pressable>
 
-          {submitted ? (
+          {form.submitted ? (
             <View style={styles.successContainer}>
-              <Ionicons name="checkmark-circle" size={56} color={Colors.primary} />
-              <Text style={styles.successTitle}>Thanks for your feedback!</Text>
+              <Text style={styles.successTitle}>🙌 Thanks for helping me build SplitCue!</Text>
               <Text style={styles.successSub}>
-                {openToFollowup && email.trim()
-                  ? 'We\'ll follow up via email if we have questions.'
-                  : 'Your feedback helps shape SplitCue for runners everywhere.'}
+                I read every message, and feedback like yours helps shape what I build next.
               </Text>
+              <Text style={styles.successClose}>Happy training!</Text>
+              <Text style={styles.successSignoff}>— Brandon</Text>
               <TouchableOpacity
                 style={styles.doneBtn}
                 onPress={handleDismiss}
                 activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel="Done"
               >
                 <Text style={styles.doneBtnLabel}>Done</Text>
               </TouchableOpacity>
             </View>
           ) : (
             <ScrollView
+              ref={scrollRef}
+              style={[styles.scroll, keyboardOpen && { maxHeight: scrollMaxHeight }]}
               keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="interactive"
               showsVerticalScrollIndicator={false}
               bounces={false}
+              contentContainerStyle={styles.scrollContent}
             >
-              <Text style={styles.title}>Help improve SplitCue</Text>
+              <View style={styles.introRow}>
+                <Text style={styles.title} accessibilityRole="header">
+                  Hey, I&apos;m Brandon!
+                </Text>
+                <WavingHand play={visible} />
+              </View>
               <Text style={styles.subtitle}>
-                Your feedback goes directly to the developer.
+                I&apos;m a runner and the developer behind SplitCue. I&apos;m building the
+                workout app I&apos;ve always wanted, and I&apos;d love your help making it better.
               </Text>
 
-              {/* Category radio buttons */}
-              <View style={styles.categoryGroup}>
-                {CATEGORIES.map((opt) => {
-                  const selected = category === opt.value;
+              <Text style={styles.sectionLabel}>How&apos;s SplitCue treating you?</Text>
+              <View
+                style={[styles.sentimentRow, largeText && styles.sentimentRowCompact]}
+                accessibilityRole="radiogroup"
+                accessibilityLabel="How SplitCue is treating you"
+              >
+                {SENTIMENT_OPTIONS.map((opt) => {
+                  const selected = form.sentiment === opt.value;
                   return (
-                    <TouchableOpacity
+                    <Pressable
                       key={opt.value}
-                      style={styles.categoryRow}
-                      onPress={() => {
-                        hapticTap();
-                        setCategory(opt.value);
-                      }}
-                      activeOpacity={0.7}
-                      accessibilityRole="radio"
+                      style={[styles.sentimentOption, selected && styles.sentimentOptionSelected]}
+                      onPress={() => handleSentimentPress(opt.value)}
+                      accessibilityRole="button"
                       accessibilityState={{ selected }}
+                      accessibilityLabel={opt.label}
+                      accessibilityHint={selected ? 'Double tap to clear this selection' : undefined}
                     >
-                      <View style={[styles.radio, selected && styles.radioSelected]}>
-                        {selected && <View style={styles.radioDot} />}
-                      </View>
-                      <Text style={[styles.categoryLabel, selected && styles.categoryLabelSelected]}>
+                      <Text style={styles.sentimentEmoji}>{opt.emoji}</Text>
+                      <Text
+                        style={[styles.sentimentLabel, selected && styles.sentimentLabelSelected]}
+                        numberOfLines={2}
+                      >
                         {opt.label}
                       </Text>
-                    </TouchableOpacity>
+                    </Pressable>
                   );
                 })}
               </View>
 
-              {/* Message input */}
+              <Text style={styles.promptLabel}>{feedbackPrompt(form.sentiment)}</Text>
               <TextInput
                 ref={messageRef}
                 style={styles.messageInput}
-                placeholder={PLACEHOLDER[category]}
+                placeholder={FEEDBACK_PLACEHOLDER}
                 placeholderTextColor={Colors.textMuted}
-                value={message}
-                onChangeText={setMessage}
+                value={form.message}
+                onChangeText={(message) => setForm((current) => setFeedbackMessage(current, message))}
                 multiline
                 maxLength={5000}
                 textAlignVertical="top"
                 returnKeyType="default"
                 autoFocus={false}
+                accessibilityLabel={feedbackPrompt(form.sentiment)}
               />
 
-              {/* Follow-up toggle + email */}
               <TouchableOpacity
                 style={styles.followupRow}
                 onPress={() => {
                   hapticTap();
-                  setOpenToFollowup((v) => !v);
+                  setForm((current) => setFollowUp(current, !current.followUp));
                 }}
                 activeOpacity={0.7}
                 accessibilityRole="checkbox"
-                accessibilityState={{ checked: openToFollowup }}
+                accessibilityState={{ checked: form.followUp }}
+                accessibilityLabel="I'd love to hear back from you"
               >
                 <Ionicons
-                  name={openToFollowup ? 'checkmark-circle' : 'ellipse-outline'}
+                  name={form.followUp ? 'checkmark-circle' : 'ellipse-outline'}
                   size={24}
-                  color={openToFollowup ? Colors.primary : Colors.textMuted}
+                  color={form.followUp ? Colors.primary : Colors.textMuted}
                 />
-                <View style={styles.followupTextGroup}>
-                  <Text style={styles.followupLabel}>Notify me when it's done</Text>
-                  <Text style={styles.followupHint}>
-                    We'll email you once we've addressed your feedback.
-                  </Text>
-                </View>
+                <Text style={styles.followupLabel}>I&apos;d love to hear back from you</Text>
               </TouchableOpacity>
 
-              {openToFollowup && (
-                <TextInput
-                  style={styles.emailInput}
-                  placeholder="Email address"
-                  placeholderTextColor={Colors.textMuted}
-                  value={email}
-                  onChangeText={setEmail}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  maxLength={254}
-                />
+              {form.followUp && (
+                <View>
+                  <TextInput
+                    style={[styles.emailInput, emailError ? styles.emailInputInvalid : null]}
+                    placeholder="Email address"
+                    placeholderTextColor={Colors.textMuted}
+                    value={resolvedEmail}
+                    onChangeText={(email) => {
+                      setEmailTouched(true);
+                      setForm((current) => setFeedbackEmail(current, email));
+                    }}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    maxLength={254}
+                    accessibilityLabel="Email address"
+                  />
+                  {emailError && resolvedEmail.trim().length > 0 ? (
+                    <Text style={styles.emailError}>{emailError}</Text>
+                  ) : null}
+                </View>
               )}
 
-              {/* Submit button */}
               {coolingDown ? (
                 <View style={[styles.submitBtn, styles.submitBtnDisabled]}>
                   <Text style={styles.submitBtnLabel}>Please wait a few minutes</Text>
                 </View>
               ) : (
                 <TouchableOpacity
-                  style={[styles.submitBtn, submitting && styles.submitBtnDisabled]}
+                  style={[styles.submitBtn, !submitEnabled && styles.submitBtnDisabled]}
                   onPress={handleSubmit}
-                  disabled={submitting || !message.trim()}
+                  disabled={!submitEnabled}
                   activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel="Send to Brandon"
+                  accessibilityState={{ disabled: !submitEnabled, busy: form.submitting }}
                 >
-                  {submitting ? (
+                  {form.submitting ? (
                     <ActivityIndicator color={Colors.background} size="small" />
                   ) : (
-                    <Text style={styles.submitBtnLabel}>Send Feedback</Text>
+                    <Text style={styles.submitBtnLabel}>Send to Brandon</Text>
                   )}
                 </TouchableOpacity>
               )}
             </ScrollView>
           )}
         </SheetContainer>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }
@@ -338,7 +510,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   backdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0,0,0,0.6)',
   },
   sheet: {
@@ -347,6 +519,11 @@ const styles = StyleSheet.create({
     borderTopRightRadius: BorderRadius.xl,
     paddingHorizontal: Spacing.lg,
     maxHeight: '90%',
+    overflow: 'hidden',
+  },
+  scroll: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
   closeBtn: {
     position: 'absolute',
@@ -360,58 +537,82 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-
+  scrollContent: {
+    paddingBottom: Spacing.sm,
+  },
+  introRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    paddingRight: 40,
+    marginBottom: 4,
+  },
   title: {
+    flexShrink: 1,
     fontSize: FontSize.lg,
     fontWeight: '700',
     color: Colors.textPrimary,
-    marginBottom: 4,
+  },
+  waveHand: {
+    fontSize: FontSize.lg,
   },
   subtitle: {
     fontSize: FontSize.sm,
-    color: Colors.textMuted,
+    color: Colors.textSecondary,
+    lineHeight: 20,
     marginBottom: Spacing.md,
+    paddingRight: Spacing.sm,
   },
-
-  // Category radios
-  categoryGroup: {
-    gap: Spacing.xs,
-    marginBottom: Spacing.md,
+  sectionLabel: {
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: Spacing.sm,
   },
-  categoryRow: {
+  sentimentRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    paddingVertical: 6,
+    gap: 6,
+    marginBottom: Spacing.md,
   },
-  radio: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    borderWidth: 2,
-    borderColor: Colors.textMuted,
+  sentimentRowCompact: {
+    gap: 4,
+  },
+  sentimentOption: {
+    flex: 1,
+    minWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: 2,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    borderColor: Colors.surfaceLight,
+    backgroundColor: Colors.background,
   },
-  radioSelected: {
+  sentimentOptionSelected: {
     borderColor: Colors.primary,
+    backgroundColor: 'rgba(74, 222, 128, 0.14)',
   },
-  radioDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: Colors.primary,
+  sentimentEmoji: {
+    fontSize: 26,
+    marginBottom: 4,
   },
-  categoryLabel: {
-    fontSize: FontSize.md,
-    color: Colors.textSecondary,
+  sentimentLabel: {
+    fontSize: 11,
+    lineHeight: 13,
+    color: Colors.textMuted,
+    textAlign: 'center',
   },
-  categoryLabelSelected: {
-    color: Colors.textPrimary,
+  sentimentLabelSelected: {
+    color: Colors.primary,
     fontWeight: '600',
   },
-
-  // Message input
+  promptLabel: {
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+    marginBottom: Spacing.sm,
+  },
   messageInput: {
     backgroundColor: Colors.background,
     borderRadius: BorderRadius.md,
@@ -424,26 +625,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.surfaceLight,
   },
-
-  // Follow-up
   followupRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.sm,
-    marginBottom: Spacing.sm,
-  },
-  followupTextGroup: {
-    flex: 1,
+    marginBottom: Spacing.md,
   },
   followupLabel: {
+    flex: 1,
     fontSize: FontSize.md,
     color: Colors.textPrimary,
     fontWeight: '500',
-  },
-  followupHint: {
-    fontSize: FontSize.xs,
-    color: Colors.textMuted,
-    marginTop: 2,
   },
   emailInput: {
     backgroundColor: Colors.background,
@@ -455,8 +647,15 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.surfaceLight,
   },
-
-  // Submit
+  emailInputInvalid: {
+    borderColor: Colors.danger,
+  },
+  emailError: {
+    fontSize: FontSize.xs,
+    color: Colors.danger,
+    marginBottom: Spacing.sm,
+    marginTop: -4,
+  },
   submitBtn: {
     backgroundColor: Colors.primary,
     borderRadius: BorderRadius.md,
@@ -472,8 +671,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: Colors.background,
   },
-
-  // Success
   successContainer: {
     alignItems: 'center',
     paddingVertical: Spacing.xl,
@@ -489,7 +686,19 @@ const styles = StyleSheet.create({
     fontSize: FontSize.sm,
     color: Colors.textSecondary,
     textAlign: 'center',
-    paddingHorizontal: Spacing.lg,
+    paddingHorizontal: Spacing.md,
+    lineHeight: 20,
+  },
+  successClose: {
+    fontSize: FontSize.md,
+    color: Colors.textPrimary,
+    textAlign: 'center',
+    marginTop: Spacing.xs,
+  },
+  successSignoff: {
+    fontSize: FontSize.sm,
+    color: Colors.textSecondary,
+    textAlign: 'center',
   },
   doneBtn: {
     marginTop: Spacing.md,

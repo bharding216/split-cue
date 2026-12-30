@@ -131,7 +131,7 @@ export function ConfigureSessionProvider({ children }: { children: React.ReactNo
         if (found) {
           setWorkout(found);
           setOriginal(found);
-          setMeta({ source: 'saved_template', templateId: found.id });
+          setMeta({ source: 'saved_template', templateId: found.id, templateCreatedAt: found.createdAt });
         }
       });
     }

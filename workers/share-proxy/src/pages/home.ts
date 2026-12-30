@@ -9,9 +9,9 @@ export function homePage(): string {
   return renderPage(
     {
       title:
-        'SplitCue — Adaptive Training Plans and Real-Time Voice Coaching for Runners',
+        'SplitCue — Real-Time Voice Coaching for Runners',
       description:
-        'SplitCue is a running app for iPhone and Android with adaptive AI training plans, real-time audio pace announcements, voice-coached interval workouts, heart rate monitor support, and an AI workout builder. Available on the App Store and Google Play.',
+        'SplitCue is a running app for iPhone and Android with real-time audio pace announcements, voice-coached interval workouts, and heart rate monitor support. Available on the App Store and Google Play.',
       path: '/',
     },
     `

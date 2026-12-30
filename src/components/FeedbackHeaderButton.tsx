@@ -1,5 +1,5 @@
 /**
- * FeedbackHeaderButton — small message icon for the navigation header.
+ * FeedbackHeaderButton — help and feedback icon for the navigation header.
  *
  * Two exports:
  *
@@ -15,8 +15,8 @@
 
 import React, { useCallback, useState } from 'react';
 import { Pressable, StyleSheet } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
 import { FeedbackSheet } from './FeedbackSheet';
+import { HelpFeedbackIcon } from './HelpFeedbackIcon';
 import { hapticTap } from '../audio/haptics';
 import { Colors } from '../constants/theme';
 
@@ -39,9 +39,9 @@ export function FeedbackHeaderButton({ screen }: FeedbackHeaderButtonProps) {
         hitSlop={8}
         style={styles.pressable}
         accessibilityRole="button"
-        accessibilityLabel="Send feedback"
+        accessibilityLabel="Help and feedback"
       >
-        <Ionicons name="chatbubble-outline" size={22} color={Colors.textSecondary} />
+        <HelpFeedbackIcon size={28} color={Colors.textPrimary} />
       </Pressable>
       <FeedbackSheet
         visible={visible}
@@ -68,9 +68,9 @@ export function useFeedbackButton(screen?: string) {
       hitSlop={8}
       style={styles.pressable}
       accessibilityRole="button"
-      accessibilityLabel="Send feedback"
+      accessibilityLabel="Help and feedback"
     >
-      <Ionicons name="chatbubble-outline" size={22} color={Colors.black} />
+      <HelpFeedbackIcon size={28} color={Colors.textPrimary} />
     </Pressable>
   );
 

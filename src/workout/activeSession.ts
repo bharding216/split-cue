@@ -51,6 +51,10 @@ export interface ActiveSessionSnapshot {
   appState?: string;
   /** Activity type for the session (absent means 'running'). */
   activityType?: import('./activityType').ActivityType;
+  /** Audio mute override state, persisted for crash recovery. */
+  audioMute?: import('./workoutTypes').AudioMuteOverride;
+  /** Whether the workout structure was edited mid-run. */
+  hasBeenEdited?: boolean;
 }
 
 /** Runner state rebuilt from a snapshot, always paused. */
