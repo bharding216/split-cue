@@ -101,9 +101,10 @@ export default async function RetentionPage() {
       </header>
 
       <p className="mb-6 max-w-3xl text-sm text-gray-500">
-        A run counts when the runner finished it, or stopped after at least half the planned time
-        (10 minutes for open-ended runs). A runner &quot;came back&quot; when they logged another
-        run at least 6 hours after their first. Production devices only.
+        A run counts as meaningful exercise when the client marks it qualifying, or when a
+        legacy event finished the workout, covered at least half the plan, or lasted 10 minutes.
+        Prescribed completion is tracked separately. A runner &quot;came back&quot; when they logged
+        another run at least 6 hours after their first. Production devices only.
       </p>
 
       <section className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-4">

@@ -32,6 +32,13 @@ import {
 import { hapticTap } from '../../../../src/audio/haptics';
 import { isInternalBuild } from '../../../../src/diagnostics/internalFlags';
 import { settingsHref } from '../../../../src/navigation/settingsRoutes';
+import { useDeviceCapabilities } from '../../../../src/hooks/useDeviceCapabilities';
+import { settingsLocationStatus } from '../../../../src/readiness/evaluateWorkoutReadiness';
+import { resolveReadinessAction } from '../../../../src/readiness/resolveReadinessAction';
+import { SettingsCapabilityHint } from '../../../../src/components/SettingsCapabilityHint';
+import {
+  requestForegroundLocationAccess,
+} from '../../../../src/pace/locationPermission';
 
 const ALGORITHM_OPTIONS: { value: DistanceAlgorithm; label: string; desc: string }[] = [
   { value: 'speed', label: 'Speed integration', desc: 'Production default — Doppler speed × time' },
@@ -50,17 +57,31 @@ export default function PaceSettingsScreen() {
   const segments = useSegments();
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [smoothingOpen, setSmoothingOpen] = useState(false);
+  const { capabilities, refresh } = useDeviceCapabilities();
+  const gpsStatus = settingsLocationStatus(capabilities, settings.paceTrackingEnabled);
 
   useFocusEffect(
     useCallback(() => {
       loadSettings().then(setSettings);
-    }, []),
+      refresh().catch(() => {});
+    }, [refresh]),
   );
 
   const update = async (partial: Partial<AppSettings>) => {
     const next = { ...settings, ...partial };
     setSettings(next);
     await saveSettings(next);
+  };
+
+  const handleGpsToggle = async (on: boolean) => {
+    hapticTap();
+    await update({ paceTrackingEnabled: on });
+    if (!on) return;
+    const next = await refresh();
+    if (next.location.foreground !== 'granted' && next.location.foreground !== 'blocked') {
+      await requestForegroundLocationAccess();
+      await refresh();
+    }
   };
 
   const windowOption = WINDOW_OPTIONS.find((o) => o.value === settings.paceWindow) ?? WINDOW_OPTIONS[1];
@@ -74,19 +95,32 @@ export default function PaceSettingsScreen() {
         <Ionicons name="navigate-outline" size={22} color={Colors.textSecondary} />
         <View style={styles.settingBody}>
           <Text style={styles.settingLabel}>GPS tracking</Text>
-          <Text style={styles.settingHint}>Required to record pace, distance and route.</Text>
+          <Text style={styles.settingHint}>Track your pace, distance, and route.</Text>
         </View>
         <Switch
           value={settings.paceTrackingEnabled}
-          onValueChange={(on) => {
-            hapticTap();
-            update({ paceTrackingEnabled: on });
-          }}
+          onValueChange={handleGpsToggle}
           trackColor={{ false: Colors.surfaceLight, true: Colors.primaryDim }}
           thumbColor={Colors.white}
           accessibilityLabel="GPS tracking"
         />
       </View>
+
+      {settings.paceTrackingEnabled && gpsStatus.kind !== 'off' && gpsStatus.kind !== 'checking' ? (
+        <SettingsCapabilityHint
+          kind={gpsStatus.kind}
+          title={gpsStatus.title}
+          description={gpsStatus.description}
+          actionLabel={gpsStatus.actionLabel}
+          onAction={
+            gpsStatus.actionType
+              ? () => {
+                  resolveReadinessAction(gpsStatus.actionType!).then(() => refresh()).catch(() => {});
+                }
+              : undefined
+          }
+        />
+      ) : null}
 
       {settings.paceTrackingEnabled && (
         <>

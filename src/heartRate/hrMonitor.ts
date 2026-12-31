@@ -87,6 +87,25 @@ async function waitForPoweredOn(m: BleManager): Promise<State> {
 
 export type BluetoothStatus = 'ready' | 'off' | 'unauthorized' | 'unsupported';
 
+/**
+ * Current Bluetooth availability. Never prompts.
+ * On iOS the manager is created only after the user has used heart rate, because
+ * creating it shows the system permission dialog.
+ */
+export async function getBluetoothStatus(): Promise<BluetoothStatus | 'unknown'> {
+  if (Platform.OS !== 'ios' && Platform.OS !== 'android') return 'unsupported';
+  if (Platform.OS === 'android' && !(await hasBluetoothPermissions())) return 'unauthorized';
+  if (manager === undefined && Platform.OS === 'ios') return 'unknown';
+  const m = getManager();
+  if (!m) return 'unsupported';
+  const state = await m.state();
+  if (state === State.PoweredOn) return 'ready';
+  if (state === State.Unauthorized) return 'unauthorized';
+  if (state === State.Unsupported) return 'unsupported';
+  if (state === State.PoweredOff) return 'off';
+  return 'unknown';
+}
+
 /** Ask for Bluetooth access. Android needs runtime permissions; iOS prompts when the manager is created. */
 export async function requestBluetoothAccess(): Promise<BluetoothStatus> {
   if (Platform.OS === 'android') {

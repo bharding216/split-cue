@@ -55,6 +55,8 @@ import { NewRecordsBanner } from '../../src/components/PersonalBests';
 import { RunSplits } from '../../src/components/RunSplits';
 import { HeartRateSection } from '../../src/components/HeartRateSection';
 import { useSubscription } from '../../src/contexts/SubscriptionContext';
+import { useTrainingPlan } from '../../src/contexts/TrainingPlanContext';
+import { firstSearchParam } from '../../src/navigation/runRoutes';
 import { trackHr } from '../../src/analytics/hrEvents';
 import { RunWeatherCard } from '../../src/components/RunWeatherCard';
 import { attachRunWeather } from '../../src/weather/weatherService';
@@ -324,8 +326,9 @@ function computeAccuracyStats(route: CompletedWorkout['route']) {
 // ── Main Screen ──────────────────────────────────────────────
 
 export default function RunDetailsScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, name } = useLocalSearchParams<{ id: string; name?: string | string[] }>();
   const router = useRouter();
+  const { history } = useTrainingPlan();
   const { width: screenWidth } = useWindowDimensions();
   const large = useLargeText();
   const { tier, loading: subscriptionLoading } = useSubscription();
@@ -335,6 +338,11 @@ export default function RunDetailsScreen() {
   const [loading, setLoading] = useState(true);
 
   const chartWidth = screenWidth - Spacing.lg * 2;
+  const headerTitle =
+    run?.workoutName?.trim() ||
+    firstSearchParam(name)?.trim() ||
+    history.find((entry) => entry.id === id)?.workoutName?.trim() ||
+    '';
 
   const [statsRecords, setStatsRecords] = useState<PersonalRecord[]>([]);
   const [runRecords, setRunRecords] = useState<PersonalRecord[]>([]);
@@ -453,19 +461,27 @@ export default function RunDetailsScreen() {
 
   if (loading) {
     return (
-      <View style={styles.centered}>
-        <ActivityIndicator color={Colors.primary} size="large" />
-      </View>
+      <>
+        <Stack.Screen options={{ title: headerTitle, headerBackTitle: 'Activity' }} />
+        <Stack.Screen.BackButton>Activity</Stack.Screen.BackButton>
+        <View style={styles.centered}>
+          <ActivityIndicator color={Colors.primary} size="large" />
+        </View>
+      </>
     );
   }
 
   if (!run) {
     return (
-      <View style={styles.centered}>
-        <Ionicons name="alert-circle-outline" size={48} color={Colors.textMuted} />
-        <Text style={styles.emptyTitle}>Workout not found</Text>
-        <Text style={styles.emptyText}>This workout may have been deleted.</Text>
-      </View>
+      <>
+        <Stack.Screen options={{ title: headerTitle, headerBackTitle: 'Activity' }} />
+        <Stack.Screen.BackButton>Activity</Stack.Screen.BackButton>
+        <View style={styles.centered}>
+          <Ionicons name="alert-circle-outline" size={48} color={Colors.textMuted} />
+          <Text style={styles.emptyTitle}>Workout not found</Text>
+          <Text style={styles.emptyText}>This workout may have been deleted.</Text>
+        </View>
+      </>
     );
   }
 
@@ -473,10 +489,11 @@ export default function RunDetailsScreen() {
     <>
       <Stack.Screen
         options={{
-          title: run.workoutName,
+          title: headerTitle || run.workoutName,
+          headerBackTitle: 'Activity',
         }}
       />
-      <Stack.Screen.BackButton>Training</Stack.Screen.BackButton>
+      <Stack.Screen.BackButton>Activity</Stack.Screen.BackButton>
       <ScrollView
         style={styles.container}
         contentContainerStyle={styles.content}

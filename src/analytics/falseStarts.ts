@@ -32,6 +32,7 @@ interface FalseStart {
   workoutName: string;
   workoutContext: Record<string, unknown>;
   settings: AppSettings;
+  workoutSessionId?: string;
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -81,5 +82,6 @@ export async function takeRestartContext(
     settings_changes: settingKeys,
     settings_changes_from: Object.fromEntries(settingKeys.map((k) => [k, previous.settings[k]])),
     settings_changes_to: Object.fromEntries(settingKeys.map((k) => [k, settings[k]])),
+    previous_workout_session_id: previous.workoutSessionId ?? null,
   };
 }

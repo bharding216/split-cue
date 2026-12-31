@@ -66,7 +66,7 @@ export function PreWorkoutCountdown({
 
 const styles = StyleSheet.create({
   overlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: Colors.background,
     alignItems: 'center',
     justifyContent: 'center',

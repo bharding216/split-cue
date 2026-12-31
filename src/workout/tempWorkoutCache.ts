@@ -47,6 +47,8 @@ export interface TempWorkoutMeta {
   originalRunCompletedAt?: number;
   /** Scheduled date string (YYYY-MM-DD) for calendar workouts. */
   plannedDate?: string;
+  /** Pre-workout exploration ID associated with the eventual execution. */
+  preparationId?: string;
 }
 
 interface CacheEntry {

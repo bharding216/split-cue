@@ -30,6 +30,7 @@ export default function TabLayout() {
           fontWeight: '600',
         },
         headerShown: false,
+        sceneStyle: { backgroundColor: Colors.background },
       }}
     >
       <Tabs.Screen
@@ -61,7 +62,6 @@ export default function TabLayout() {
       {/* Hidden — merged into Activity tab */}
       <Tabs.Screen name="training" options={{ href: null }} />
       <Tabs.Screen name="history" options={{ href: null }} />
-      <Tabs.Screen name="stats" options={{ href: null }} />
     </Tabs>
   );
 }

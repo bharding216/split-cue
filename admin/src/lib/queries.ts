@@ -19,6 +19,7 @@ export type WorkoutCompletionStats = {
   startedPeriod: number;
   completedPeriod: number;
   completionRate: number;
+  unmatchedPeriod: number;
 };
 
 export type FunnelStep = {
@@ -277,6 +278,7 @@ export async function getEngagementStats(): Promise<EngagementStats> {
 
 /**
  * Workout started/completed stats (today + last 7 days).
+ * Counts paired sessions from workout_lifecycle_matches.
  */
 export async function getWorkoutCompletionStats(): Promise<WorkoutCompletionStats> {
   const supabase = createServiceClient();
@@ -289,6 +291,7 @@ export async function getWorkoutCompletionStats(): Promise<WorkoutCompletionStat
     startedPeriod: row?.started_period ?? 0,
     completedPeriod: row?.completed_period ?? 0,
     completionRate: row?.completion_rate ?? 0,
+    unmatchedPeriod: row?.unmatched_period ?? 0,
   };
 }
 
@@ -337,7 +340,7 @@ export async function getTrainingPlanStats(days = 30): Promise<TrainingPlanStats
 }
 
 /**
- * Workouts started and completed per day (last N days).
+ * Workouts started and completed per day (last N days), paired by session.
  */
 export async function getWorkoutsOverTime(days = 30): Promise<DailyWorkoutCount[]> {
   const supabase = createServiceClient();

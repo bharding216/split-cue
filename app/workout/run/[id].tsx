@@ -57,7 +57,7 @@ import {
   AUTO_TIME_STEP_LABEL,
   AUTO_DISTANCE_STEP_LABEL,
 } from '../../../src/components/CueScheduleControls';
-import { loadWorkouts, loadSettings, saveSettings, normalizeSettings, markWorkoutUsed } from '../../../src/workout/workoutStorage';
+import { loadWorkouts, saveSettings, normalizeSettings, markWorkoutUsed } from '../../../src/workout/workoutStorage';
 import { saveIndoorBikeConfig, loadIndoorBikeConfig } from '../../../src/workout/quickStartDefaults';
 import { loadSettingsForWorkout } from '../../../src/workout/workoutSettings';
 import { getTempWorkout, getTempWorkoutMeta, clearTempWorkout, setTempWorkout } from '../../../src/workout/tempWorkoutCache';
@@ -102,6 +102,7 @@ import { track } from '../../../src/analytics/track';
 import { requestReviewAfterRun } from '../../../src/review/storeReview';
 import { requestCalendarDate } from '../../../src/navigation/calendarFocus';
 import { activityCalendarHref } from '../../../src/navigation/activityRoutes';
+import { runDetailsHref } from '../../../src/navigation/runRoutes';
 import { loadHistory } from '../../../src/workout/workoutStorage';
 import { useTrainingPlan } from '../../../src/contexts/TrainingPlanContext';
 import { RunReviewCard } from '../../../src/components/RunReviewCard';
@@ -207,6 +208,8 @@ export default function ActiveWorkoutScreen() {
         workout_source: resolveWorkoutSource(meta),
         workout_origin: w.origin ?? 'manual',
         workout_category: categorizeWorkout(w),
+        preparation_id: meta?.preparationId ?? null,
+        activity_type: resolveActivityType(w.activityType),
       });
 
     const cached = getTempWorkout(id!);
@@ -662,7 +665,7 @@ function ActiveWorkoutInner({
     annotations.flush();
     startAutoUploadRef.current();
     requestReviewAfterRun({ completed: runner.runCompleted, feel: selectedFeel });
-    router.replace(`/run/${entryId}` as any);
+    router.replace(runDetailsHref(entryId, workout.name) as any);
   }, [annotations, router, runner.completedEntryId, runner.runCompleted, selectedFeel]);
 
   // ── Sharing ──
@@ -1379,8 +1382,22 @@ function ActiveWorkoutInner({
         {capabilities.supportsGps &&
           needsGps &&
           !runner.isPaceTracking &&
-          locationAccess === 'blocked' && (
+          locationAccess &&
+          locationAccess !== 'granted' && (
           <GpsOffBanner />
+        )}
+
+        {capabilities.supportsGps &&
+          needsGps &&
+          runner.isDistanceInterval &&
+          state.phase === 'running' &&
+          !runner.isPaceTracking &&
+          runner.intervalElapsedSeconds >= 20 && (
+          <DistanceStuckBanner onSkip={runner.skip} />
+        )}
+
+        {runner.heartRate?.connection === 'lost' && (
+          <HrLostBanner />
         )}
 
         {runner.heartRate && (
@@ -2359,6 +2376,42 @@ function GpsOffBanner() {
       >
         <Text style={gpsOffStyles.fixBtnText}>Fix in Settings</Text>
       </TouchableOpacity>
+    </View>
+  );
+}
+
+function DistanceStuckBanner({ onSkip }: { onSkip: () => void }) {
+  return (
+    <View style={gpsOffStyles.container}>
+      <View style={gpsOffStyles.row}>
+        <Ionicons name="navigate-outline" size={16} color={Colors.warning} />
+        <Text style={gpsOffStyles.title}>Distance isn&apos;t updating</Text>
+      </View>
+      <Text style={gpsOffStyles.body}>
+        This interval advances by distance. Skip it if GPS isn&apos;t available, or restore location access.
+      </Text>
+      <TouchableOpacity
+        style={gpsOffStyles.fixBtn}
+        onPress={onSkip}
+        activeOpacity={0.7}
+        hitSlop={8}
+      >
+        <Text style={gpsOffStyles.fixBtnText}>Skip interval</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+function HrLostBanner() {
+  return (
+    <View style={gpsOffStyles.container}>
+      <View style={gpsOffStyles.row}>
+        <Ionicons name="heart-outline" size={16} color={Colors.warning} />
+        <Text style={gpsOffStyles.title}>Heart rate monitor disconnected</Text>
+      </View>
+      <Text style={gpsOffStyles.body}>
+        SplitCue is trying to reconnect. Heart rate guidance will resume when readings return.
+      </Text>
     </View>
   );
 }

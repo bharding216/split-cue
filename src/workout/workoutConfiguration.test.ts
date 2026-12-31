@@ -10,7 +10,12 @@ import {
   workoutConfigurationsEqual,
   workoutExecutionKey,
 } from './workoutConfiguration';
-import { dismissDisposition, dismissRequiresConfirmation, restoreConfigureDraft } from './configureLifecycle';
+import {
+  dismissDisposition,
+  dismissRequiresConfirmation,
+  restoreConfigureDraft,
+  shouldConfirmPresetReplace,
+} from './configureLifecycle';
 import { quickStartFactory } from './quickStartFactory';
 import { presetsForType } from './quickStartPresets';
 
@@ -82,6 +87,35 @@ describe('workout configuration identity', () => {
     const threePointOneMiles = Math.round(3.1 * METERS_PER_MILE);
     assert.equal(workoutExecutionKey(fiveK), workoutExecutionKey(sameFromKmEntry));
     assert.notEqual(threePointOneMiles, 5000);
+  });
+
+  it('preserves half-meter race distances in configuration identity', () => {
+    const half = easyRun({
+      name: 'Half marathon',
+      targetDistanceMeters: 21097.5,
+      blocks: [
+        {
+          id: 'a',
+          blockType: 'segment',
+          segmentType: 'run',
+          target: { type: 'distance', distanceMeters: 21097.5 },
+        },
+      ],
+    });
+    const same = easyRun({
+      name: 'Half marathon',
+      targetDistanceMeters: 21097.5,
+      blocks: [
+        {
+          id: 'b',
+          blockType: 'segment',
+          segmentType: 'run',
+          target: { type: 'distance', distanceMeters: 21097.5 },
+        },
+      ],
+    });
+    assert.equal(workoutExecutionKey(half), workoutExecutionKey(same));
+    assert.match(workoutExecutionKey(half), /21097\.5/);
   });
 
   it('treats missing optional defaults as equivalent to their effective values', () => {
@@ -313,5 +347,64 @@ describe('restoreConfigureDraft', () => {
     const loaded = easyRun({ id: 'loaded' });
     const restored = restoreConfigureDraft(loaded, { workout: easyRun({ id: 'draft' }), baseline: loaded });
     assert.equal(restored.workout.id, 'loaded');
+  });
+
+  it('keeps the last-used workout when a leftover draft is from an older baseline', () => {
+    const factory = easyRun({ id: 'factory' });
+    const previousEdit = easyRun({
+      id: 'old-draft',
+      blocks: [
+        {
+          id: 'seg-2',
+          blockType: 'segment',
+          segmentType: 'run',
+          label: 'Easy Run',
+          target: { type: 'time', durationSeconds: 2400 },
+          intensity: 'easy',
+        },
+      ],
+    });
+    const latest = easyRun({
+      id: 'latest',
+      blocks: [
+        {
+          id: 'seg-3',
+          blockType: 'segment',
+          segmentType: 'run',
+          label: 'Easy Run',
+          target: { type: 'time', durationSeconds: 2700 },
+          intensity: 'easy',
+        },
+      ],
+    });
+    const restored = restoreConfigureDraft(latest, { workout: previousEdit, baseline: factory });
+    assert.equal(restored.workout.id, 'latest');
+    assert.equal(
+      restored.workout.blocks[0].blockType === 'segment' && restored.workout.blocks[0].target.type === 'time'
+        ? restored.workout.blocks[0].target.durationSeconds
+        : null,
+      2700,
+    );
+  });
+});
+
+describe('shouldConfirmPresetReplace', () => {
+  it('asks before a preset replaces a customized workout', () => {
+    const baseline = presetsForType('tempo').find((item) => item.id === 'tempo_20')!.build();
+    const customized = {
+      ...baseline,
+      blocks: baseline.blocks.map((block) =>
+        block.blockType === 'segment' && block.label === 'Tempo'
+          ? { ...block, target: { type: 'time' as const, durationSeconds: 1500 } }
+          : block,
+      ),
+    };
+    assert.equal(shouldConfirmPresetReplace(customized, baseline), true);
+  });
+
+  it('lets an unchanged preset switch without confirmation', () => {
+    const baseline = presetsForType('tempo').find((item) => item.id === 'tempo_20')!.build();
+    const rebuilt = presetsForType('tempo').find((item) => item.id === 'tempo_20')!.build();
+    assert.equal(shouldConfirmPresetReplace(rebuilt, baseline), false);
   });
 });

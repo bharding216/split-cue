@@ -26,34 +26,61 @@ export type { QuickStartFactoryOpts } from './quickStartFactory';
 const DEFAULTS_KEY = '@pacecue/quick_start_defaults';
 const INDOOR_BIKE_DEFAULTS_KEY = '@pacecue/indoor_bike_defaults';
 
+let defaultsLock: Promise<void> = Promise.resolve();
+const memoryDefaults = new Map<QuickStartType, WorkoutDefinition>();
+
+function withDefaultsLock<T>(fn: () => Promise<T>): Promise<T> {
+  let release: () => void;
+  const next = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const prev = defaultsLock;
+  defaultsLock = next;
+  return prev.then(fn).finally(() => release!());
+}
+
+function freshDefault(saved: WorkoutDefinition): WorkoutDefinition {
+  const migrated = migrateToBlockModel(saved);
+  return { ...migrated, id: generateId(), createdAt: Date.now(), updatedAt: Date.now() };
+}
+
 /**
  * Load the last-used default for a Quick Start type.
  * Returns undefined if no previous configuration has been saved.
  * Migrates old-format saved defaults to the new block model.
  */
 export async function loadQuickStartDefault(type: QuickStartType): Promise<WorkoutDefinition | undefined> {
-  const raw = await AsyncStorage.getItem(DEFAULTS_KEY);
-  if (!raw) return undefined;
-  try {
-    const map: Record<string, any> = JSON.parse(raw);
-    const saved = map[type];
-    if (!saved) return undefined;
-    const migrated = migrateToBlockModel(saved);
-    return { ...migrated, id: generateId(), createdAt: Date.now(), updatedAt: Date.now() };
-  } catch {
-    return undefined;
-  }
+  return withDefaultsLock(async () => {
+    const cached = memoryDefaults.get(type);
+    if (cached) return freshDefault(cached);
+
+    const raw = await AsyncStorage.getItem(DEFAULTS_KEY);
+    if (!raw) return undefined;
+    try {
+      const map: Record<string, any> = JSON.parse(raw);
+      const saved = map[type];
+      if (!saved) return undefined;
+      memoryDefaults.set(type, saved);
+      return freshDefault(saved);
+    } catch {
+      return undefined;
+    }
+  });
 }
 
 /** Persist the configuration as the last-used default for a Quick Start type. */
 export async function saveQuickStartDefault(type: QuickStartType, workout: WorkoutDefinition): Promise<void> {
-  const raw = await AsyncStorage.getItem(DEFAULTS_KEY);
-  let map: Record<string, WorkoutDefinition> = {};
-  if (raw) {
-    try { map = JSON.parse(raw); } catch {}
-  }
-  map[type] = workout;
-  await AsyncStorage.setItem(DEFAULTS_KEY, JSON.stringify(map));
+  memoryDefaults.set(type, workout);
+  await withDefaultsLock(async () => {
+    const latest = memoryDefaults.get(type) ?? workout;
+    const raw = await AsyncStorage.getItem(DEFAULTS_KEY);
+    let map: Record<string, WorkoutDefinition> = {};
+    if (raw) {
+      try { map = JSON.parse(raw); } catch {}
+    }
+    map[type] = latest;
+    await AsyncStorage.setItem(DEFAULTS_KEY, JSON.stringify(map));
+  });
 }
 
 // ── Indoor Bike ──────────────────────────────────────────────────────

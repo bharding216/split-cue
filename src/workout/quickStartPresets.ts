@@ -1,8 +1,9 @@
 /**
  * Lightweight configuration presets for Quick Start workout types.
  *
- * Presets replace the current configure draft. Selecting or browsing them
- * does not create a library record.
+ * Presets replace the current configure draft after confirmation when the
+ * workout has been customized. Selecting or browsing them does not create
+ * a library record.
  */
 
 import type { PaceUnit } from '../pace/paceTypes';

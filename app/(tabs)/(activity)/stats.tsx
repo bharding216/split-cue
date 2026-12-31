@@ -1,5 +1,5 @@
 /**
- * Stats tab — understand your progress over time.
+ * Stats — understand your progress over time.
  *
  * Period filters (7D, 4W, 3M, 1Y) with summary cards,
  * a weekly distance chart, and personal bests.
@@ -9,30 +9,33 @@ import React, { useMemo, useCallback, useState } from 'react';
 import { View, Text, ScrollView, StyleSheet, useWindowDimensions } from 'react-native';
 import { TouchableOpacity } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useTrainingPlan } from '../../src/contexts/TrainingPlanContext';
-import { computeStats } from '../../src/stats/personalRecords';
-import type { StatsSnapshot, PersonalRecord, AwardBadge } from '../../src/stats/personalRecords';
-import { RecordsGrid, AwardsList } from '../../src/components/PersonalBests';
-import { useShareSheet } from '../../src/components/ShareSheet';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useTrainingPlan } from '../../../src/contexts/TrainingPlanContext';
+import { trackViewChanged } from '../../../src/analytics/tabTracking';
+import { computeStats } from '../../../src/stats/personalRecords';
+import type { StatsSnapshot, PersonalRecord, AwardBadge } from '../../../src/stats/personalRecords';
+import { RecordsGrid, AwardsList } from '../../../src/components/PersonalBests';
+import { useShareSheet } from '../../../src/components/ShareSheet';
 import {
   achievementFromRecord,
   achievementFromAward,
-} from '../../src/stats/achievementMoment';
-import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../src/constants/theme';
-import { useUnits } from '../../src/hooks/useUnits';
-import { METERS_PER_MILE } from '../../src/workout/workoutTypes';
-import type { CompletedWorkout } from '../../src/workout/workoutTypes';
-import { resolveActivityType } from '../../src/workout/activityType';
+} from '../../../src/stats/achievementMoment';
+import { statsPeriodForHistory, type StatsPeriod } from '../../../src/stats/historySummary';
+import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../../src/constants/theme';
+import { useUnits } from '../../../src/hooks/useUnits';
+import { METERS_PER_MILE } from '../../../src/workout/workoutTypes';
+import type { CompletedWorkout } from '../../../src/workout/workoutTypes';
+import { resolveActivityType } from '../../../src/workout/activityType';
 import {
   distanceUnitLabel,
   formatPaceValue,
   paceUnitLabel,
   toDisplayDistance,
-} from '../../src/units/format';
+} from '../../../src/units/format';
 
 /* ── Period filtering ──────────────────────────────────────────────── */
 
-type Period = '7D' | '4W' | '3M' | '1Y';
+type Period = StatsPeriod;
 
 const PERIODS: { key: Period; label: string; days: number }[] = [
   { key: '7D', label: '7D', days: 7 },
@@ -90,7 +93,7 @@ function WeeklyDistanceChart({
   paceUnit,
 }: {
   history: CompletedWorkout[];
-  paceUnit: import('../../src/pace/paceTypes').PaceUnit;
+  paceUnit: import('../../../src/pace/paceTypes').PaceUnit;
 }) {
   const dailyMeters = useMemo(() => {
     const today = new Date();
@@ -224,10 +227,21 @@ const chartStyles = StyleSheet.create({
 /* ── Main component ────────────────────────────────────────────────── */
 
 export default function StatsScreen() {
-  const { history } = useTrainingPlan();
+  const { history, refresh } = useTrainingPlan();
   const paceUnit = useUnits();
   const { openShare, shareSheet } = useShareSheet();
-  const [period, setPeriod] = useState<Period>('7D');
+  const params = useLocalSearchParams<{ period?: string | string[] }>();
+  const periodParam = Array.isArray(params.period) ? params.period[0] : params.period;
+  const [period, setPeriod] = useState<Period>(
+    periodParam ? statsPeriodForHistory(periodParam) : '7D',
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      trackViewChanged('stats');
+      refresh();
+    }, [refresh]),
+  );
 
   const periodDays = PERIODS.find((p) => p.key === period)!.days;
 

@@ -10,6 +10,7 @@
 
 import { useRef, useState, useCallback, useEffect } from 'react';
 import { AppState, Platform } from 'react-native';
+import * as Location from 'expo-location';
 import {
   EngineState,
   FlatInterval,
@@ -26,6 +27,7 @@ import {
   QuickStartType,
   DISTANCE_INTERVAL_MAX_MS,
   estimatedPlannedSeconds,
+  totalWorkoutDistanceMeters,
 } from '../workout/workoutTypes';
 import {
   createEngineState,
@@ -154,10 +156,9 @@ import {
   buildWorkoutStartedProps,
   createWorkoutSessionId,
   getRunHistoryContext,
-  runQualifies,
   markFirstRunTracked,
-  resolveWorkoutOutcome,
-  outcomeEventName,
+  classifySessionEnd,
+  resolveExecutionSessionId,
   type RunHistoryContext,
   type EndMethod,
 } from '../analytics/workoutContext';
@@ -370,6 +371,11 @@ export interface SessionMeta {
   templateCreatedAt?: number;
   originalRunCompletedAt?: number;
   plannedDate?: string;
+  /**
+   * Pre-workout exploration ID. Created before execution starts and
+   * carried onto the eventual `workout_started` event.
+   */
+  preparationId?: string;
 }
 
 export function useWorkoutRunner(
@@ -515,7 +521,10 @@ export function useWorkoutRunner(
   const runHistoryRef = useRef<Promise<RunHistoryContext> | null>(null);
   if (!runHistoryRef.current) runHistoryRef.current = getRunHistoryContext();
   /** Unique session ID tying start → end events for this execution. */
-  const workoutSessionIdRef = useRef(createWorkoutSessionId());
+  const workoutSessionIdRef = useRef(resolveExecutionSessionId(resumeFrom?.workoutSessionId));
+  /** Prevents duplicate start / terminal analytics from lifecycle or retries. */
+  const startTracked = useRef(!!resumeFrom);
+  const terminalTracked = useRef(false);
   /** Snapshot of the workout at mount, to detect configuration changes before start. */
   const initialWorkoutSnapshot = useRef(JSON.stringify({
     blocks: workout.blocks,
@@ -598,26 +607,35 @@ export function useWorkoutRunner(
       structuredComplete: boolean,
       extraProps?: Record<string, unknown>,
     ) => {
+      if (terminalTracked.current) {
+        return { outcome: 'interrupted' as const, qualifies: false };
+      }
+      terminalTracked.current = true;
       const plannedMs = estimatedPlannedSeconds(engineRef.current.intervals) * 1000;
-      const outcome = resolveWorkoutOutcome({
+      const classified = classifySessionEnd({
         endMethod,
         elapsedMs,
         plannedMs,
         structuredComplete,
+        distanceMeters: paceTrackerRef.current.getPaceState().totalDistanceMeters,
+        plannedDistanceMeters: totalWorkoutDistanceMeters(workoutRef.current),
       });
-      const qualifies = runQualifies(elapsedMs, plannedMs);
-      const completionPct =
-        plannedMs > 0 ? Math.round((elapsedMs / plannedMs) * 100) : null;
+      const { outcome, qualifies, completionPct } = classified;
 
       trackRunEnd(
-        outcomeEventName(outcome, qualifies),
+        classified.eventName,
         {
           workout_id: workout.id,
           workout_name: workout.name,
           total_duration_ms: elapsedMs,
+          elapsed_ms: elapsedMs,
+          planned_duration_ms: plannedMs,
           outcome,
           ended_via: endMethod,
           completion_pct: completionPct,
+          prescribed_complete: classified.prescribedComplete,
+          partial: classified.partial,
+          preparation_id: sessionMetaRef.current?.preparationId ?? null,
           ...extraProps,
         },
         qualifies,
@@ -662,6 +680,7 @@ export function useWorkoutRunner(
         ? audioMuteRef.current
         : undefined,
       hasBeenEdited: hasBeenEditedRef.current || undefined,
+      workoutSessionId: workoutSessionIdRef.current,
     });
   }, [workout, sessionMeta]);
 
@@ -1331,6 +1350,28 @@ export function useWorkoutRunner(
     }
   }, [needsGpsNow]);
 
+  // If location access is restored mid-workout, resume GPS. If it was revoked,
+  // stop tracking so the run screen can explain the gap without inventing data.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') return;
+      const phase = engineRef.current.phase;
+      if (phase !== 'running' && phase !== 'paused') return;
+      if (!usesGpsRef.current) return;
+      Location.getForegroundPermissionsAsync()
+        .then(({ status }) => {
+          const tracker = paceTrackerRef.current;
+          if (status !== 'granted') {
+            if (tracker.isTracking) tracker.stop();
+            return;
+          }
+          if (!tracker.isTracking) tracker.start();
+        })
+        .catch(() => {});
+    });
+    return () => sub.remove();
+  }, []);
+
   // Keep the Android workout session (foreground service) up while the
   // workout is running or paused, so cues keep firing with the screen locked.
   const inWorkout = engine.phase === 'running' || engine.phase === 'paused';
@@ -1366,6 +1407,8 @@ export function useWorkoutRunner(
       activity_type: activityType,
       workout_id: workout.id,
       workout_name: workout.name,
+      workout_session_id: workoutSessionIdRef.current,
+      preparation_id: sessionMeta?.preparationId ?? resumeFrom.sessionMeta?.preparationId ?? null,
       interval_index: engineRef.current.currentIndex,
       closed_ms: Math.max(0, Date.now() - resumeFrom.savedAt),
     });
@@ -1396,6 +1439,12 @@ export function useWorkoutRunner(
 
   // Controls
   const start = useCallback(() => {
+    if (engineRef.current.phase !== 'idle' || startTracked.current) return;
+    startTracked.current = true;
+    terminalTracked.current = false;
+    // Allocate the execution ID before any analytics or persistence so
+    // retries and recovery reuse this attempt's identifier.
+    workoutSessionIdRef.current = createWorkoutSessionId();
     const next = startWorkout(engineRef.current);
     engineRef.current = next;
     setEngine(next);
@@ -1455,9 +1504,6 @@ export function useWorkoutRunner(
     lastLAUpdate.current = Date.now();
     lastLAIndex.current = 0;
 
-    // Generate a fresh session ID for this execution
-    workoutSessionIdRef.current = createWorkoutSessionId();
-
     // Detect whether the user changed the workout configuration before starting
     const configurationChanged = JSON.stringify({
       blocks: workout.blocks,
@@ -1484,6 +1530,7 @@ export function useWorkoutRunner(
       settings: settingsRef.current,
       template_id: sessionMeta?.templateId,
       plan_workout_id: sessionMeta?.planWorkoutId,
+      preparation_id: sessionMeta?.preparationId ?? null,
     };
     Promise.all([getPowerSnapshot(), runHistoryRef.current!]).then(([power, history]) => {
       batteryAtStartRef.current = power.batteryLevel;
@@ -1502,12 +1549,14 @@ export function useWorkoutRunner(
         track('workout_restarted', {
           workout_id: workout.id,
           workout_name: workout.name,
+          workout_session_id: workoutSessionIdRef.current,
           ...workoutContext,
           ...restart,
         });
       }
     });
-  }, [buildLAProps, markIntervalStart, sessionMeta]);
+    persistSession();
+  }, [buildLAProps, markIntervalStart, persistSession, sessionMeta]);
 
   const pause = useCallback(() => {
     lastRunningTickAtRef.current = 0;
@@ -1660,6 +1709,7 @@ export function useWorkoutRunner(
           workoutName: workout.name,
           workoutContext: buildWorkoutContext(workout, settingsRef.current, sessionMetaRef.current),
           settings: settingsRef.current,
+          workoutSessionId: workoutSessionIdRef.current,
         });
       }
     } else {
@@ -1688,6 +1738,7 @@ export function useWorkoutRunner(
       workoutName: workout.name,
       workoutContext: buildWorkoutContext(workout, settingsRef.current, sessionMetaRef.current),
       settings: settingsRef.current,
+      workoutSessionId: workoutSessionIdRef.current,
     });
 
     const fresh = createEngineState(workout);

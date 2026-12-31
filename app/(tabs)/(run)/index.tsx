@@ -2,7 +2,7 @@
  * Home tab — simple, uncluttered entry point.
  *
  * A New workout button, an upcoming workout card when something is on
- * the calendar, and a compact recent-workouts section.
+ * the calendar, and a compact recently completed section.
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -176,7 +176,7 @@ export default function HomeScreen() {
   const openAllRecent = () => {
     hapticTap();
     track('home_see_all_recent_tapped');
-    router.navigate(activityCalendarHref() as any);
+    router.navigate(activityHref() as any);
   };
 
   const openUpcoming = (pw: PlanWorkout) => {
@@ -379,12 +379,12 @@ export default function HomeScreen() {
           </View>
         )}
 
-        {/* ── Recent workouts ── */}
+        {/* ── Recently completed ── */}
         {inlineRecent.length > 0 && (
           <View style={styles.section}>
             <View style={styles.sectionHeaderRow}>
               <View style={styles.sectionTitleRow}>
-                <Text style={styles.sectionTitle}>Recent workouts</Text>
+                <Text style={styles.sectionTitle}>Recently Completed</Text>
                 <MaterialCommunityIcons
                   name="history"
                   size={16}

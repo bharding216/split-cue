@@ -14,10 +14,9 @@ import {
   StyleSheet,
   ScrollView,
   AppState,
-  Linking,
   ActivityIndicator,
 } from 'react-native';
-import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter, useSegments } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../../src/constants/theme';
@@ -26,15 +25,13 @@ import { playCue } from '../../../src/audio/audioManager';
 import { prepareWorkoutAudio } from '../../../src/audio/prepareVoice';
 import { track } from '../../../src/analytics/track';
 import { preWorkoutEventProps } from '../../../src/analytics/preWorkoutTracking';
+import { resolvePreparationId } from '../../../src/analytics/workoutLifecycle';
 import { getTempWorkout, getTempWorkoutMeta, setTempWorkout } from '../../../src/workout/tempWorkoutCache';
-import { loadWorkouts } from '../../../src/workout/workoutStorage';
+import { loadWorkouts, saveSettings } from '../../../src/workout/workoutStorage';
 import { loadSettingsForWorkout } from '../../../src/workout/workoutSettings';
 import { workoutNeedsGps } from '../../../src/workout/workoutNeedsGps';
 import {
-  audioReadinessView,
   editWorkoutDestination,
-  gpsReadinessView,
-  heartRateReadinessView,
   preWorkoutOverview,
 } from '../../../src/workout/preWorkoutModel';
 import {
@@ -46,12 +43,27 @@ import { activeWorkoutHref } from '../../../src/workout/workoutLaunch';
 import type { AppSettings, WorkoutDefinition } from '../../../src/workout/workoutTypes';
 import { DEFAULT_SETTINGS } from '../../../src/workout/workoutTypes';
 import type { SessionMeta } from '../../../src/hooks/useWorkoutRunner';
-import { useLocationAccess } from '../../../src/hooks/useLocationAccess';
 import { useGpsReadiness } from '../../../src/hooks/useGpsReadiness';
-import { useHeartRateMonitor } from '../../../src/hooks/useHeartRateMonitor';
-import { PreRunLocationCard, BackgroundLocationCard } from '../../../src/components/LocationPermissionCards';
+import { useWorkoutReadiness } from '../../../src/hooks/useWorkoutReadiness';
 import { PreWorkoutCountdown } from '../../../src/components/PreWorkoutCountdown';
+import { ReadinessIssueCard } from '../../../src/components/ReadinessIssueCard';
+import { ReadinessStatusList } from '../../../src/components/ReadinessStatusList';
 import { useUnits } from '../../../src/hooks/useUnits';
+import { evaluateWorkoutReadiness, unacknowledgedIssues } from '../../../src/readiness/evaluateWorkoutReadiness';
+import { resolveReadinessAction } from '../../../src/readiness/resolveReadinessAction';
+import {
+  resetReadinessTracking,
+  trackReadinessFixTapped,
+  trackReadinessIssueResolved,
+  trackReadinessIssueShown,
+  trackReadinessStartAnyway,
+  trackReadinessStartBlocked,
+} from '../../../src/readiness/readinessTracking';
+import { gpsTrackingExpected, heartRateIsRelevant } from '../../../src/readiness/workoutRequirements';
+import type { ReadinessIssue } from '../../../src/readiness/types';
+import { settingsHref } from '../../../src/navigation/settingsRoutes';
+import { resolveActivityType } from '../../../src/workout/activityType';
+import { libraryWorkoutTypeLabel } from '../../../src/workout/libraryWorkoutDisplay';
 
 export default function PreWorkoutScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -63,20 +75,27 @@ export default function PreWorkoutScreen() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [missing, setMissing] = useState(false);
+  const viewedTracked = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
     const apply = async (next: WorkoutDefinition, meta?: SessionMeta) => {
       if (cancelled) return;
+      const preparationId = resolvePreparationId(
+        meta?.preparationId ?? (id ? getTempWorkoutMeta(id)?.preparationId : undefined),
+      );
+      const nextMeta: SessionMeta = { ...(meta ?? {}), preparationId };
       setWorkout(next);
-      setSessionMeta(meta);
-      setTempWorkout(next, meta ?? {});
+      setSessionMeta(nextMeta);
+      setTempWorkout(next, nextMeta);
       const loaded = await loadSettingsForWorkout(next);
       if (cancelled) return;
       setSettings(loaded);
       setSettingsLoaded(true);
       prepareWorkoutAudio(next, loaded);
-      track('pre_workout_viewed', preWorkoutEventProps(next, meta));
+      if (viewedTracked.current) return;
+      viewedTracked.current = true;
+      track('pre_workout_viewed', preWorkoutEventProps(next, nextMeta));
     };
 
     const cached = id ? getTempWorkout(id) : undefined;
@@ -122,6 +141,7 @@ export default function PreWorkoutScreen() {
       workout={workout}
       sessionMeta={sessionMeta}
       settings={settings}
+      onSettingsChange={setSettings}
       unit={unit}
       insetsTop={insets.top}
       insetsBottom={insets.bottom}
@@ -133,6 +153,7 @@ function PreWorkoutReady({
   workout,
   sessionMeta,
   settings,
+  onSettingsChange,
   unit,
   insetsTop,
   insetsBottom,
@@ -140,32 +161,62 @@ function PreWorkoutReady({
   workout: WorkoutDefinition;
   sessionMeta?: SessionMeta;
   settings: AppSettings;
+  onSettingsChange: (settings: AppSettings) => void;
   unit: ReturnType<typeof useUnits>;
   insetsTop: number;
   insetsBottom: number;
 }) {
   const router = useRouter();
-  const { access: locationAccess, request: requestLocation } = useLocationAccess();
-  const hr = useHeartRateMonitor(true);
+  const segments = useSegments();
+  const { readiness, capabilities, refresh } = useWorkoutReadiness(workout, settings);
   const needsGps = workoutNeedsGps(workout, settings);
-  const gps = useGpsReadiness(needsGps && locationAccess === 'granted');
+  const gpsGranted = capabilities.location.foreground === 'granted';
+  const gps = useGpsReadiness(needsGps && gpsGranted);
   const overview = useMemo(() => preWorkoutOverview(workout, unit), [workout, unit]);
-  const gpsView = gpsReadinessView({
-    workout,
-    settings,
-    locationAccess,
-    gpsStatus: gps.status,
-  });
-  const hrView = heartRateReadinessView({
-    workout,
-    devicePaired: hr.device === undefined ? undefined : !!hr.device,
-    connection: hr.connection,
-  });
-  const audioView = audioReadinessView(settings);
   const eventProps = useMemo(
     () => preWorkoutEventProps(workout, sessionMeta),
     [workout, sessionMeta],
   );
+  const analyticsCtx = useMemo(
+    () => ({
+      workoutType: libraryWorkoutTypeLabel(workout),
+      activityType: resolveActivityType(workout.activityType),
+      entryPoint: sessionMeta?.source ?? 'pre_workout',
+    }),
+    [sessionMeta?.source, workout],
+  );
+
+  const [acknowledgedIds, setAcknowledgedIds] = useState<Set<string>>(new Set());
+  const previousIssueIds = useRef<Set<string>>(new Set());
+
+  const visibleIssues = useMemo(
+    () => unacknowledgedIssues(readiness.issues, acknowledgedIds),
+    [acknowledgedIds, readiness.issues],
+  );
+  const blockingIssue = visibleIssues.find((issue) => issue.severity === 'blocking') ?? null;
+  const warningIssues = visibleIssues.filter((issue) => issue.severity === 'warning');
+  const hasWarnings = readiness.issues.some((issue) => issue.severity === 'warning');
+
+  const healthyItems = useMemo(() => {
+    const items: { key: string; label: string }[] = [];
+    const locationIssue = readiness.issues.some((issue) => issue.category === 'location');
+    if (gpsTrackingExpected(workout, settings) && readiness.status !== 'checking' && !locationIssue) {
+      items.push({ key: 'gps', label: 'GPS ready' });
+    }
+    if (
+      heartRateIsRelevant(workout, settings) &&
+      capabilities.heartRate.connection === 'connected' &&
+      !capabilities.heartRate.noReadings
+    ) {
+      items.push({ key: 'hr', label: 'Heart rate connected' });
+    }
+    if (settings.audioCueMode !== 'silent') {
+      items.push({ key: 'audio', label: 'Audio cues enabled' });
+    } else {
+      items.push({ key: 'audio', label: 'Silent mode' });
+    }
+    return items;
+  }, [capabilities.heartRate.connection, capabilities.heartRate.noReadings, readiness.issues, readiness.status, settings, workout]);
 
   const startedRef = useRef(false);
   const dismissedRef = useRef(false);
@@ -176,6 +227,28 @@ function PreWorkoutReady({
   const focusedRef = useRef(true);
   const lastTickRef = useRef<CountdownTick | null>(null);
 
+  useEffect(() => {
+    resetReadinessTracking();
+  }, [workout.id]);
+
+  useEffect(() => {
+    const current = new Set(readiness.issues.map((issue) => issue.id));
+    for (const issue of readiness.issues) {
+      trackReadinessIssueShown(issue, analyticsCtx);
+    }
+    for (const previous of previousIssueIds.current) {
+      if (!current.has(previous)) {
+        const resolved = readiness.issues.find((issue) => issue.id === previous);
+        trackReadinessIssueResolved(previous, resolved?.severity ?? 'warning', analyticsCtx);
+      }
+    }
+    previousIssueIds.current = current;
+    setAcknowledgedIds((prev) => {
+      const next = new Set([...prev].filter((id) => current.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [analyticsCtx, readiness.issues]);
+
   const stopCountdownTimer = useCallback(() => {
     if (countdownTimer.current) {
       clearInterval(countdownTimer.current);
@@ -183,7 +256,7 @@ function PreWorkoutReady({
     }
   }, []);
 
-  const cancelCountdown = useCallback((reason: 'user' | 'background' | 'navigate') => {
+  const cancelCountdown = useCallback((reason: 'user' | 'background' | 'navigate' | 'readiness') => {
     if (startedRef.current) return;
     if (tick == null) {
       if (gateRef.current.locked) gateRef.current.release();
@@ -235,23 +308,63 @@ function PreWorkoutReady({
     }, 50);
   }, [eventProps, onCountdownTick, stopCountdownTimer]);
 
+  const handleIssueAction = useCallback(async (issue: ReadinessIssue) => {
+    if (!issue.actionType) return;
+    trackReadinessFixTapped(issue, issue.actionType, analyticsCtx);
+    await resolveReadinessAction(issue.actionType, {
+      enableGpsTracking: async () => {
+        const next = { ...settings, paceTrackingEnabled: true };
+        onSettingsChange(next);
+        await saveSettings(next);
+      },
+      editWorkout: () => {
+        setTempWorkout(workout, sessionMeta ?? {});
+        dismissedRef.current = true;
+        router.replace(editWorkoutDestination(workout, sessionMeta?.source) as any);
+      },
+      openHeartRate: () => {
+        router.push(settingsHref(segments, '/settings/heart-rate') as any);
+      },
+    });
+    await refresh();
+  }, [analyticsCtx, onSettingsChange, refresh, router, segments, sessionMeta, settings, workout]);
+
   const handleStart = useCallback(async () => {
     if (startedRef.current || !gateRef.current.tryAcquire()) return;
+    const latestCaps = await refresh();
+    const latest = evaluateWorkoutReadiness({
+      workout,
+      settings,
+      capabilities: latestCaps,
+    });
     track('workout_start_requested', {
       ...eventProps,
-      gps_status: gpsView.status,
-      heart_rate_status: hrView.status,
-      audio_guidance: audioView.on,
+      readiness_status: latest.status,
+      audio_guidance: settings.audioCueMode !== 'silent',
     });
-    if (needsGps && locationAccess === 'askable') {
-      await requestLocation().catch(() => {});
-    }
     if (!focusedRef.current || startedRef.current) {
       gateRef.current.release();
       return;
     }
+    if (latest.status === 'checking') {
+      gateRef.current.release();
+      return;
+    }
+    const blocking = latest.issues.find((issue) => issue.severity === 'blocking');
+    if (blocking) {
+      trackReadinessStartBlocked(blocking, analyticsCtx);
+      gateRef.current.release();
+      return;
+    }
+    const pendingWarnings = unacknowledgedIssues(latest.issues, acknowledgedIds)
+      .filter((issue) => issue.severity === 'warning');
+    if (pendingWarnings.length > 0) {
+      const ids = pendingWarnings.map((issue) => issue.id);
+      setAcknowledgedIds((prev) => new Set([...prev, ...ids]));
+      trackReadinessStartAnyway(ids, analyticsCtx);
+    }
     startCountdown();
-  }, [audioView.on, eventProps, gpsView.status, hrView.status, locationAccess, needsGps, requestLocation, startCountdown]);
+  }, [acknowledgedIds, analyticsCtx, capabilities, eventProps, refresh, settings, startCountdown, workout]);
 
   const handleDismiss = useCallback(() => {
     if (startedRef.current) return;
@@ -276,13 +389,14 @@ function PreWorkoutReady({
   useFocusEffect(
     useCallback(() => {
       focusedRef.current = true;
+      refresh().catch(() => {});
       return () => {
         focusedRef.current = false;
         if (!startedRef.current && gateRef.current.locked) {
           cancelCountdown('navigate');
         }
       };
-    }, [cancelCountdown]),
+    }, [cancelCountdown, refresh]),
   );
 
   useEffect(() => {
@@ -290,9 +404,15 @@ function PreWorkoutReady({
       if (next === 'background' && gateRef.current.locked && !startedRef.current) {
         cancelCountdown('background');
       }
+      if (next === 'active') refresh().catch(() => {});
     });
     return () => sub.remove();
-  }, [cancelCountdown]);
+  }, [cancelCountdown, refresh]);
+
+  useEffect(() => {
+    if (tick == null || startedRef.current) return;
+    if (readiness.status === 'blocked') cancelCountdown('readiness');
+  }, [cancelCountdown, readiness.status, tick]);
 
   useEffect(() => {
     return () => {
@@ -302,6 +422,13 @@ function PreWorkoutReady({
       }
     };
   }, [eventProps, stopCountdownTimer]);
+
+  const startDisabled = readiness.status === 'checking' || !!blockingIssue;
+  const startLabel = blockingIssue
+    ? blockingIssue.actionLabel ?? 'Resolve before starting'
+    : hasWarnings
+      ? 'Start anyway'
+      : 'Start workout';
 
   return (
     <>
@@ -340,64 +467,32 @@ function PreWorkoutReady({
             <Text style={styles.summary}>{overview.summary}</Text>
           </View>
 
-          <View style={styles.readiness}>
-            {gpsView.visible && (
-              <ReadinessRow
-                icon="navigate-outline"
-                label="GPS"
-                value={gpsView.label}
-                detail={gpsView.detail}
-                tone={gpsView.status === 'ready' ? 'ready' : gpsView.status === 'unavailable' ? 'warn' : 'pending'}
-              />
-            )}
-            {hrView.visible && (
-              <ReadinessRow
-                icon="heart-outline"
-                label="Heart rate"
-                value={hrView.label}
-                tone={hrView.status === 'connected' ? 'ready' : hrView.status === 'connecting' ? 'pending' : 'muted'}
-              />
-            )}
-            <ReadinessRow
-              icon={audioView.on ? 'volume-high-outline' : 'volume-mute-outline'}
-              label="Audio guidance"
-              value={audioView.label}
-              tone={audioView.on ? 'ready' : 'muted'}
-            />
-          </View>
+          {readiness.status !== 'checking' && visibleIssues.length === 0 ? (
+            <ReadinessStatusList items={healthyItems} />
+          ) : null}
 
-          {needsGps && locationAccess && locationAccess !== 'granted' && (
-            <PreRunLocationCard
-              access={locationAccess}
-              onAllow={() => {
-                requestLocation().catch(() => {});
-              }}
-            />
-          )}
-          {needsGps && locationAccess === 'granted' && (
-            <BackgroundLocationCard placement="preRun" />
-          )}
-          {gpsView.recovery === 'settings' && (
-            <TouchableOpacity
-              onPress={() => Linking.openSettings()}
-              style={styles.recovery}
-              accessibilityRole="button"
-            >
-              <Text style={styles.recoveryText}>Open Settings</Text>
-            </TouchableOpacity>
-          )}
+          {visibleIssues.map((issue) => (
+            <ReadinessIssueCard key={issue.id} issue={issue} onAction={handleIssueAction} />
+          ))}
         </ScrollView>
 
         <View style={styles.footer}>
           <TouchableOpacity
-            style={styles.startBtn}
-            onPress={handleStart}
+            style={[styles.startBtn, startDisabled && styles.startBtnDisabled]}
+            onPress={() => {
+              if (blockingIssue) {
+                handleIssueAction(blockingIssue).catch(() => {});
+                return;
+              }
+              handleStart().catch(() => {});
+            }}
             activeOpacity={0.85}
             accessibilityRole="button"
-            accessibilityLabel="Start workout"
+            accessibilityLabel={startLabel}
+            disabled={readiness.status === 'checking'}
           >
             <Text style={styles.startBtnText} maxFontSizeMultiplier={MaxFontScale.display}>
-              Start workout
+              {startLabel}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -415,37 +510,6 @@ function PreWorkoutReady({
         <PreWorkoutCountdown tick={tick} onCancel={() => cancelCountdown('user')} />
       )}
     </>
-  );
-}
-
-function ReadinessRow({
-  icon,
-  label,
-  value,
-  detail,
-  tone,
-}: {
-  icon: React.ComponentProps<typeof Ionicons>['name'];
-  label: string;
-  value: string;
-  detail?: string | null;
-  tone: 'ready' | 'pending' | 'warn' | 'muted';
-}) {
-  const color =
-    tone === 'ready' ? Colors.primary
-    : tone === 'warn' ? Colors.warning
-    : tone === 'pending' ? Colors.textSecondary
-    : Colors.textMuted;
-
-  return (
-    <View style={styles.readyRow}>
-      <Ionicons name={icon} size={18} color={color} />
-      <View style={styles.readyCopy}>
-        <Text style={styles.readyLabel}>{label}</Text>
-        {detail ? <Text style={styles.readyDetail}>{detail}</Text> : null}
-      </View>
-      <Text style={[styles.readyValue, { color }]}>{value}</Text>
-    </View>
   );
 }
 
@@ -516,48 +580,6 @@ const styles = StyleSheet.create({
     fontSize: FontSize.sm,
     textAlign: 'center',
   },
-  readiness: {
-    backgroundColor: Colors.surface,
-    borderRadius: BorderRadius.lg,
-    borderWidth: 1,
-    borderColor: Colors.surfaceLight,
-    paddingHorizontal: Spacing.md,
-  },
-  readyRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    paddingVertical: Spacing.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.surfaceLight,
-  },
-  readyCopy: {
-    flex: 1,
-  },
-  readyLabel: {
-    color: Colors.textPrimary,
-    fontSize: FontSize.md,
-    fontWeight: '600',
-  },
-  readyDetail: {
-    marginTop: 2,
-    color: Colors.textMuted,
-    fontSize: FontSize.xs,
-    lineHeight: 16,
-  },
-  readyValue: {
-    fontSize: FontSize.sm,
-    fontWeight: '700',
-  },
-  recovery: {
-    alignSelf: 'center',
-    paddingVertical: Spacing.sm,
-  },
-  recoveryText: {
-    color: Colors.primary,
-    fontSize: FontSize.sm,
-    fontWeight: '600',
-  },
   footer: {
     gap: Spacing.sm,
     paddingTop: Spacing.sm,
@@ -569,6 +591,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  startBtnDisabled: {
+    opacity: 0.55,
+  },
   startBtnText: {
     color: Colors.black,
     fontSize: FontSize.md,
@@ -577,6 +602,8 @@ const styles = StyleSheet.create({
   editBtn: {
     alignItems: 'center',
     paddingVertical: Spacing.sm,
+    minHeight: 44,
+    justifyContent: 'center',
   },
   editBtnText: {
     color: Colors.textSecondary,

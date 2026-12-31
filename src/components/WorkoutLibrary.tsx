@@ -68,8 +68,8 @@ export function WorkoutLibrary() {
   filterRef.current = filter;
 
   useEffect(() => {
-    if (params.filter !== 'pinned') return;
-    setPinnedOnly(true);
+    if (params.filter !== 'pinned' && params.filter !== 'all') return;
+    setPinnedOnly(params.filter === 'pinned');
     router.setParams({ filter: undefined });
   }, [params.filter, router]);
 

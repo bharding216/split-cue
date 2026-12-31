@@ -30,10 +30,10 @@ function withQuery(pathname: string, query: string, extra?: Record<string, strin
   return encoded ? `${pathname}?${encoded}` : pathname;
 }
 
-/** Build an Activity URL, optionally opening Calendar or a library filter. */
+/** Build an Activity URL, optionally opening Calendar, My workouts, History, or a library filter. */
 export function activityHref(params?: {
-  view?: 'calendar';
-  filter?: 'pinned';
+  view?: 'calendar' | 'workouts' | 'history' | 'stats';
+  filter?: 'pinned' | 'all';
   date?: string;
   highlight?: string;
   from?: string;
@@ -55,6 +55,17 @@ export function activityCalendarHref(params?: {
   kind?: string;
 }): string {
   return activityHref({ view: 'calendar', ...params });
+}
+
+/** Open Activity on the full My workouts list. */
+export function activityMyWorkoutsHref(): string {
+  return activityHref({ view: 'workouts', filter: 'all' });
+}
+
+/** Open the dedicated Stats screen, optionally seeded from a History period. */
+export function activityStatsHref(params?: { period?: string }): string {
+  if (!params?.period) return '/stats';
+  return `/stats?period=${encodeURIComponent(params.period)}`;
 }
 
 /**

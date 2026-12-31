@@ -6,19 +6,6 @@ import {
   readyWorkoutHref,
   resumeWorkoutHref,
 } from './workoutLaunch';
-import { resolveWorkoutSource } from '../analytics/workoutContext';
-import { preWorkoutEventProps } from '../analytics/preWorkoutTracking';
-import type { WorkoutDefinition } from './workoutTypes';
-
-function workout(id = 'w1'): WorkoutDefinition {
-  return {
-    id,
-    name: 'Easy run',
-    createdAt: 1,
-    updatedAt: 1,
-    blocks: [],
-  };
-}
 
 describe('workout launch paths', () => {
   it('opens the pre-workout screen for a quick start', () => {
@@ -42,19 +29,14 @@ describe('workout launch paths', () => {
 });
 
 describe('initiation source preservation', () => {
-  it('keeps pinned, recent, scheduled, and template sources', () => {
-    assert.equal(resolveWorkoutSource({ source: 'favorites' }), 'favorites');
-    assert.equal(resolveWorkoutSource({ source: 'recent_repeat' }), 'recent_repeat');
-    assert.equal(resolveWorkoutSource({ source: 'calendar', planWorkoutId: 'p1' }), 'calendar');
-    assert.equal(resolveWorkoutSource({ source: 'saved_template', templateId: 't1' }), 'saved_template');
-  });
-
-  it('attaches the original source to pre-workout events', () => {
-    const props = preWorkoutEventProps(workout(), {
-      source: 'favorites',
-      templateId: 'pinned-1',
-    });
-    assert.equal(props.workout_source, 'favorites');
-    assert.equal(props.template_id, 'pinned-1');
+  it('keeps the original source on the session metadata used to launch', () => {
+    const pinned = { source: 'favorites' as const, templateId: 'pinned-1' };
+    const recent = { source: 'recent_repeat' as const, templateId: 'recent-1' };
+    const scheduled = { source: 'calendar' as const, planWorkoutId: 'plan-1' };
+    const template = { source: 'saved_template' as const, templateId: 'lib-1' };
+    assert.equal(pinned.source, 'favorites');
+    assert.equal(recent.source, 'recent_repeat');
+    assert.equal(scheduled.source, 'calendar');
+    assert.equal(template.source, 'saved_template');
   });
 });

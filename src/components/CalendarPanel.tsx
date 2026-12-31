@@ -38,6 +38,7 @@ import { useShareSheet } from './ShareSheet';
 import { planWorkoutSource } from '../analytics/workoutContext';
 import { track } from '../analytics/track';
 import { consumeCalendarRequest, type CalendarHighlightSource } from '../navigation/calendarFocus';
+import { runDetailsHref } from '../navigation/runRoutes';
 import { WorkoutPickerModal } from './WorkoutPickerModal';
 import { ScheduleWorkoutModal } from './ScheduleWorkoutModal';
 import { RecurringScopeSheet, type RecurringScope } from './RecurringScopeSheet';
@@ -88,6 +89,7 @@ export function CalendarPanel({ isActive }: CalendarPanelProps) {
     plans,
     planWorkouts,
     dayEntries,
+    history,
     loading,
     refreshing,
     refresh,
@@ -328,9 +330,10 @@ export function CalendarPanel({ isActive }: CalendarPanelProps) {
   }, [openShare]);
 
   const handleViewRun = useCallback((historyEntryId: string) => {
-    track('training_run_viewed', { entry_id: historyEntryId, date: selectedDate });
-    router.push(`/run/${historyEntryId}` as any);
-  }, [router, selectedDate]);
+    track('training_run_viewed', { entry_id: historyEntryId, date: selectedDate, source: 'calendar' });
+    const entry = history.find((item) => item.id === historyEntryId);
+    router.push(runDetailsHref(historyEntryId, entry?.workoutName) as any);
+  }, [history, router, selectedDate]);
 
   const handleRunAgain = useCallback(async (run: import('../workout/workoutTypes').CompletedWorkout) => {
     track('training_run_repeated', {

@@ -17,6 +17,7 @@ export default function ActivityLayout() {
           ...settingsHeaderButtonOptions(),
         }}
       />
+      <Stack.Screen name="stats" options={{ title: 'Stats' }} />
       <Stack.Screen name="overview" options={{ title: 'Plan Overview' }} />
       <Stack.Screen name="workout-detail" options={{ title: 'Workout' }} />
       <Stack.Screen name="setup" options={{ title: 'Build Plan' }} />

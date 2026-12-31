@@ -77,10 +77,11 @@ export default function NotificationsScreen() {
             'Notifications are off',
             'Enable notifications for SplitCue in system settings.',
             [
-              { text: 'Cancel', style: 'cancel', onPress: () => setWorkoutCompleteEnabled(false) },
+              { text: 'Not now', style: 'cancel' },
               { text: 'Open settings', onPress: () => Linking.openSettings() },
             ],
           );
+          await saveSettings({ ...settings, workoutCompleteNotification: true });
           return;
         }
 
@@ -93,7 +94,8 @@ export default function NotificationsScreen() {
                perms.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL)
             : perms.granted;
         if (!nowGranted) {
-          setWorkoutCompleteEnabled(false);
+          setOsDenied(true);
+          await saveSettings({ ...settings, workoutCompleteNotification: true });
           return;
         }
       }
@@ -157,7 +159,9 @@ export default function NotificationsScreen() {
           activeOpacity={0.7}
           style={styles.settingsLink}
         >
-          <Text style={styles.settingsLinkText}>Open system settings</Text>
+          <Text style={styles.settingsLinkText}>
+            Notifications are off. Workout complete alerts won&apos;t appear until you turn them on in Settings.
+          </Text>
         </TouchableOpacity>
       )}
 

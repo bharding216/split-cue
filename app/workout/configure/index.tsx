@@ -34,7 +34,12 @@ import {
   resolveConfigurePinState,
   workoutConfigurationsEqual,
 } from '../../../src/workout/configurePersistence';
-import { dismissDisposition, dismissRequiresConfirmation, type PersistReason } from '../../../src/workout/configureLifecycle';
+import {
+  dismissDisposition,
+  dismissRequiresConfirmation,
+  shouldConfirmPresetReplace,
+  type PersistReason,
+} from '../../../src/workout/configureLifecycle';
 import {
   clearConfigureDraft,
   saveConfigureDraft,
@@ -62,9 +67,9 @@ import { scheduleCalendarWorkout } from '../../../src/workout/scheduleCalendarWo
 import { isRecurringOccurrenceId, type RecurrenceRule } from '../../../src/workout/workoutRecurrence';
 import { RecurringScopeSheet, type RecurringScope } from '../../../src/components/RecurringScopeSheet';
 import { requestCalendarDate } from '../../../src/navigation/calendarFocus';
-import { activityCalendarHref } from '../../../src/navigation/activityRoutes';
+import { activityCalendarHref, activityMyWorkoutsHref } from '../../../src/navigation/activityRoutes';
 
-const DRAFT_DEBOUNCE_MS = 450;
+const DRAFT_DEBOUNCE_MS = 120;
 
 function hideHeaderRight() {
   return null;
@@ -215,10 +220,9 @@ export default function ConfigureWorkoutScreen() {
     return raw;
   }, [latestRef, workout, meta.quickStartType]);
 
-  const rememberQuickStart = useCallback((w: WorkoutDefinition) => {
-    if (meta.quickStartType) {
-      saveQuickStartDefault(meta.quickStartType, w).catch(() => {});
-    }
+  const rememberQuickStart = useCallback(async (w: WorkoutDefinition) => {
+    if (!meta.quickStartType) return;
+    await saveQuickStartDefault(meta.quickStartType, w);
   }, [meta.quickStartType]);
 
   const persistDraftIfNeeded = useCallback(async () => {
@@ -256,7 +260,7 @@ export default function ConfigureWorkoutScreen() {
       templateId: sourceTemplateIdRef.current ?? meta.templateId,
       pin,
     });
-    rememberQuickStart(named);
+    await rememberQuickStart(named);
     if (sessionKeyRef.current) {
       await clearConfigureDraft(sessionKeyRef.current).catch(() => {});
     }
@@ -315,6 +319,11 @@ export default function ConfigureWorkoutScreen() {
     options?: { stayOnFailure?: boolean },
   ): Promise<boolean> => {
     const stayOnFailure = options?.stayOnFailure !== false;
+    try {
+      await persistDraftIfNeeded();
+    } catch {
+      // Leave still uses the in-memory workout; a later restore can recover.
+    }
     const current = currentWorkout();
     const baseline = baselineRef.current ?? comparisonBaseline;
     const disposition = dismissDisposition(current, baseline);
@@ -378,7 +387,15 @@ export default function ConfigureWorkoutScreen() {
 
     try {
       const result = await persistCurrent(false, 'dismiss');
-      if (result.created) showAppToast('Workout saved.');
+      if (result.created) {
+        showAppToast({
+          message: 'Workout saved to My workouts',
+          action: {
+            label: 'View',
+            onPress: () => router.navigate(activityMyWorkoutsHref() as any),
+          },
+        });
+      }
       return true;
     } catch {
       hapticWarning();
@@ -404,6 +421,7 @@ export default function ConfigureWorkoutScreen() {
     isRecurringOccurrence,
     updateWorkoutData,
     updateRecurringSeries,
+    router,
   ]);
 
   const handlePreventedRemove = useCallback((action: unknown) => {
@@ -829,12 +847,34 @@ export default function ConfigureWorkoutScreen() {
               workout={workout}
               paceUnit={paceUnit}
               onSelect={(next, presetId) => {
-                setWorkout(next);
-                setComparisonBaseline(next);
-                track('workout_preset_selected', {
-                  type: quickStart,
-                  preset_id: presetId,
-                });
+                const applyPreset = () => {
+                  setWorkout(next);
+                  setComparisonBaseline(next);
+                  track('workout_preset_selected', {
+                    type: quickStart,
+                    preset_id: presetId,
+                  });
+                };
+                const current = latestRef.current ?? workout;
+                const baseline = baselineRef.current ?? comparisonBaseline;
+                if (
+                  current
+                  && workoutConfigurationsEqual(current, next)
+                ) {
+                  return;
+                }
+                if (shouldConfirmPresetReplace(current, baseline)) {
+                  Alert.alert(
+                    'Replace this workout?',
+                    'This preset will replace the changes you made.',
+                    [
+                      { text: 'Keep editing', style: 'cancel' },
+                      { text: 'Use preset', onPress: applyPreset },
+                    ],
+                  );
+                  return;
+                }
+                applyPreset();
               }}
             />
           </View>

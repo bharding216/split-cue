@@ -53,6 +53,9 @@ import {
 } from '../../../../src/heartRate/hrConsent';
 import { syncAll } from '../../../../src/sync/cloudSync';
 import { settingsHref } from '../../../../src/navigation/settingsRoutes';
+import { useDeviceCapabilities } from '../../../../src/hooks/useDeviceCapabilities';
+import { SettingsCapabilityHint } from '../../../../src/components/SettingsCapabilityHint';
+import { resolveReadinessAction } from '../../../../src/readiness/resolveReadinessAction';
 import {
   ZONE_META,
   zoneColor,
@@ -73,6 +76,7 @@ export default function HeartRateSettingsScreen() {
   const router = useRouter();
   const segments = useSegments();
   const { device, connection, bpm, noReadings } = useHeartRateMonitor();
+  const { capabilities, refresh: refreshCapabilities } = useDeviceCapabilities({ connectHeartRate: true });
   const { user } = useAuth();
   const consent = useHrCloudConsent();
   const [hrSettings, setHrSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -249,6 +253,29 @@ export default function HeartRateSettingsScreen() {
       {device && noReadings && (
         <Text style={styles.hint}>{NO_READINGS_TIP}</Text>
       )}
+
+      {hrSettings.hrRecordEnabled && capabilities.bluetooth.status === 'unauthorized' ? (
+        <SettingsCapabilityHint
+          kind="unavailable"
+          title="Bluetooth access is off"
+          description="Heart rate recording stays on. Allow Bluetooth so SplitCue can connect to your monitor."
+          actionLabel="Allow Bluetooth"
+          onAction={() => {
+            resolveReadinessAction('requestBluetooth').then(() => refreshCapabilities()).catch(() => {});
+          }}
+        />
+      ) : null}
+      {hrSettings.hrRecordEnabled && capabilities.bluetooth.status === 'off' ? (
+        <SettingsCapabilityHint
+          kind="limited"
+          title="Bluetooth is off"
+          description="Turn on Bluetooth to connect your heart rate monitor. Your recording preference stays on."
+          actionLabel="Open settings"
+          onAction={() => {
+            resolveReadinessAction('openAppSettings').then(() => refreshCapabilities()).catch(() => {});
+          }}
+        />
+      ) : null}
 
       {/* Connect / disconnect / searching button */}
       <TouchableOpacity

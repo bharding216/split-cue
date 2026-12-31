@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, AppState } from 'react-native';
-import { Stack, usePathname, useRouter } from 'expo-router';
+import { Stack, ThemeProvider, usePathname, useRouter } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { StatusBar } from 'expo-status-bar';
 import { Observe, ObserveRoot, useObserve } from 'expo-observe';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { Colors } from '../src/constants/theme';
+import { navigationTheme } from '../src/constants/navigationTheme';
 import { cleanupStaleLiveActivities } from '../src/hooks/useLiveActivity';
 import { rewriteLegacySettingsPath } from '../src/navigation/settingsRoutes';
 import { rewriteLegacyTrainingPath } from '../src/navigation/activityRoutes';
@@ -15,7 +16,7 @@ import {
   dismissAnnouncement,
 } from '../src/announcements/announcementService';
 import { appInfo, flushQueuedEvents, track } from '../src/analytics/track';
-import { orphanedSessionProps } from '../src/analytics/workoutContext';
+import { classifyOrphanedSession, orphanedSessionProps } from '../src/analytics/workoutContext';
 import { resetJourney, recordScreenVisit } from '../src/analytics/sessionJourney';
 import { reportDevice } from '../src/analytics/deviceReport';
 import {
@@ -48,6 +49,7 @@ import { RequiredUpdateScreen } from '../src/components/RequiredUpdateScreen';
 import { OptionalUpdateBanner } from '../src/components/OptionalUpdateBanner';
 import { StravaUploadToast } from '../src/strava/StravaUploadToast';
 import { AppToast } from '../src/components/AppToast';
+import { refreshDeviceCapabilities } from '../src/hooks/useDeviceCapabilities';
 
 Observe.configure({ environment: appInfo().environment });
 
@@ -105,6 +107,10 @@ function RootLayoutInner() {
   // End any Live Activities orphaned by a force-kill during a workout.
   useEffect(() => {
     cleanupStaleLiveActivities();
+  }, []);
+
+  useEffect(() => {
+    refreshDeviceCapabilities().catch(() => {});
   }, []);
 
   // Activate the AI coach voice and prepare upcoming workouts' cues in the background.
@@ -400,6 +406,18 @@ function RootLayoutInner() {
               text: 'Discard',
               style: 'destructive',
               onPress: () => {
+                const classified = classifyOrphanedSession(unfinished);
+                track(classified.eventName, {
+                  ...sessionProps,
+                  outcome: classified.outcome,
+                  ended_via: 'stop',
+                  qualifies: classified.qualifies,
+                  completion_pct: classified.completionPct,
+                  prescribed_complete: classified.prescribedComplete,
+                  partial: classified.partial,
+                  total_duration_ms: classified.elapsedMs,
+                  planned_duration_ms: classified.plannedMs,
+                });
                 clearActiveSession();
                 track('workout_resume_declined', sessionProps);
               },
@@ -428,7 +446,7 @@ function RootLayoutInner() {
   }, []);
 
   return (
-    <>
+    <ThemeProvider value={navigationTheme}>
       <StatusBar style="light" />
       <Stack
         screenOptions={{
@@ -437,6 +455,7 @@ function RootLayoutInner() {
           headerTitleStyle: { fontWeight: '700' },
           contentStyle: { backgroundColor: Colors.background },
           animation: 'slide_from_right',
+          headerShadowVisible: false,
         }}
       >
         <Stack.Screen
@@ -445,7 +464,7 @@ function RootLayoutInner() {
         />
         <Stack.Screen
           name="run/[id]"
-          options={{ title: 'Run Details' }}
+          options={{ title: '', headerBackTitle: 'Activity' }}
         />
         <Stack.Screen
           name="workout/[id]"
@@ -528,7 +547,7 @@ function RootLayoutInner() {
       )}
       <StravaUploadToast />
       <AppToast />
-    </>
+    </ThemeProvider>
   );
 }
 

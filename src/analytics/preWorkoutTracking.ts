@@ -22,5 +22,6 @@ export function preWorkoutEventProps(
     plan_workout_id: meta?.planWorkoutId ?? null,
     quick_start_type: meta?.quickStartType ?? null,
     activity_type: resolveActivityType(workout.activityType),
+    preparation_id: meta?.preparationId ?? null,
   };
 }

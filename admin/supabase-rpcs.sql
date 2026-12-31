@@ -253,37 +253,50 @@ returns table(
 $$ language sql security definer;
 
 -- Workout started vs completed stats (today + last 7 days).
--- Production only, excludes test devices. Each workout_started has a
--- matching workout_completed or workout_abandoned, so a restart that fires
--- a new workout_started is balanced by the previous run's workout_abandoned.
+-- Production only, excludes test devices. Starts and completions are paired
+-- through workout_lifecycle_matches by workout_session_id, with a legacy
+-- workout/time-window fallback for historical events.
 create or replace function workout_completion_stats(num_days int default 7)
 returns table(
   started_today int,
   completed_today int,
   started_period int,
   completed_period int,
-  completion_rate numeric
+  completion_rate numeric,
+  unmatched_period int
 ) as $$
-  with counts as (
+  with matched as (
     select
-      count(*) filter (
-        where event_name = 'workout_started' and created_at::date = current_date
-      )::int as started_today,
-      count(*) filter (
-        where event_name = 'workout_completed' and created_at::date = current_date
+      m.start_event_id,
+      m.started_at,
+      m.ended_at,
+      m.terminal_event_id,
+      m.terminal_event_name
+    from workout_lifecycle_matches m
+    where m.environment = 'production'
+      and m.anonymous_user_id not in (
+        select anonymous_user_id from analytics_excluded_devices
+      )
+  ),
+  counts as (
+    select
+      count(distinct start_event_id) filter (where started_at::date = current_date)::int as started_today,
+      count(distinct terminal_event_id) filter (
+        where ended_at::date = current_date
+          and terminal_event_name = 'workout_completed'
       )::int as completed_today,
-      count(*) filter (
-        where event_name = 'workout_started'
-          and created_at > now() - (num_days || ' days')::interval
+      count(distinct start_event_id) filter (
+        where started_at > now() - (num_days || ' days')::interval
       )::int as started_period,
-      count(*) filter (
-        where event_name = 'workout_completed'
-          and created_at > now() - (num_days || ' days')::interval
-      )::int as completed_period
-    from events
-    where event_name in ('workout_started', 'workout_completed')
-      and environment = 'production'
-      and anonymous_user_id not in (select anonymous_user_id from analytics_excluded_devices)
+      count(distinct start_event_id) filter (
+        where started_at > now() - (num_days || ' days')::interval
+          and terminal_event_name = 'workout_completed'
+      )::int as completed_period,
+      count(distinct start_event_id) filter (
+        where started_at > now() - (num_days || ' days')::interval
+          and terminal_event_id is null
+      )::int as unmatched_period
+    from matched
   )
   select
     started_today,
@@ -293,7 +306,8 @@ returns table(
     case
       when started_period = 0 then 0
       else round(completed_period::numeric / started_period::numeric * 100, 1)
-    end as completion_rate
+    end as completion_rate,
+    unmatched_period
   from counts;
 $$ language sql security definer;
 
@@ -302,17 +316,30 @@ create or replace function workouts_per_day(num_days int default 30)
 returns table(date text, started int, completed int) as $$
   select
     to_char(d.day, 'YYYY-MM-DD') as date,
-    coalesce(count(*) filter (where e.event_name = 'workout_started'), 0)::int as started,
-    coalesce(count(*) filter (where e.event_name = 'workout_completed'), 0)::int as completed
+    (
+      select count(distinct m.start_event_id)::int
+      from workout_lifecycle_matches m
+      where m.environment = 'production'
+        and m.anonymous_user_id not in (
+          select anonymous_user_id from analytics_excluded_devices
+        )
+        and m.started_at::date = d.day::date
+    ) as started,
+    (
+      select count(distinct m.terminal_event_id)::int
+      from workout_lifecycle_matches m
+      where m.environment = 'production'
+        and m.anonymous_user_id not in (
+          select anonymous_user_id from analytics_excluded_devices
+        )
+        and m.ended_at::date = d.day::date
+        and m.terminal_event_name = 'workout_completed'
+    ) as completed
   from generate_series(
     current_date - (num_days - 1),
     current_date,
     '1 day'::interval
   ) as d(day)
-  left join events e
-    on e.created_at::date = d.day
-    and e.event_name in ('workout_started', 'workout_completed')
-  group by d.day
   order by d.day;
 $$ language sql security definer;
 
@@ -644,11 +671,11 @@ returns table(country text, platform text, user_count int) as $$
 $$ language sql security definer;
 
 -- ── Qualifying Runs ───────────────────────────────────────────
--- A "qualifying run" is a workout_completed event, or a workout_abandoned
--- event where the runner covered >= 50% of the planned time (>= 10 minutes
--- for runs with no planned time). Newer app builds send metadata.qualifies;
--- older events are judged from completion_pct and elapsed_ms. Production
--- only, minus devices listed in analytics_excluded_devices.
+-- A qualifying run is meaningful exercise, not necessarily prescribed
+-- completion. Builds from 1.14 send metadata.qualifies. Older events keep
+-- a heuristic: completed events, >= 50% of planned time, or >= 10 minutes.
+-- Short skip-throughs that emitted workout_completed no longer count.
+-- Production only, minus devices listed in analytics_excluded_devices.
 --
 -- A runner "returned" when they logged another qualifying run at least
 -- 6 hours after their first, so a restart right after a stopped run
@@ -681,17 +708,19 @@ with runs as (
       select 1 from analytics_excluded_devices x
       where x.anonymous_user_id = e.anonymous_user_id
     )
-    and (
-      e.event_name = 'workout_completed'
-      or case
-        when e.metadata ? 'qualifies' then (e.metadata->>'qualifies')::boolean
-        else coalesce((e.metadata->>'completion_pct')::numeric, 0) >= 50
-          or (
-            coalesce((e.metadata->>'completion_pct')::numeric, 0) = 0
-            and coalesce((e.metadata->>'elapsed_ms')::numeric, 0) >= 600000
-          )
-      end
-    )
+    and case
+      -- New events (v1.14+): trust the explicit qualifies boolean
+      when e.metadata ? 'qualifies'
+        then (e.metadata->>'qualifies')::boolean
+      -- Legacy events without qualifies metadata: heuristic
+      else
+        e.event_name = 'workout_completed'
+        or coalesce(
+             (e.metadata->>'elapsed_ms')::numeric,
+             coalesce((e.metadata->>'total_duration_ms')::numeric, 0)
+           ) >= 600000
+        or coalesce((e.metadata->>'completion_pct')::numeric, 0) >= 50
+    end
 )
 select
   runs.*,
@@ -1818,32 +1847,57 @@ returns table(
   )
   select
     to_char(d.day, 'YYYY-MM-DD') as date,
-    coalesce(count(*) filter (
-      where e.event_name = 'workout_started'
+    (
+      select count(distinct m.start_event_id)::int
+      from workout_lifecycle_matches m
+      left join first_open fo on fo.anonymous_user_id = m.anonymous_user_id
+      where m.environment = 'production'
+        and m.anonymous_user_id not in (
+          select anonymous_user_id from analytics_excluded_devices
+        )
+        and m.started_at::date = d.day::date
         and (fo.first_date = d.day::date or fo.first_date is null)
-    ), 0)::int as new_started,
-    coalesce(count(*) filter (
-      where e.event_name = 'workout_started'
+    ) as new_started,
+    (
+      select count(distinct m.start_event_id)::int
+      from workout_lifecycle_matches m
+      left join first_open fo on fo.anonymous_user_id = m.anonymous_user_id
+      where m.environment = 'production'
+        and m.anonymous_user_id not in (
+          select anonymous_user_id from analytics_excluded_devices
+        )
+        and m.started_at::date = d.day::date
         and fo.first_date < d.day::date
-    ), 0)::int as returning_started,
-    coalesce(count(*) filter (
-      where e.event_name = 'workout_completed'
+    ) as returning_started,
+    (
+      select count(distinct m.terminal_event_id)::int
+      from workout_lifecycle_matches m
+      left join first_open fo on fo.anonymous_user_id = m.anonymous_user_id
+      where m.environment = 'production'
+        and m.anonymous_user_id not in (
+          select anonymous_user_id from analytics_excluded_devices
+        )
+        and m.ended_at::date = d.day::date
+        and m.terminal_event_name = 'workout_completed'
         and (fo.first_date = d.day::date or fo.first_date is null)
-    ), 0)::int as new_completed,
-    coalesce(count(*) filter (
-      where e.event_name = 'workout_completed'
+    ) as new_completed,
+    (
+      select count(distinct m.terminal_event_id)::int
+      from workout_lifecycle_matches m
+      left join first_open fo on fo.anonymous_user_id = m.anonymous_user_id
+      where m.environment = 'production'
+        and m.anonymous_user_id not in (
+          select anonymous_user_id from analytics_excluded_devices
+        )
+        and m.ended_at::date = d.day::date
+        and m.terminal_event_name = 'workout_completed'
         and fo.first_date < d.day::date
-    ), 0)::int as returning_completed
+    ) as returning_completed
   from generate_series(
     current_date - (num_days - 1),
     current_date,
     '1 day'::interval
   ) as d(day)
-  left join events e
-    on e.created_at::date = d.day::date
-    and e.event_name in ('workout_started', 'workout_completed')
-  left join first_open fo on fo.anonymous_user_id = e.anonymous_user_id
-  group by d.day
   order by d.day;
 $$ language sql security definer set search_path = public, pg_temp;
 
@@ -1863,59 +1917,62 @@ returns table(
     where event_name = 'app_opened'
     group by anonymous_user_id
   ),
-  we as (
+  matched as (
     select
-      e.created_at,
-      e.anonymous_user_id,
-      e.event_name,
+      m.anonymous_user_id,
+      m.started_at,
+      m.ended_at,
+      m.terminal_event_name,
       fo.first_date
-    from events e
-    left join first_open fo on fo.anonymous_user_id = e.anonymous_user_id
-    where e.event_name in ('workout_started', 'workout_completed')
-      and e.environment = 'production'
-      and e.anonymous_user_id not in (
+    from workout_lifecycle_matches m
+    left join first_open fo on fo.anonymous_user_id = m.anonymous_user_id
+    where m.environment = 'production'
+      and m.anonymous_user_id not in (
         select anonymous_user_id from analytics_excluded_devices
       )
-      and e.created_at > now() - (num_days || ' days')::interval
+      and (
+        m.started_at > now() - (num_days || ' days')::interval
+        or m.ended_at > now() - (num_days || ' days')::interval
+      )
   )
   select
     count(*) filter (
-      where event_name = 'workout_started'
-        and created_at::date = current_date
+      where started_at::date = current_date
         and (first_date = current_date or first_date is null)
     )::int as new_started_today,
     count(*) filter (
-      where event_name = 'workout_started'
-        and created_at::date = current_date
+      where started_at::date = current_date
         and first_date < current_date
     )::int as returning_started_today,
     count(*) filter (
-      where event_name = 'workout_completed'
-        and created_at::date = current_date
+      where ended_at::date = current_date
+        and terminal_event_name = 'workout_completed'
         and (first_date = current_date or first_date is null)
     )::int as new_completed_today,
     count(*) filter (
-      where event_name = 'workout_completed'
-        and created_at::date = current_date
+      where ended_at::date = current_date
+        and terminal_event_name = 'workout_completed'
         and first_date < current_date
     )::int as returning_completed_today,
     count(*) filter (
-      where event_name = 'workout_started'
-        and (first_date = created_at::date or first_date is null)
+      where started_at > now() - (num_days || ' days')::interval
+        and (first_date = started_at::date or first_date is null)
     )::int as new_started_period,
     count(*) filter (
-      where event_name = 'workout_started'
-        and first_date < created_at::date
+      where started_at > now() - (num_days || ' days')::interval
+        and first_date < started_at::date
     )::int as returning_started_period,
     count(*) filter (
-      where event_name = 'workout_completed'
-        and (first_date = created_at::date or first_date is null)
+      where started_at > now() - (num_days || ' days')::interval
+        and terminal_event_name = 'workout_completed'
+        and (first_date = started_at::date or first_date is null)
     )::int as new_completed_period,
     count(*) filter (
-      where event_name = 'workout_completed'
-        and first_date < created_at::date
+      where started_at > now() - (num_days || ' days')::interval
+        and terminal_event_name = 'workout_completed'
+        and first_date < started_at::date
     )::int as returning_completed_period
-  from we;
+  from matched;
 $$ language sql security definer set search_path = public, pg_temp;
 
 -- ── Pre-Workout UX Metrics ───────────────────────────────────

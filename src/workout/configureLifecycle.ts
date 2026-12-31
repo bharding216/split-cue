@@ -51,15 +51,32 @@ export function configureSessionKey(input: {
   return null;
 }
 
-/** Restore a recoverable draft without replacing an unchanged baseline. */
+/**
+ * Restore a recoverable draft without replacing an unchanged baseline.
+ *
+ * If the loaded last-used workout has already moved past the draft's
+ * baseline, the draft is stale and the loaded configuration wins.
+ */
 export function restoreConfigureDraft(
   loaded: WorkoutDefinition,
   draft?: { workout: WorkoutDefinition; baseline: WorkoutDefinition } | null,
 ): { workout: WorkoutDefinition; baseline: WorkoutDefinition } {
   if (!draft) return { workout: loaded, baseline: loaded };
   const baseline = draft.baseline ?? loaded;
+  if (hasMeaningfulConfigurationChange(loaded, baseline)) {
+    return { workout: loaded, baseline: loaded };
+  }
   if (!hasMeaningfulConfigurationChange(draft.workout, baseline)) {
     return { workout: loaded, baseline: loaded };
   }
   return { workout: draft.workout, baseline };
+}
+
+/** Applying a preset after edits would discard the current configuration. */
+export function shouldConfirmPresetReplace(
+  current: WorkoutDefinition | null | undefined,
+  baseline: WorkoutDefinition | null | undefined,
+): boolean {
+  if (!current || !baseline) return false;
+  return hasMeaningfulConfigurationChange(current, baseline);
 }

@@ -11,6 +11,7 @@ import * as Notifications from 'expo-notifications';
 import type { PaceUnit } from '../pace/paceTypes';
 import { formatTime, METERS_PER_MILE } from '../workout/workoutTypes';
 import { formatDistance, formatPace } from '../units/format';
+import { runDetailsHref } from '../navigation/runRoutes';
 
 const CHANNEL_ID = 'workout_complete';
 
@@ -92,7 +93,7 @@ export async function notifyWorkoutComplete(
     content: {
       title: 'Workout complete',
       body,
-      data: { url: `/run/${params.entryId}` },
+      data: { url: runDetailsHref(params.entryId, params.workoutName) },
       sound: false,
     },
     trigger,

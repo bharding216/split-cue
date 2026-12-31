@@ -115,3 +115,26 @@ test('a corrupt queue is treated as empty', async () => {
   storage.data.set('q', '{not json');
   assert.equal(await queue.flush(), 0);
 });
+
+test('retries keep the original workout_session_id on the queued row', async () => {
+  const sent: QueuedEvent[] = [];
+  const { queue } = setup(async (events) => {
+    sent.push(...events);
+    return sent.length === 1 ? 'retry' : 'sent';
+  });
+  await queue.enqueue({
+    row: {
+      id: 'start-1',
+      event_name: 'workout_started',
+      metadata: { workout_session_id: 'sess-keep', workout_id: 'saved-1' },
+    },
+    occurredAt: NOW,
+  });
+  await queue.flush();
+  await queue.flush();
+  assert.equal(sent.length, 2);
+  assert.equal(
+    (sent[1].row.metadata as { workout_session_id: string }).workout_session_id,
+    'sess-keep',
+  );
+});

@@ -78,7 +78,7 @@ function normalizeTarget(target: SegmentTarget | undefined): SegmentTarget {
   if (target.type === 'distance') {
     return {
       type: 'distance',
-      distanceMeters: Math.round(target.distanceMeters ?? 0),
+      distanceMeters: Math.round((target.distanceMeters ?? 0) * 1000) / 1000,
     };
   }
   return {

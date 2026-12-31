@@ -207,7 +207,7 @@ export async function WorkoutsSection() {
           label="Completion Rate"
           value={workoutStats.completionRate}
           format="percent"
-          detail="Completed ÷ started, last 7 days"
+          detail={`${workoutStats.completedPeriod}/${workoutStats.startedPeriod} paired sessions, last 7 days${workoutStats.unmatchedPeriod ? ` · ${workoutStats.unmatchedPeriod} unmatched` : ''}`}
         />
         <StatCard
           label="Median Days Between"

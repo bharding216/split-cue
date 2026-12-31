@@ -6,7 +6,7 @@
  * The three-dot menu opens a native-style action sheet.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -23,7 +23,9 @@ import {
   totalWorkoutSeconds,
   workoutDurationDisplay,
   segmentToIntervalType,
+  categorizeWorkout,
 } from '../../../src/workout/workoutTypes';
+import { resolveActivityType } from '../../../src/workout/activityType';
 import {
   loadWorkouts,
   deleteWorkout,
@@ -130,6 +132,7 @@ export default function WorkoutPreviewScreen() {
   const [loading, setLoading] = useState(true);
   const [menuVisible, setMenuVisible] = useState(false);
   const [scheduleVisible, setScheduleVisible] = useState(false);
+  const previewTracked = useRef(false);
 
   useEffect(() => {
     loadWorkouts().then((all) => {
@@ -141,6 +144,16 @@ export default function WorkoutPreviewScreen() {
 
   useEffect(() => {
     if (workout?.blocks?.length) prepareWorkoutAudio(workout);
+  }, [workout]);
+
+  useEffect(() => {
+    if (!workout || previewTracked.current) return;
+    previewTracked.current = true;
+    track('workout_previewed', {
+      workout_id: workout.id,
+      workout_category: categorizeWorkout(workout),
+      activity_type: resolveActivityType(workout.activityType),
+    });
   }, [workout]);
 
   const duration = useMemo(() => {

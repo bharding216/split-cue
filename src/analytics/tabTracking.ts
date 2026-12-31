@@ -2,7 +2,7 @@
  * Consistent tab and view tracking.
  *
  * Fires `tab_viewed` when a bottom tab is focused and `view_changed` when
- * an in-tab view toggle switches (e.g. My workouts ↔ Calendar ↔ Stats
+ * an in-tab view toggle switches (e.g. History ↔ My workouts ↔ Calendar
  * inside Activity).
  *
  * Each event includes:

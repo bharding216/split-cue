@@ -16,18 +16,31 @@ import {
   estimatedPlannedSeconds,
   flattenWorkout,
   totalWorkoutDistanceMeters,
-  generateId,
 } from '../workout/workoutTypes';
 import { loadHistory } from '../workout/workoutStorage';
 import type { SessionMeta } from '../hooks/useWorkoutRunner';
 import type { ActiveSessionSnapshot } from '../workout/activeSession';
 import type { WorkoutSource } from '../workout/tempWorkoutCache';
 import { resolveActivityType, activityLabel } from '../workout/activityType';
+import {
+  classifySessionEnd,
+  runQualifies,
+  type ClassifiedSessionEnd,
+} from './workoutLifecycle';
 
-/** A stopped run counts as done once this share of its planned time is covered. */
-export const QUALIFYING_PLANNED_FRACTION = 0.5;
-/** A stopped run with no planned time counts as done after this long. */
-export const QUALIFYING_OPEN_RUN_MS = 10 * 60 * 1000;
+export {
+  QUALIFYING_OPEN_RUN_MS,
+  QUALIFYING_PLANNED_FRACTION,
+  TEST_SESSION_MAX_MS,
+  createWorkoutSessionId,
+  resolveWorkoutOutcome,
+  outcomeEventName,
+  runQualifies,
+  classifySessionEnd,
+  resolveExecutionSessionId,
+  type EndMethod,
+  type WorkoutOutcome,
+} from './workoutLifecycle';
 
 const FIRST_RUN_TRACKED_KEY = '@pacecue/first_run_tracked';
 
@@ -147,13 +160,6 @@ export function resolveTargetType(workout: WorkoutDefinition): WorkoutTargetType
   return 'none';
 }
 
-// ── Workout session ID ───────────────────────────────────────────────
-
-/** Generate a unique workout session ID that ties start → end events together. */
-export function createWorkoutSessionId(): string {
-  return generateId();
-}
-
 // ── Legacy source resolution (still used by other analytics events) ──
 
 /** How the run was launched, inferred from the session when the caller didn't say. */
@@ -258,15 +264,11 @@ export interface RunHistoryContext {
 export function historyEntryQualifies(entry: CompletedWorkout): boolean {
   const config = entry.configuration;
   const plannedDistance = config ? totalWorkoutDistanceMeters(config) : null;
-  if (
-    plannedDistance &&
-    entry.totalDistanceMeters &&
-    entry.totalDistanceMeters >= plannedDistance * QUALIFYING_PLANNED_FRACTION
-  ) {
-    return true;
-  }
   const plannedMs = config ? estimatedPlannedSeconds(flattenWorkout(config)) * 1000 : 0;
-  return runQualifies(entry.totalDurationMs, plannedMs);
+  return runQualifies(entry.totalDurationMs, plannedMs, {
+    distanceMeters: entry.totalDistanceMeters,
+    plannedDistanceMeters: plannedDistance,
+  });
 }
 
 /** Qualifying runs saved on this device, newest first. */
@@ -292,90 +294,6 @@ export async function getRunHistoryContext(): Promise<RunHistoryContext> {
 }
 
 /**
- * Whether a session counts as meaningful exercise.
- *
- * A session qualifies when it meets **either** a relative threshold
- * (≥ 50 % of planned time) **or** an absolute floor (≥ 10 minutes of
- * actual activity).  The absolute floor prevents long workouts from being
- * dismissed just because the runner stopped before the halfway mark — 50
- * minutes of a 120-minute plan is unquestionably real exercise.
- */
-export function runQualifies(elapsedMs: number, plannedMs: number): boolean {
-  if (elapsedMs >= QUALIFYING_OPEN_RUN_MS) return true;
-  if (plannedMs > 0) return elapsedMs >= plannedMs * QUALIFYING_PLANNED_FRACTION;
-  return false;
-}
-
-// ── Workout outcome classification ──────────────────────────────────
-//
-// Three independent dimensions describe every ended session:
-//
-//   outcome        – how the session ended (the user's action)
-//   qualifies      – did the athlete actually exercise?  (boolean)
-//   completion_pct – how much of the prescribed plan was covered (0-100+)
-//
-// Earlier versions overloaded the event name (`workout_completed` vs
-// `workout_abandoned`) for all three.  Separating them gives cleaner
-// product analytics and better post-workout insights.
-
-/** How a workout session ended, from the athlete's perspective. */
-export type WorkoutOutcome =
-  | 'completed'       // Finished the prescribed workout
-  | 'early_finish'    // Stopped before all intervals finished
-  | 'discarded'       // User intentionally discarded without saving
-  | 'interrupted'     // Session ended unexpectedly (app killed)
-  | 'test_session';   // Brief exploratory activity
-
-/** What triggered the end of the workout engine. */
-export type EndMethod = 'timer' | 'distance' | 'stop' | 'skip' | 'discard';
-
-/** Elapsed time below which a non-qualifying session is classified as exploratory. */
-const TEST_SESSION_MAX_MS = 90_000;
-
-/**
- * Classify how a workout session ended.
- *
- * The returned outcome, together with the separate `qualifies` boolean,
- * determines the analytics event name:
- *
- *   qualifies=true  → `workout_completed`
- *   qualifies=false → `workout_abandoned`
- *   discarded       → `workout_discarded`
- */
-export function resolveWorkoutOutcome(opts: {
-  endMethod: EndMethod;
-  elapsedMs: number;
-  plannedMs: number;
-  /** True when the structured workout finished before the user acted. */
-  structuredComplete: boolean;
-}): WorkoutOutcome {
-  const { endMethod, elapsedMs, plannedMs, structuredComplete } = opts;
-
-  if (endMethod === 'discard') return 'discarded';
-
-  // Structured workout finished (natural expiration, skip-to-end, or stop during free-run)
-  if (structuredComplete) {
-    // Skipped through faster than a test session threshold → exploratory
-    if (!runQualifies(elapsedMs, plannedMs) && elapsedMs < TEST_SESSION_MAX_MS) {
-      return 'test_session';
-    }
-    return 'completed';
-  }
-
-  // User ended the workout before all planned intervals finished
-  if (elapsedMs < TEST_SESSION_MAX_MS && !runQualifies(elapsedMs, plannedMs)) {
-    return 'test_session';
-  }
-  return 'early_finish';
-}
-
-/** Map an outcome to the backward-compatible analytics event name. */
-export function outcomeEventName(outcome: WorkoutOutcome, qualifies: boolean): string {
-  if (outcome === 'discarded') return 'workout_discarded';
-  return qualifies ? 'workout_completed' : 'workout_abandoned';
-}
-
-/**
  * Describes a workout the app closed during, from the snapshot left behind.
  * `seconds_since_save` bounds when the app died: snapshots are written every
  * few seconds while running and on every move to the background.
@@ -393,6 +311,8 @@ export function orphanedSessionProps(
     workout_id: workout.id,
     workout_name: workout.name,
     workout_source: resolveWorkoutSource(snapshot.sessionMeta),
+    workout_session_id: snapshot.workoutSessionId ?? null,
+    preparation_id: snapshot.sessionMeta?.preparationId ?? null,
     phase_at_save: engine.phase,
     app_state_at_save: snapshot.appState ?? 'unknown',
     elapsed_ms: elapsedMs,
@@ -403,6 +323,30 @@ export function orphanedSessionProps(
     uses_gps: snapshot.usesGps,
     seconds_since_save: Math.round(Math.max(0, now - snapshot.savedAt) / 1000),
   };
+}
+
+/**
+ * Terminal classification for a session the athlete declined to resume.
+ * Uses the same qualification rules as a normal stop, with outcome
+ * `interrupted` when the session was otherwise a real attempt.
+ */
+export function classifyOrphanedSession(snapshot: ActiveSessionSnapshot): ClassifiedSessionEnd & {
+  elapsedMs: number;
+  plannedMs: number;
+} {
+  const props = orphanedSessionProps(snapshot);
+  const elapsedMs = Number(props.elapsed_ms ?? 0);
+  const plannedMs = estimatedPlannedSeconds(snapshot.engine.intervals) * 1000;
+  const classified = classifySessionEnd({
+    endMethod: 'stop',
+    elapsedMs,
+    plannedMs,
+    structuredComplete: snapshot.engine.intervals.some((i) => i.freeRunContinuation),
+    interrupted: true,
+    distanceMeters: snapshot.totalDistanceMeters,
+    plannedDistanceMeters: totalWorkoutDistanceMeters(snapshot.workout),
+  });
+  return { ...classified, elapsedMs, plannedMs };
 }
 
 /** Returns true the first time it's called on this device, so first_run_completed fires once. */

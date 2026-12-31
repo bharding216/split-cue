@@ -110,12 +110,14 @@ function durationOrDistance(
   workout: WorkoutDefinition,
   unit: 'minPerMile' | 'minPerKm',
 ): string | null {
-  if (hasDistanceFeature(workout)) {
-    const meters = totalWorkoutDistanceMeters(workout);
-    if (meters) return formatLibraryDistance(meters, unit);
-  }
+  const meters = hasDistanceFeature(workout) ? totalWorkoutDistanceMeters(workout) : null;
   const seconds = totalWorkoutSeconds(workout);
-  if (seconds > 0) return `${Math.round(seconds / 60)} min`;
+  const timeLabel = seconds > 0 ? `${Math.round(seconds / 60)} min` : null;
+  const distanceLabel = meters ? formatLibraryDistance(meters, unit) : null;
+
+  if (timeLabel && distanceLabel) return `${timeLabel} + ${distanceLabel}`;
+  if (distanceLabel) return distanceLabel;
+  if (timeLabel) return timeLabel;
   if (isOpenEnded(workout)) return 'Open-ended';
   return null;
 }

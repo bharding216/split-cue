@@ -1,6 +1,7 @@
 /**
  * Optional preset chips for a Quick Start type.
- * Tapping a chip replaces the configure draft. Browsing presets does not
+ * Tapping a chip replaces the configure draft. Customized workouts ask
+ * before a preset replaces those changes. Browsing presets does not
  * create a library workout.
  */
 

@@ -55,6 +55,11 @@ export interface ActiveSessionSnapshot {
   audioMute?: import('./workoutTypes').AudioMuteOverride;
   /** Whether the workout structure was edited mid-run. */
   hasBeenEdited?: boolean;
+  /**
+   * Execution-session ID for this attempt. Distinct from the reusable
+   * workout/template ID. Absent on snapshots written by older builds.
+   */
+  workoutSessionId?: string;
 }
 
 /** Runner state rebuilt from a snapshot, always paused. */

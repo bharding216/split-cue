@@ -33,8 +33,6 @@ import {
   totalWorkoutSeconds,
   totalWorkoutDistanceMeters,
   formatDistanceShort,
-  METERS_PER_MILE,
-  METERS_PER_KM,
   hasDistanceFeature,
   categorizeWorkout,
   generateId,
@@ -51,6 +49,8 @@ import {
 import { resolveDurationQuickStartType } from '../workout/durationInput';
 import { workoutConfigurationsEqual } from '../workout/workoutConfiguration';
 import { DurationInput } from './DurationInput';
+import { DistanceField } from './DistancePicker';
+import { formatConfiguredDistance } from '../workout/distancePicker';
 import { loadSettings } from '../workout/workoutStorage';
 import type { PaceUnit } from '../pace/paceTypes';
 import { localeDefaultPaceUnit } from '../i18n/localeUnits';
@@ -67,7 +67,7 @@ import {
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { hapticTap } from '../audio/haptics';
 import { segmentAudioSummary, overrideCount } from '../audio/segmentAudioResolver';
-import { useLargeText, useScaledSize } from '../hooks/useLargeText';
+import { useLargeText } from '../hooks/useLargeText';
 import { DraggableList } from './DraggableList';
 import { WorkoutSummary } from './WorkoutSummary';
 
@@ -735,7 +735,7 @@ function intensityLabel(intensity: Intensity): string {
 function targetSummary(seg: Segment, paceUnit: PaceUnit): string {
   switch (seg.target.type) {
     case 'time': return formatTime(seg.target.durationSeconds ?? 0);
-    case 'distance': return formatDistanceShort(seg.target.distanceMeters ?? 0, paceUnit);
+    case 'distance': return formatConfiguredDistance(seg.target.distanceMeters ?? 0, paceUnit);
     case 'manual': return 'Open-ended';
   }
 }
@@ -1766,10 +1766,11 @@ export function SegmentEditor({
       )}
 
       {current === 'distance' && (
-        <DistanceEditor
+        <DistanceField
           meters={segment.target.distanceMeters ?? metersPerUnit(paceUnit)}
+          context="segment"
+          preferredUnit={paceUnit}
           onChange={(m) => onChange({ ...segment, target: { type: 'distance', distanceMeters: m } })}
-          paceUnit={paceUnit}
         />
       )}
 
@@ -1855,44 +1856,6 @@ export function SegmentEditor({
           </TouchableOpacity>
         </>
       )}
-    </View>
-  );
-}
-
-/** Inline distance editor with numeric input and unit label. */
-function DistanceEditor({ meters, onChange, paceUnit }: { meters: number; onChange: (m: number) => void; paceUnit: PaceUnit }) {
-  const divisor = paceUnit === 'minPerMile' ? METERS_PER_MILE : METERS_PER_KM;
-  const unitLabel = paceUnit === 'minPerMile' ? 'mi' : 'km';
-  const [editValue, setEditValue] = useState((meters / divisor).toFixed(2));
-  const inputWidth = useScaledSize(100, MaxFontScale.display);
-  const inputHeight = useScaledSize(44, MaxFontScale.display);
-
-  useEffect(() => {
-    setEditValue((meters / divisor).toFixed(2));
-  }, [meters, divisor]);
-
-  const commitEdit = () => {
-    const val = parseFloat(editValue);
-    if (!isNaN(val) && val > 0) {
-      onChange(Math.round(val * divisor));
-    }
-  };
-
-  return (
-    <View style={segStyles.distanceCard}>
-      <Text style={segStyles.distanceLabel}>Distance ({unitLabel})</Text>
-      <TextInput
-        style={[segStyles.distanceInput, { width: inputWidth, height: inputHeight }]}
-        value={editValue}
-        onChangeText={setEditValue}
-        onBlur={commitEdit}
-        onSubmitEditing={commitEdit}
-        keyboardType="decimal-pad"
-        maxLength={6}
-        returnKeyType="done"
-        maxFontSizeMultiplier={MaxFontScale.display}
-        accessibilityLabel={`Distance in ${unitLabel}`}
-      />
     </View>
   );
 }
@@ -2500,7 +2463,7 @@ function WorkoutOptions({
   const catLabel = CATEGORY_OPTIONS.find((o) => o.value === effective)?.label ?? effective;
   const isAuto = category == null || category === inferredCategory;
   const distLabel = targetDistance > 0
-    ? `Target ${formatDistanceShort(targetDistance, paceUnit)}`
+    ? `Target ${formatConfiguredDistance(targetDistance, paceUnit)}`
     : 'No target distance';
 
   return (
@@ -2521,7 +2484,14 @@ function WorkoutOptions({
           <Text style={styles.targetDistHint}>
             Optional — workout auto-finishes when this GPS distance is reached
           </Text>
-          <TargetDistancePicker meters={targetDistance} onChange={onChangeTargetDistance} paceUnit={paceUnit} />
+          <DistanceField
+            meters={targetDistance}
+            context="workout"
+            preferredUnit={paceUnit}
+            allowEmpty
+            accessibilityLabel="Target distance"
+            onChange={onChangeTargetDistance}
+          />
           <CategorySuggestion
             inferred={inferredCategory}
             value={category}
@@ -2599,100 +2569,6 @@ function CategorySuggestion({
   );
 }
 
-// ── Target distance picker ───────────────────────────────────────────
-
-const DISTANCE_PRESETS: { label: string; meters: number }[] = [
-  { label: '5K', meters: 5000 },
-  { label: '10K', meters: 10000 },
-  { label: 'Half', meters: 21097 },
-  { label: 'Marathon', meters: 42195 },
-];
-
-function TargetDistancePicker({ meters, onChange, paceUnit }: { meters: number; onChange: (m: number) => void; paceUnit: PaceUnit }) {
-  const [editing, setEditing] = useState(false);
-  const [editValue, setEditValue] = useState('');
-  const divisor = paceUnit === 'minPerMile' ? METERS_PER_MILE : METERS_PER_KM;
-  const unitLabel = paceUnit === 'minPerMile' ? 'mi' : 'km';
-  const inputWidth = useScaledSize(72, MaxFontScale.display);
-  const inputHeight = useScaledSize(36, MaxFontScale.display);
-
-  const startEdit = () => { setEditValue(meters > 0 ? (meters / divisor).toFixed(1) : ''); setEditing(true); };
-  const confirmEdit = () => {
-    const val = parseFloat(editValue);
-    onChange(isNaN(val) || val <= 0 ? 0 : Math.round(val * divisor));
-    setEditing(false);
-  };
-
-  return (
-    <View style={tdStyles.container}>
-      <View style={tdStyles.presetRow}>
-        {DISTANCE_PRESETS.map(p => {
-          const isActive = Math.abs(meters - p.meters) < 100;
-          return (
-            <TouchableOpacity key={p.label} style={[tdStyles.chip, isActive && tdStyles.chipActive]} onPress={() => { hapticTap(); onChange(isActive ? 0 : p.meters); }} activeOpacity={0.7}>
-              <Text style={[tdStyles.chipText, isActive && tdStyles.chipTextActive]}>{p.label}</Text>
-            </TouchableOpacity>
-          );
-        })}
-        <TouchableOpacity
-          style={[tdStyles.chip, meters > 0 && !DISTANCE_PRESETS.some(p => Math.abs(meters - p.meters) < 100) && tdStyles.chipActive]}
-          onPress={startEdit} activeOpacity={0.7}
-        >
-          <Text style={[tdStyles.chipText, meters > 0 && !DISTANCE_PRESETS.some(p => Math.abs(meters - p.meters) < 100) && tdStyles.chipTextActive]}>Custom</Text>
-        </TouchableOpacity>
-      </View>
-      {editing && (
-        <View style={tdStyles.editRow}>
-          <TextInput style={[tdStyles.editInput, { width: inputWidth, height: inputHeight }]} maxFontSizeMultiplier={MaxFontScale.display} value={editValue} onChangeText={setEditValue} keyboardType="decimal-pad" maxLength={6} autoFocus placeholder="0.0" placeholderTextColor={Colors.textMuted} accessibilityLabel={`Target distance in ${unitLabel}`} />
-          <Text style={tdStyles.editUnit}>{unitLabel}</Text>
-          <TouchableOpacity onPress={confirmEdit} style={tdStyles.doneBtn} hitSlop={8} accessibilityRole="button" accessibilityLabel="Set distance"><Ionicons name="checkmark" size={18} color={Colors.primary} /></TouchableOpacity>
-        </View>
-      )}
-      {meters > 0 && !editing && (
-        <View style={tdStyles.valueRow}>
-          <Text style={tdStyles.valueText}>{formatDistanceShort(meters, paceUnit)}</Text>
-          <TouchableOpacity onPress={() => { hapticTap(); onChange(0); }} hitSlop={8}><Ionicons name="close-circle" size={18} color={Colors.textMuted} /></TouchableOpacity>
-        </View>
-      )}
-    </View>
-  );
-}
-
-// ── Distance picker ──────────────────────────────────────────────────
-
-function DistancePicker({ meters, onChange, color, paceUnit }: { meters: number; onChange: (m: number) => void; color: string; paceUnit: PaceUnit }) {
-  const [editing, setEditing] = useState(false);
-  const [editValue, setEditValue] = useState('');
-  const divisor = paceUnit === 'minPerMile' ? METERS_PER_MILE : METERS_PER_KM;
-  const unitLabel = paceUnit === 'minPerMile' ? 'mi' : 'km';
-  const inputWidth = useScaledSize(72, MaxFontScale.display);
-  const inputHeight = useScaledSize(36, MaxFontScale.display);
-
-  const startEdit = () => { setEditValue(meters > 0 ? (meters / divisor).toFixed(2) : ''); setEditing(true); };
-  const confirmEdit = () => {
-    const val = parseFloat(editValue);
-    onChange(isNaN(val) || val <= 0 ? 400 : Math.round(val * divisor));
-    setEditing(false);
-  };
-
-  if (editing) {
-    return (
-      <View style={dpStyles.editContainer}>
-        <TextInput style={[dpStyles.editInput, { width: inputWidth, height: inputHeight }]} maxFontSizeMultiplier={MaxFontScale.display} value={editValue} onChangeText={setEditValue} keyboardType="decimal-pad" maxLength={5} selectTextOnFocus autoFocus placeholder="0.0" placeholderTextColor={Colors.textMuted} accessibilityLabel={`Distance in ${unitLabel}`} />
-        <Text style={{ fontSize: FontSize.xs, color: Colors.textMuted, fontWeight: '600' }}>{unitLabel}</Text>
-        <TouchableOpacity onPress={confirmEdit} style={dpStyles.doneBtn} hitSlop={8} accessibilityRole="button" accessibilityLabel="Set distance"><Ionicons name="checkmark" size={18} color={Colors.primary} /></TouchableOpacity>
-      </View>
-    );
-  }
-
-  return (
-    <TouchableOpacity onPress={startEdit} activeOpacity={0.7} style={dpStyles.tapToEdit} accessibilityRole="button" accessibilityHint="Edit distance">
-      <Text style={[dpStyles.value, { color }]} maxFontSizeMultiplier={MaxFontScale.display}>{formatDistanceShort(meters, paceUnit)}</Text>
-      <View style={dpStyles.editIconCircle}><Ionicons name="pencil" size={14} color={Colors.textSecondary} /></View>
-    </TouchableOpacity>
-  );
-}
-
 // ── Styles ───────────────────────────────────────────────────────────
 
 const segStyles = StyleSheet.create({
@@ -2718,11 +2594,6 @@ const segStyles = StyleSheet.create({
   // Manual card
   manualCard: { backgroundColor: Colors.surface, borderRadius: BorderRadius.md, padding: Spacing.md },
   manualText: { fontSize: FontSize.sm, color: Colors.textSecondary, fontStyle: 'italic' },
-
-  // Distance editor
-  distanceCard: { backgroundColor: Colors.surface, borderRadius: BorderRadius.md, padding: Spacing.md },
-  distanceLabel: { fontSize: FontSize.xs, fontWeight: '700', color: Colors.textMuted, marginBottom: Spacing.xs },
-  distanceInput: { backgroundColor: Colors.surfaceLight, color: Colors.textPrimary, fontSize: FontSize.xl, fontWeight: '800', fontVariant: ['tabular-nums'], borderRadius: BorderRadius.sm, textAlign: 'center', padding: 0, borderWidth: 1, borderColor: Colors.surfaceLight },
 
   // Intensity - none
   intensityNoneCard: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, backgroundColor: Colors.surface, borderRadius: BorderRadius.md, padding: Spacing.md },
@@ -2796,31 +2667,6 @@ const catStyles = StyleSheet.create({
   optionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs, marginTop: Spacing.sm },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: Spacing.xs + 1, paddingHorizontal: Spacing.sm + 2, borderRadius: BorderRadius.md, borderWidth: 1.5, borderColor: Colors.surfaceLight, backgroundColor: Colors.surfaceLight },
   chipText: { fontSize: FontSize.xs, fontWeight: '600', color: Colors.textMuted },
-});
-
-const tdStyles = StyleSheet.create({
-  container: { marginBottom: Spacing.md },
-  presetRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginBottom: Spacing.sm },
-  chip: { paddingVertical: Spacing.sm, paddingHorizontal: Spacing.md, borderRadius: BorderRadius.md, borderWidth: 1.5, borderColor: Colors.surfaceLight, backgroundColor: Colors.surfaceLight },
-  chipActive: { borderColor: Colors.accent, backgroundColor: Colors.accent + '22' },
-  chipText: { fontSize: FontSize.sm, fontWeight: '600', color: Colors.textSecondary },
-  chipTextActive: { color: Colors.accent },
-  editRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginTop: Spacing.xs },
-  editInput: { backgroundColor: Colors.surfaceLight, color: Colors.textPrimary, fontSize: FontSize.lg, fontWeight: '700', fontVariant: ['tabular-nums'], width: 72, height: 36, borderRadius: BorderRadius.sm, textAlign: 'center', padding: 0, borderWidth: 1, borderColor: Colors.accent },
-  editUnit: { fontSize: FontSize.sm, color: Colors.textMuted, fontWeight: '600' },
-  doneBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: Colors.primary + '22', justifyContent: 'center', alignItems: 'center' },
-  valueRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
-  valueText: { fontSize: FontSize.md, fontWeight: '700', color: Colors.accent, fontVariant: ['tabular-nums'] },
-});
-
-const dpStyles = StyleSheet.create({
-  tapToEdit: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, backgroundColor: Colors.surfaceLight, paddingVertical: Spacing.xs + 2, paddingLeft: Spacing.md, paddingRight: Spacing.sm, borderRadius: BorderRadius.md },
-  value: { fontSize: FontSize.lg, fontWeight: '700', fontVariant: ['tabular-nums'], minWidth: 56, textAlign: 'center' },
-  editIconCircle: { width: 28, height: 28, borderRadius: 14, backgroundColor: Colors.surface, justifyContent: 'center', alignItems: 'center' },
-  editContainer: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  editInput: { backgroundColor: Colors.surfaceLight, color: Colors.textPrimary, fontSize: FontSize.lg, fontWeight: '700', fontVariant: ['tabular-nums'], width: 36, height: 36, borderRadius: BorderRadius.sm, textAlign: 'center', padding: 0, borderWidth: 1, borderColor: Colors.accent },
-  editColon: { color: Colors.textSecondary, fontSize: FontSize.lg, fontWeight: '700' },
-  doneBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: Colors.primary + '22', justifyContent: 'center', alignItems: 'center', marginLeft: 2 },
 });
 
 const styles = StyleSheet.create({

@@ -27,6 +27,7 @@ import { DEFAULT_SETTINGS } from '../../src/workout/workoutTypes';
 import type { PaceUnit } from '../../src/pace/paceTypes';
 import { resolveActivityType, activityIcon, type ActivityType } from '../../src/workout/activityType';
 import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../src/constants/theme';
+import { runDetailsHref } from '../../src/navigation/runRoutes';
 
 /* ── Types ──────────────────────────────────────────────────────────── */
 
@@ -132,7 +133,8 @@ export default function HistoryScreen() {
   }, [filteredHistory]);
 
   const handleViewRun = (entryId: string) => {
-    router.push(`/run/${entryId}` as any);
+    const entry = history.find((item) => item.id === entryId);
+    router.push(runDetailsHref(entryId, entry?.workoutName) as any);
   };
 
   if (loading) {

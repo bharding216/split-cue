@@ -38,14 +38,33 @@ interface SheetContainerProps {
   onDismiss: () => void;
   /** Style applied to the animated sheet container (typically your existing sheet style). */
   style?: StyleProp<ViewStyle>;
+  /**
+   * When true, dismiss immediately instead of sliding the sheet off first.
+   * Use this when the parent fades the sheet and backdrop out together.
+   */
+  immediateDismiss?: boolean;
+  /** When true, a downward swipe anywhere on the sheet can dismiss it. */
+  dragAnywhere?: boolean;
   children: React.ReactNode;
 }
 
-export function SheetContainer({ onDismiss, style, children }: SheetContainerProps) {
+export function SheetContainer({
+  onDismiss,
+  style,
+  immediateDismiss = false,
+  dragAnywhere = false,
+  children,
+}: SheetContainerProps) {
   const translateY = useRef(new Animated.Value(0)).current;
   const dismissed = useRef(false);
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
+
+  const immediateDismissRef = useRef(immediateDismiss);
+  immediateDismissRef.current = immediateDismiss;
+
+  const dragAnywhereRef = useRef(dragAnywhere);
+  dragAnywhereRef.current = dragAnywhere;
 
   const panResponder = useRef(
     PanResponder.create({
@@ -67,6 +86,59 @@ export function SheetContainer({ onDismiss, style, children }: SheetContainerPro
           (dy > DISMISS_THRESHOLD || vy > DISMISS_VELOCITY)
         ) {
           dismissed.current = true;
+          if (immediateDismissRef.current) {
+            onDismissRef.current();
+            return;
+          }
+          Animated.timing(translateY, {
+            toValue: SCREEN_HEIGHT,
+            duration: 200,
+            useNativeDriver: true,
+          }).start(() => onDismissRef.current());
+        } else {
+          Animated.spring(translateY, {
+            toValue: 0,
+            useNativeDriver: true,
+            bounciness: 8,
+          }).start();
+        }
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(translateY, {
+          toValue: 0,
+          useNativeDriver: true,
+          bounciness: 8,
+        }).start();
+      },
+    }),
+  ).current;
+
+  const sheetPanResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_evt, { dy, dx }) => (
+        dragAnywhereRef.current && dy > 10 && dy > Math.abs(dx)
+      ),
+      onMoveShouldSetPanResponderCapture: (_evt, { dy, dx }) => (
+        dragAnywhereRef.current && dy > 10 && dy > Math.abs(dx)
+      ),
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        dismissed.current = false;
+      },
+      onPanResponderMove: (_evt, { dy }) => {
+        translateY.setValue(dy > 0 ? dy : dy * 0.15);
+      },
+      onPanResponderRelease: (_evt, { dy, vy }) => {
+        if (
+          !dismissed.current &&
+          (dy > DISMISS_THRESHOLD || vy > DISMISS_VELOCITY)
+        ) {
+          dismissed.current = true;
+          if (immediateDismissRef.current) {
+            onDismissRef.current();
+            return;
+          }
           Animated.timing(translateY, {
             toValue: SCREEN_HEIGHT,
             duration: 200,
@@ -91,8 +163,11 @@ export function SheetContainer({ onDismiss, style, children }: SheetContainerPro
   ).current;
 
   return (
-    <Animated.View style={[style, { transform: [{ translateY }] }]}>
-      {/* Drag zone — the only area that captures the swipe gesture. */}
+    <Animated.View
+      style={[style, { transform: [{ translateY }] }]}
+      {...(dragAnywhere ? sheetPanResponder.panHandlers : {})}
+    >
+      {/* Drag zone — claims the gesture immediately so the handle stays reliable. */}
       <View style={styles.dragZone} {...panResponder.panHandlers}>
         <View style={styles.handle} />
       </View>
