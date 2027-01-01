@@ -16,6 +16,7 @@ import {
   useWindowDimensions,
   Share,
   Platform,
+  Modal,
 } from 'react-native';
 import { Paths, File as ExpoFile } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
@@ -71,6 +72,7 @@ import { useLargeText } from '../../src/hooks/useLargeText';
 import { useHeartRateSamples } from '../../src/hooks/useHeartRateSamples';
 import { useDeleteCompletedWorkout } from '../../src/hooks/useDeleteCompletedWorkout';
 import { CompletedWorkoutActionSheet } from '../../src/components/CompletedWorkoutActionSheet';
+import { DELETE_WORKOUT_COPY } from '../../src/workout/deleteCompletedWorkout';
 import { isInternalBuild } from '../../src/diagnostics/internalFlags';
 import { replayRoute, formatComparison } from '../../src/pace/odometerReplay';
 import { exportTrackTestResult, formatTrackTestReport } from '../../src/pace/trackTest';
@@ -340,7 +342,7 @@ export default function RunDetailsScreen() {
   const [splitDistance, setSplitDistance] = useState<SplitDistancePreset>(DEFAULT_SETTINGS.splitDistance);
   const [loading, setLoading] = useState(true);
   const [menuVisible, setMenuVisible] = useState(false);
-  const { requestDelete } = useDeleteCompletedWorkout();
+  const { requestDelete, deleting } = useDeleteCompletedWorkout();
 
   const chartWidth = screenWidth - Spacing.lg * 2;
   const headerTitle =
@@ -468,9 +470,11 @@ export default function RunDetailsScreen() {
     ? () => (
         <TouchableOpacity
           onPress={() => setMenuVisible(true)}
+          disabled={deleting}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           accessibilityRole="button"
           accessibilityLabel="More options"
+          accessibilityState={{ disabled: deleting, busy: deleting }}
         >
           <Ionicons name="ellipsis-horizontal" size={24} color={Colors.textPrimary} />
         </TouchableOpacity>
@@ -710,6 +714,12 @@ export default function RunDetailsScreen() {
         onDelete={handleDeleteFromMenu}
         onClose={() => setMenuVisible(false)}
       />
+      <Modal visible={deleting} transparent animationType="fade" onRequestClose={() => {}}>
+        <View style={styles.deletingOverlay} accessibilityRole="progressbar" accessibilityLabel={DELETE_WORKOUT_COPY.deleting}>
+          <ActivityIndicator color={Colors.primary} size="large" />
+          <Text style={styles.deletingText}>{DELETE_WORKOUT_COPY.deleting}</Text>
+        </View>
+      </Modal>
     </>
   );
 }
@@ -878,6 +888,19 @@ const styles = StyleSheet.create({
   headerTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  deletingOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(10,10,15,0.72)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: Spacing.md,
+    padding: Spacing.xl,
+  },
+  deletingText: {
+    fontSize: FontSize.md,
+    fontWeight: '600',
+    color: Colors.textPrimary,
   },
 });
 

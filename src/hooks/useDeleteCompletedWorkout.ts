@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { showAppToast } from '../components/AppToast';
 import { useAuth } from '../contexts/AuthContext';
 import { useTrainingPlan } from '../contexts/TrainingPlanContext';
@@ -18,11 +18,13 @@ export function useDeleteCompletedWorkout() {
   const { user } = useAuth();
   const { refresh } = useTrainingPlan();
   const busyRef = useRef(false);
+  const [deleting, setDeleting] = useState(false);
 
   const executeDelete = useCallback(
     async (id: string, onDeleted?: () => void) => {
       if (busyRef.current) return;
       busyRef.current = true;
+      setDeleting(true);
       try {
         const result = await runDeleteCompletedWorkout(id, user?.id);
         if (!result.ok) {
@@ -32,11 +34,12 @@ export function useDeleteCompletedWorkout() {
           });
           return;
         }
-        await refresh().catch(() => {});
         showAppToast(DELETE_WORKOUT_COPY.success);
         onDeleted?.();
+        void refresh().catch(() => {});
       } finally {
         busyRef.current = false;
+        setDeleting(false);
       }
     },
     [refresh, user?.id],
@@ -54,5 +57,5 @@ export function useDeleteCompletedWorkout() {
     [executeDelete],
   );
 
-  return { requestDelete };
+  return { requestDelete, deleting };
 }

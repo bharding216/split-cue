@@ -52,6 +52,7 @@ interface SettingsCard {
 interface SettingsAction {
   icon: React.ComponentProps<typeof Ionicons>['name'];
   title: string;
+  description?: string;
   onPress: () => void;
 }
 
@@ -207,7 +208,7 @@ export default function SettingsHubScreen() {
           icon: 'chatbubble-ellipses-outline',
           title: 'Help & Feedback',
           description: 'Send feedback, get help',
-          route: '/settings/about',
+          onPress: feedback.open,
         },
         { icon: 'star-outline', title: 'Rate SplitCue', onPress: handleRate },
         { icon: 'share-outline', title: 'Share SplitCue', onPress: handleShare },
@@ -295,6 +296,9 @@ export default function SettingsHubScreen() {
                     <Ionicons name={item.icon} size={22} color={Colors.textSecondary} />
                     <View style={styles.cardBody}>
                       <Text style={styles.cardTitle}>{item.title}</Text>
+                      {item.description ? (
+                        <Text style={styles.cardDescription} numberOfLines={1}>{item.description}</Text>
+                      ) : null}
                     </View>
                     <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />
                   </TouchableOpacity>

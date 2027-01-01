@@ -1588,7 +1588,7 @@ function ActiveWorkoutInner({
                   color={runner.audioMute.allMuted ? Colors.warning : Colors.textPrimary}
                 />
               </TouchableOpacity>
-              <Text style={styles.controlLabel}>Audio</Text>
+              <Text style={styles.controlLabel}>Audio settings</Text>
             </View>
 
             {/* Pause */}
@@ -1634,7 +1634,7 @@ function ActiveWorkoutInner({
                 />
               </TouchableOpacity>
               <Text style={styles.controlLabel}>
-                {finishesRun ? 'Finish' : 'Edit'}
+                {finishesRun ? 'Finish' : 'Edit workout'}
               </Text>
             </View>
           </>
@@ -1686,7 +1686,7 @@ function ActiveWorkoutInner({
               >
                 <Ionicons name="create-outline" size={22} color={Colors.textPrimary} />
               </TouchableOpacity>
-              <Text style={styles.controlLabel}>Edit</Text>
+              <Text style={styles.controlLabel}>Edit workout</Text>
             </View>
           </>
         )}

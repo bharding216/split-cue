@@ -7,10 +7,11 @@
  *    Use in a Tabs layout `headerRight` where the JS header can host a
  *    fragment with a Modal just fine.
  *
- * 2. `useFeedbackButton(screen)` — hook returning `{ button, sheet }`.
+ * 2. `useFeedbackButton(screen)` — hook returning `{ button, sheet, open }`.
  *    Use inside native-stack screens: put `button` in headerRight and
  *    render `sheet` in the screen body so the Modal isn't inside the
  *    native iOS navigation bar (which adds a grey circle of its own).
+ *    Call `open` from other controls that should present the same sheet.
  */
 
 import React, { useCallback, useState } from 'react';
@@ -82,7 +83,7 @@ export function useFeedbackButton(screen?: string) {
     />
   );
 
-  return { button, sheet };
+  return { button, sheet, open };
 }
 
 const styles = StyleSheet.create({

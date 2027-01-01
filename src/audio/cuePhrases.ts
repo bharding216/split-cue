@@ -402,6 +402,24 @@ export function paceCuePhrase(
   return `Current pace ${formatPaceForSpeech(currentPaceMinutes)} ${paceUnitLabel(unit)}`;
 }
 
+export type MissingPaceKind = 'acquiring' | 'unavailable';
+
+/**
+ * A scheduled pace cue with no current pace should speak the GPS status
+ * once, then stay quiet until a real pace is available. Repeating
+ * "Acquiring GPS" or "Pace unavailable" on every interval is noise.
+ */
+export function missingPaceAnnouncement(opts: {
+  hasHadPace: boolean;
+  acquiringAnnounced: boolean;
+  unavailableAnnounced: boolean;
+}): MissingPaceKind | null {
+  if (!opts.hasHadPace) {
+    return opts.acquiringAnnounced ? null : 'acquiring';
+  }
+  return opts.unavailableAnnounced ? null : 'unavailable';
+}
+
 // ── Pace segments ────────────────────────────────────────────────────
 
 function currentPacePrefix(unit: PaceUnit): Piece {

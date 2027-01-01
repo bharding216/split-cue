@@ -23,6 +23,11 @@ import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../consta
 import { SheetContainer } from './SheetContainer';
 import { hapticTap } from '../audio/haptics';
 import type { AudioMuteOverride, MuteDuration, AppSettings } from '../workout/workoutTypes';
+import {
+  audioCueModeFromToggles,
+  beepsEnabled,
+  voiceGuidanceEnabled,
+} from '../audio/audioCueMode';
 import { useLargeText } from '../hooks/useLargeText';
 
 // ── Mute duration options ────────────────────────────────────────────
@@ -91,7 +96,6 @@ export function MidRunAudioSheet({
       onRequestClose={onClose}
     >
       <View style={styles.overlay}>
-        <TouchableOpacity style={styles.backdrop} onPress={onClose} activeOpacity={1} />
         <SheetContainer style={[styles.sheet, large && styles.sheetLarge]} onDismiss={onClose}>
           <View style={styles.header}>
             <Text style={styles.headerTitle} maxFontSizeMultiplier={MaxFontScale.display}>
@@ -133,7 +137,7 @@ export function MidRunAudioSheet({
             {/* ── Mute for duration ── */}
             {!audioMute.allMuted && (
               <View style={styles.section}>
-                <Text style={styles.sectionTitle}>Temporarily silence alerts</Text>
+                <Text style={styles.sectionTitle}>Temporarily silence cues</Text>
                 <Text style={styles.sectionHint}>
                   Mute all audio cues for a set period. Haptic feedback continues.
                 </Text>
@@ -227,34 +231,48 @@ export function MidRunAudioSheet({
               />
             </View>
 
-            {/* ── Quick audio mode toggle ── */}
+            {/* ── Audio mode ── */}
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>Audio mode</Text>
-              <View style={styles.audioModeRow}>
-                {(['voice', 'beeps', 'both', 'silent'] as const).map((mode) => {
-                  const active = settings.audioCueMode === mode;
-                  const labels: Record<string, string> = {
-                    voice: 'Voice',
-                    beeps: 'Beeps',
-                    both: 'Both',
-                    silent: 'Silent',
-                  };
-                  return (
-                    <TouchableOpacity
-                      key={mode}
-                      style={[styles.audioModeChip, active && styles.audioModeChipActive]}
-                      onPress={() => {
-                        hapticTap();
-                        onUpdateSettings({ audioCueMode: mode });
-                      }}
-                      activeOpacity={0.7}
-                    >
-                      <Text style={[styles.audioModeText, active && styles.audioModeTextActive]}>
-                        {labels[mode]}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
+              <View style={styles.toggleRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.toggleLabel}>Beeps</Text>
+                </View>
+                <Switch
+                  value={beepsEnabled(settings.audioCueMode)}
+                  onValueChange={(v) => {
+                    hapticTap();
+                    onUpdateSettings({
+                      audioCueMode: audioCueModeFromToggles(
+                        v,
+                        voiceGuidanceEnabled(settings.audioCueMode),
+                      ),
+                    });
+                  }}
+                  trackColor={{ false: Colors.surfaceLight, true: Colors.primaryDim }}
+                  thumbColor={Colors.white}
+                  accessibilityLabel="Beeps"
+                />
+              </View>
+              <View style={styles.toggleRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.toggleLabel}>Voice</Text>
+                </View>
+                <Switch
+                  value={voiceGuidanceEnabled(settings.audioCueMode)}
+                  onValueChange={(v) => {
+                    hapticTap();
+                    onUpdateSettings({
+                      audioCueMode: audioCueModeFromToggles(
+                        beepsEnabled(settings.audioCueMode),
+                        v,
+                      ),
+                    });
+                  }}
+                  trackColor={{ false: Colors.surfaceLight, true: Colors.primaryDim }}
+                  thumbColor={Colors.white}
+                  accessibilityLabel="Voice"
+                />
               </View>
             </View>
 
@@ -335,24 +353,16 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'flex-end',
   },
-  backdrop: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-  },
   sheet: {
     backgroundColor: Colors.background,
     borderTopLeftRadius: BorderRadius.xl,
     borderTopRightRadius: BorderRadius.xl,
-    maxHeight: '75%',
+    height: '94%',
     borderTopWidth: 1,
     borderTopColor: Colors.surfaceLight,
   },
   sheetLarge: {
-    maxHeight: '92%',
+    height: '96%',
   },
   header: {
     flexDirection: 'row',
@@ -368,7 +378,7 @@ const styles = StyleSheet.create({
     color: Colors.textPrimary,
   },
   scrollView: {
-    flexGrow: 0,
+    flex: 1,
   },
   scrollContent: {
     paddingHorizontal: Spacing.lg,
@@ -464,33 +474,6 @@ const styles = StyleSheet.create({
   },
   categoryLabelMuted: {
     color: Colors.textMuted,
-  },
-  audioModeRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.sm,
-  },
-  audioModeChip: {
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.sm,
-    borderRadius: BorderRadius.md,
-    backgroundColor: Colors.surface,
-    borderWidth: 1.5,
-    borderColor: Colors.surfaceLight,
-    minHeight: 44,
-    justifyContent: 'center',
-  },
-  audioModeChipActive: {
-    borderColor: Colors.primary,
-    backgroundColor: Colors.primary + '18',
-  },
-  audioModeText: {
-    fontSize: FontSize.sm,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-  },
-  audioModeTextActive: {
-    color: Colors.primary,
   },
   toggleRow: {
     flexDirection: 'row',

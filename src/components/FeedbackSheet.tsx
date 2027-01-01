@@ -75,7 +75,7 @@ import {
 interface FeedbackSheetProps {
   visible: boolean;
   onDismiss: () => void;
-  /** Current screen name for context, e.g. "settings/about". */
+  /** Current screen name for context, e.g. "settings". */
   screen?: string;
 }
 

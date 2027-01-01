@@ -99,6 +99,7 @@ describe('deleteCompletedWorkout', () => {
     );
     assert.equal(DELETE_WORKOUT_COPY.cancel, 'Cancel');
     assert.equal(DELETE_WORKOUT_COPY.confirm, 'Delete Workout');
+    assert.equal(DELETE_WORKOUT_COPY.deleting, 'Deleting workout…');
   });
 
   it('deletes only the selected completed workout', async () => {

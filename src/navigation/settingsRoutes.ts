@@ -15,7 +15,6 @@ export const SETTINGS_STACK_SCREENS = [
   { name: 'settings/profile', title: 'Running Profile' },
   { name: 'settings/account', title: 'Account' },
   { name: 'settings/connected-apps', title: 'Connected Apps' },
-  { name: 'settings/about', title: 'Help & Feedback' },
 ] as const;
 
 type SettingsGroup = '(run)' | '(activity)';
@@ -34,5 +33,7 @@ export function settingsHref(segments: readonly string[], route = '/settings'): 
 
 /** Old tab URLs such as /(tabs)/settings/pace still open Settings. */
 export function rewriteLegacySettingsPath(path: string): string {
-  return path.replace(/\(tabs\)\/settings/g, 'settings');
+  return path
+    .replace(/\(tabs\)\/settings/g, 'settings')
+    .replace(/\/settings\/about\b/g, '/settings');
 }

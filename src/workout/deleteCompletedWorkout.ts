@@ -20,6 +20,7 @@ export const DELETE_WORKOUT_COPY = {
   errorMessage: 'Try again in a moment.',
   retry: 'Try again',
   missing: 'This workout is no longer in your history.',
+  deleting: 'Deleting workout…',
 } as const;
 
 export type DeleteCompletedWorkoutResult =
@@ -70,7 +71,9 @@ export async function deleteCompletedWorkout(
   try {
     const { history, existed } = await deps.deleteHistoryEntry(id);
     await deps.queueScheduleUnlink(id);
-    await deps.processPendingScheduleUnlinks(deps.userId).catch(() => {});
+    // Local deletion is the success condition. Reopening scheduled workouts
+    // can finish in the background without holding the details screen.
+    void deps.processPendingScheduleUnlinks(deps.userId).catch(() => {});
     return { ok: true, history, alreadyDeleted: !existed };
   } catch (error) {
     return { ok: false, error };

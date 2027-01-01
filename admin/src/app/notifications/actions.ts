@@ -84,7 +84,7 @@ function validateCopy(title: string, body: string, url: string): string | null {
     return 'Message is required and must be 500 characters or fewer.';
   }
   if (url && (!url.startsWith('/') || url.includes('://') || url.length > 200)) {
-    return 'Link must be an in-app path, like /(tabs)/settings/about.';
+    return 'Link must be an in-app path, like /(tabs)/settings/pace.';
   }
   return null;
 }

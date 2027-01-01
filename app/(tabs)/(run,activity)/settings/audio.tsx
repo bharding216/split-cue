@@ -25,7 +25,6 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Speech from 'expo-speech';
 import {
   AppSettings,
-  AudioCueMode,
   AudioInterruptionMode,
   TimeRemainingInterval,
   TimeCalloutStep,
@@ -59,6 +58,11 @@ import {
 import { paceCue, VOICE_PREVIEW_TEXT } from '../../../../src/audio/cuePhrases';
 import { cueDistanceLabel, paceCuesEnabled } from '../../../../src/audio/cueSchedule';
 import { PREMIUM_VOICES } from '../../../../src/audio/voiceCatalog';
+import {
+  audioCueModeFromToggles,
+  beepsEnabled,
+  voiceGuidanceEnabled,
+} from '../../../../src/audio/audioCueMode';
 import VoicePickerSheet from '../../../../src/components/VoicePickerSheet';
 import CollapsibleSection from '../../../../src/components/CollapsibleSection';
 
@@ -180,21 +184,6 @@ function hrAnnouncementSummary(settings: AppSettings): string {
   if (!settings.hrAnnounceEnabled) return 'Off';
   const freq = HR_FREQ_OPTIONS.find((o) => o.value === settings.hrAnnouncementFrequency);
   return freq ? `Every ${freq.label}` : 'On';
-}
-
-function beepsEnabled(mode: AudioCueMode): boolean {
-  return mode === 'beeps' || mode === 'both';
-}
-
-function voiceGuidanceEnabled(mode: AudioCueMode): boolean {
-  return mode === 'voice' || mode === 'both';
-}
-
-function audioCueModeFromToggles(beeps: boolean, voice: boolean): AudioCueMode {
-  if (beeps && voice) return 'both';
-  if (beeps) return 'beeps';
-  if (voice) return 'voice';
-  return 'silent';
 }
 
 /* ── Component ── */

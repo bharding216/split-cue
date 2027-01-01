@@ -68,6 +68,7 @@ import {
   distanceSplitCue,
   timeSplitCue,
   paceCue,
+  missingPaceAnnouncement,
   heartRateCue,
   hrAboveTargetCue,
   hrStillAboveTargetCue,
@@ -452,6 +453,10 @@ export function useWorkoutRunner(
   const firedCountdowns = useRef(new Set<number>());
   /** Whether the one-time GPS-off voice cue has been spoken this run. */
   const gpsOffCueFired = useRef(false);
+  /** Whether the one-time "Acquiring GPS" pace cue has been spoken this run. */
+  const acquiringGpsCueFired = useRef(false);
+  /** Whether "Pace unavailable" has been spoken since pace was last available. */
+  const paceUnavailableCueFired = useRef(false);
   /** Last announced step for interval progress (time or distance). */
   const lastProgressMark = useRef(0);
   /** Last announced step for pace cues (time or distance). */
@@ -1125,14 +1130,30 @@ export function useWorkoutRunner(
             usesGpsRef.current &&
             settingsNow.paceMode === 'announce' &&
             (!settingsNow.paceCueOnlyWithTarget || ci.targetPace != null);
-          const currentPaceCue = () => {
+          const currentPaceCue = (): CuePhrase | null => {
             const tracker = paceTrackerRef.current;
             const ps = tracker.getPaceState();
             const currentPace =
               settingsNow.paceUnit === 'minPerMile'
                 ? ps.currentPaceMinPerMile
                 : ps.currentPaceMinPerKm;
-            return paceCue(currentPace, settingsNow.paceUnit, !tracker.hasHadPace());
+            if (currentPace != null && isFinite(currentPace)) {
+              paceUnavailableCueFired.current = false;
+              return paceCue(currentPace, settingsNow.paceUnit, false);
+            }
+            const kind = missingPaceAnnouncement({
+              hasHadPace: tracker.hasHadPace(),
+              acquiringAnnounced: acquiringGpsCueFired.current,
+              unavailableAnnounced: paceUnavailableCueFired.current,
+            });
+            if (kind == null) return null;
+            if (kind === 'acquiring') acquiringGpsCueFired.current = true;
+            else paceUnavailableCueFired.current = true;
+            return paceCue(null, settingsNow.paceUnit, kind === 'acquiring');
+          };
+          const pushPaceCue = () => {
+            const cue = currentPaceCue();
+            if (cue) phrases.push(cue);
           };
           if (wantPace) {
             const paceBasis = settingsNow.paceCueBasis;
@@ -1144,14 +1165,14 @@ export function useWorkoutRunner(
               const mark = nextCueMark(intervalDist, step, lastPaceMark.current);
               if (mark != null) {
                 lastPaceMark.current = mark;
-                phrases.push(currentPaceCue());
+                pushPaceCue();
               }
             } else if (!suppressTimeCues && settingsNow.paceCueFrequency > 0) {
               const step = settingsNow.paceCueFrequency;
               const mark = nextCueMark(elapsedSec, step, lastPaceMark.current);
               if (mark != null) {
                 lastPaceMark.current = mark;
-                phrases.push(currentPaceCue());
+                pushPaceCue();
               }
             }
           }
@@ -1477,6 +1498,8 @@ export function useWorkoutRunner(
     settingsOpenedCountRef.current = 0;
     midRunSettingsChangedRef.current = new Set();
     gpsOffCueFired.current = false;
+    acquiringGpsCueFired.current = false;
+    paceUnavailableCueFired.current = false;
     const startCueCtx = buildVerboseCueContext(next, 'intervalStart', settingsRef.current);
     playCue('intervalStart', settingsRef.current.audioCueMode, startCueCtx);
     if (settingsRef.current.hapticEnabled) hapticIntervalChange();

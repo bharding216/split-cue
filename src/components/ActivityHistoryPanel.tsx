@@ -113,7 +113,7 @@ function HistoryActivityRow({
     <TouchableOpacity
       style={styles.row}
       onPress={onPress}
-      activeOpacity={0.7}
+      activeOpacity={1}
       accessibilityRole="button"
       accessibilityLabel={metrics ? `${name}, ${metrics}` : name}
     >
@@ -378,6 +378,7 @@ export function ActivityHistoryPanel({ isActive }: { isActive: boolean }) {
               <DeleteAction onPress={() => handleDelete(item)} />
             )}
             containerStyle={styles.swipeableContainer}
+            childrenContainerStyle={styles.swipeableChild}
           >
             <HistoryActivityRow item={item} onPress={() => openActivity(item)} />
           </ReanimatedSwipeable>
@@ -532,6 +533,11 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.sm,
     borderRadius: BorderRadius.lg,
     overflow: 'hidden',
+    backgroundColor: Colors.card,
+  },
+  swipeableChild: {
+    backgroundColor: Colors.card,
+    borderRadius: BorderRadius.lg,
   },
   deleteAction: {
     width: 80,

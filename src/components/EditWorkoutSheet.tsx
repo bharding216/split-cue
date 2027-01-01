@@ -184,7 +184,6 @@ export function EditWorkoutSheet({
       onRequestClose={onClose}
     >
       <View style={styles.overlay}>
-        <TouchableOpacity style={styles.backdrop} onPress={onClose} activeOpacity={1} />
         <SheetContainer style={[styles.sheet, large && styles.sheetLarge]} onDismiss={onClose}>
           <View style={styles.header}>
             <Text style={styles.headerTitle} maxFontSizeMultiplier={MaxFontScale.display}>
@@ -470,24 +469,16 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'flex-end',
   },
-  backdrop: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-  },
   sheet: {
     backgroundColor: Colors.background,
     borderTopLeftRadius: BorderRadius.xl,
     borderTopRightRadius: BorderRadius.xl,
-    maxHeight: '80%',
+    height: '94%',
     borderTopWidth: 1,
     borderTopColor: Colors.surfaceLight,
   },
   sheetLarge: {
-    maxHeight: '92%',
+    height: '96%',
   },
   header: {
     flexDirection: 'row',
@@ -522,7 +513,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollView: {
-    flexGrow: 0,
+    flex: 1,
   },
   scrollContent: {
     paddingHorizontal: Spacing.lg,
@@ -686,6 +677,8 @@ const styles = StyleSheet.create({
     fontSize: FontSize.xs,
     fontWeight: '700',
     color: Colors.primary,
+    textAlign: 'center',
+    alignSelf: 'stretch',
   },
   summaryRow: {
     flexDirection: 'row',
