@@ -29,7 +29,9 @@ import {
   WORKOUT_NOTES_MAX_LENGTH,
   type WorkoutDefinition,
 } from '../../src/workout/workoutTypes';
-import { resolveActivityType, getActivityCapabilities, activityVerbs, activityIcon } from '../../src/workout/activityType';
+import { resolveWorkoutClassification, getClassificationCapabilities, classificationVerbs, classificationLabel } from '../../src/workout/activityType';
+import { runningDistanceMeters } from '../../src/workout/runningMetrics';
+import { activityBreakdown } from '../../src/workout/activityAccounting';
 import {
   loadHistory,
   loadWorkouts,
@@ -62,7 +64,7 @@ import { activityHref } from '../../src/navigation/activityRoutes';
 import { trackHr } from '../../src/analytics/hrEvents';
 import { RunWeatherCard } from '../../src/components/RunWeatherCard';
 import { attachRunWeather } from '../../src/weather/weatherService';
-import { formatDistance } from '../../src/units/format';
+import { formatDistance, formatPace } from '../../src/units/format';
 import { useRunAnnotations } from '../../src/hooks/useRunAnnotations';
 import { StravaPushButton } from '../../src/strava/StravaPushButton';
 import { useShareSheet, type ShareRequest } from '../../src/components/ShareSheet';
@@ -390,8 +392,8 @@ export default function RunDetailsScreen() {
   // still hasn't landed, fetch it directly.
   useEffect(() => {
     if (!run || run.weather || loading) return;
-    const activity = resolveActivityType(run.activityType);
-    const { supportsWeather } = getActivityCapabilities(activity);
+    const activity = resolveWorkoutClassification(run.activityType);
+    const { supportsWeather } = getClassificationCapabilities(activity);
     if (!supportsWeather || !run.route || run.route.length === 0) return;
 
     let cancelled = false;
@@ -425,9 +427,10 @@ export default function RunDetailsScreen() {
     return () => { cancelled = true; };
   }, [run?.id, run?.weather, loading]);
 
-  const activity = useMemo(() => resolveActivityType(run?.activityType), [run?.activityType]);
-  const caps = useMemo(() => getActivityCapabilities(activity), [activity]);
-  const verbs = useMemo(() => activityVerbs(activity), [activity]);
+  const activity = useMemo(() => resolveWorkoutClassification(run?.activityType), [run?.activityType]);
+  const caps = useMemo(() => getClassificationCapabilities(activity), [activity]);
+  const verbs = useMemo(() => classificationVerbs(activity), [activity]);
+  const breakdown = useMemo(() => activityBreakdown(run?.splits), [run?.splits]);
 
   const elevation = useMemo(() => {
     if (!run?.route || run.route.length < 2) return null;
@@ -559,17 +562,22 @@ export default function RunDetailsScreen() {
             </Text>
             <Text style={styles.statLabel}>Duration</Text>
           </View>
-          {caps.supportsDistance && run.totalDistanceMeters != null && run.totalDistanceMeters > 0 && (
+          {caps.supportsDistance && (() => {
+            const distance = activity === 'multisport'
+              ? runningDistanceMeters(run) + (run.walkingDistanceMeters ?? 0)
+              : (run.totalDistanceMeters ?? 0);
+            return distance > 0 ? (
             <View style={[styles.statCard, large && styles.statCardLarge]}>
               <Text
                 style={[styles.statValue, { color: Colors.accent }]}
                 maxFontSizeMultiplier={MaxFontScale.display}
               >
-                {formatDistance(run.totalDistanceMeters, paceUnit)}
+                {formatDistance(distance, paceUnit)}
               </Text>
               <Text style={styles.statLabel}>Distance</Text>
             </View>
-          )}
+            ) : null;
+          })()}
           {run.splits && run.splits.length > 0 && (
             <View style={[styles.statCard, large && styles.statCardLarge]}>
               <Text style={styles.statValue} maxFontSizeMultiplier={MaxFontScale.display}>
@@ -588,7 +596,7 @@ export default function RunDetailsScreen() {
         )}
 
         {/* Route map — hidden for indoor activities */}
-        {caps.supportsGps && run.route && run.route.length >= 2 && (
+        {run.route && run.route.length >= 2 && (
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Route</Text>
             <RouteMap
@@ -603,7 +611,7 @@ export default function RunDetailsScreen() {
         )}
 
         {/* Elevation — hidden for indoor activities */}
-        {caps.supportsGps && elevation && run.route && (
+        {elevation && run.route && run.route.length >= 2 && (
           <View style={styles.section}>
             <ElevationProfile
               route={run.route}
@@ -615,6 +623,36 @@ export default function RunDetailsScreen() {
             {terrainAggs.length > 0 && (
               <TerrainSummary aggregates={terrainAggs} paceUnit={paceUnit} />
             )}
+          </View>
+        )}
+
+        {activity === 'multisport' && breakdown.length > 0 && (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Activity breakdown</Text>
+            {breakdown.map((leg, index) => (
+              <View key={`${leg.activity}-${index}`} style={styles.statCard}>
+                <Text style={styles.statLabel}>
+                  {leg.activity === 'transition' ? 'Transition' : leg.activity === 'rest' ? 'Rest' : classificationLabel(leg.activity)}
+                </Text>
+                <Text style={styles.statValue}>{formatTime(Math.floor(leg.durationMs / 1000))}</Text>
+                {leg.distanceMeters > 0 && (leg.activity === 'running' || leg.activity === 'walking') && (
+                  <Text style={styles.statLabel}>{formatDistance(leg.distanceMeters, paceUnit)}</Text>
+                )}
+                {leg.activity === 'running' && leg.distanceMeters > 0 && leg.durationMs > 0 && (
+                  <Text style={styles.statLabel}>
+                    {(() => {
+                      const mps = leg.distanceMeters / (leg.durationMs / 1000);
+                      if (mps < 0.3) return null;
+                      const minPerMile = 1609.344 / mps / 60;
+                      return formatPace(minPerMile, paceUnit);
+                    })()}
+                  </Text>
+                )}
+                {leg.avgHr != null && (
+                  <Text style={styles.statLabel}>{Math.round(leg.avgHr)} bpm avg</Text>
+                )}
+              </View>
+            ))}
           </View>
         )}
 
@@ -634,15 +672,28 @@ export default function RunDetailsScreen() {
           </View>
         )}
 
+        {(caps.supportsGps || caps.supportsPace) && (
         <View style={styles.section}>
           <RunSplits
-            intervalSplits={run.splits}
+            intervalSplits={activity === 'multisport' ? run.splits?.filter((split) => split.activityType === 'running' || split.segmentType === 'run' || split.segmentType === 'walk') : run.splits}
             route={run.route}
             paceUnit={paceUnit}
             splitDistance={splitDistance}
             onSplitDistanceChange={handleSplitDistanceChange}
           />
         </View>
+        )}
+        {(!caps.supportsGps && run.splits && run.splits.length > 1) && (
+          <View style={styles.section}>
+            <RunSplits
+              intervalSplits={run.splits}
+              route={undefined}
+              paceUnit={paceUnit}
+              splitDistance={splitDistance}
+              onSplitDistanceChange={handleSplitDistanceChange}
+            />
+          </View>
+        )}
 
         <Text style={styles.groupTitle}>Reflection</Text>
         <ReflectionSection run={run} onChange={setAnnotations} />
@@ -666,6 +717,7 @@ export default function RunDetailsScreen() {
           splits={run.splits}
           heartRate={run.heartRate}
           configuration={run.configuration}
+          activityType={run.activityType}
           tags={annotations.tags}
           notes={annotations.notes}
           stravaActivityId={run.stravaActivityId}

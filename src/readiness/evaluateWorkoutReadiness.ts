@@ -5,7 +5,7 @@
  * snapshot. Does not request permissions, start GPS, or create a session.
  */
 
-import { getActivityCapabilities, resolveActivityType } from '../workout/activityType';
+import { workoutNeedsGpsCapability } from '../workout/segmentActivity';
 import type { AppSettings, WorkoutDefinition } from '../workout/workoutTypes';
 import type {
   DeviceCapabilities,
@@ -70,8 +70,7 @@ function distanceSourceAvailable(input: ReadinessEvaluationInput): boolean {
 
 function gpsIssues(input: ReadinessEvaluationInput): ReadinessIssue[] {
   const { workout, settings, capabilities } = input;
-  const activity = getActivityCapabilities(resolveActivityType(workout.activityType));
-  if (!activity.supportsGps) return [];
+  if (!workoutNeedsGpsCapability(workout)) return [];
 
   const distanceRequired = workoutRequiresDistance(workout);
   const gpsOn = settings.paceTrackingEnabled;
@@ -261,9 +260,8 @@ function audioIssues(input: ReadinessEvaluationInput): ReadinessIssue[] {
 
 export function evaluateWorkoutReadiness(input: ReadinessEvaluationInput): WorkoutReadiness {
   const { workout, settings, capabilities } = input;
-  const activity = getActivityCapabilities(resolveActivityType(workout.activityType));
   const needsLocationCheck =
-    activity.supportsGps &&
+    workoutNeedsGpsCapability(workout) &&
     (settings.paceTrackingEnabled || workoutRequiresDistance(workout));
   const needsHeartRateCheck = heartRateIsRelevant(workout, settings);
 

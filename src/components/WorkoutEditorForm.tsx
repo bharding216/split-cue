@@ -68,6 +68,16 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { hapticTap } from '../audio/haptics';
 import { segmentAudioSummary, overrideCount } from '../audio/segmentAudioResolver';
 import { useLargeText } from '../hooks/useLargeText';
+import {
+  applyPickerChoice,
+  capabilitiesForEditedSegment,
+  inheritedActivityForSegment,
+  pickerChoiceFromSegment,
+  sanitizeSegmentForCapabilities,
+  iconForSegment,
+  iconForSegmentType,
+} from '../workout/segmentConfig';
+import { ACTIVITY_TYPES, activityLabel, getActivityCapabilities, NEUTRAL_CAPABILITIES } from '../workout/activityType';
 import { DraggableList } from './DraggableList';
 import { WorkoutSummary } from './WorkoutSummary';
 
@@ -507,6 +517,7 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
                     expanded={isOpen}
                     onPress={() => toggleExpanded(block.id)}
                     handle={blocks.length > 1 ? handle : undefined}
+                    workoutActivity={current.activityType}
                   />
                 ) : (
                   <RepeatSummaryRow
@@ -515,6 +526,7 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
                     expanded={isOpen}
                     onPress={() => toggleExpanded(block.id)}
                     handle={blocks.length > 1 ? handle : undefined}
+                    workoutActivity={current.activityType}
                   />
                 )}
 
@@ -527,6 +539,7 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
                         paceUnit={paceUnit}
                         workoutCategory={durationCategory}
                         quickStartType={durationQuickStartType}
+                        workout={current}
                       />
                     ) : (
                       <RepeatGroupEditor
@@ -540,6 +553,7 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
                         scrollRef={scrollRef}
                         workoutCategory={durationCategory}
                         quickStartType={durationQuickStartType}
+                        workout={current}
                       />
                     )}
 
@@ -692,8 +706,11 @@ const SEGMENT_TYPES: { value: SegmentType; label: string }[] = [
   { value: 'warmup', label: 'Warm Up' },
   { value: 'run', label: 'Run' },
   { value: 'walk', label: 'Walk' },
+  { value: 'bike', label: 'Bike' },
+  { value: 'strength', label: 'Strength' },
   { value: 'recovery', label: 'Recovery' },
   { value: 'rest', label: 'Rest' },
+  { value: 'transition', label: 'Transition' },
   { value: 'cooldown', label: 'Cool Down' },
 ];
 
@@ -705,10 +722,6 @@ const INTENSITY_LEVELS: { value: Intensity; label: string; color: string }[] = [
   { value: 'hard', label: 'Hard', color: Colors.danger },
   { value: 'sprint', label: 'Sprint', color: Colors.danger },
 ];
-
-function segmentColor(seg: Segment): string {
-  return intervalColor(segmentToIntervalType(seg.segmentType, seg.intensity));
-}
 
 const TARGET_LABELS: Record<TargetType, string> = {
   time: 'Time',
@@ -723,8 +736,8 @@ const TARGET_ICONS = {
 } as const;
 
 const TARGET_DESCRIPTIONS: Record<TargetType, string> = {
-  time: 'Run for a set time',
-  distance: 'Run a set distance (GPS)',
+  time: 'Continue for a set time',
+  distance: 'Cover a set distance (GPS)',
   manual: 'Ends when you tap Skip',
 };
 
@@ -782,12 +795,14 @@ function SegmentSummaryRow({
   expanded,
   onPress,
   handle,
+  workoutActivity,
 }: {
   segment: Segment;
   paceUnit: PaceUnit;
   expanded: boolean;
   onPress: () => void;
   handle?: React.ReactNode;
+  workoutActivity?: string | null;
 }) {
   const lines = useLargeText() ? undefined : 1;
   return (
@@ -800,7 +815,7 @@ function SegmentSummaryRow({
         accessibilityRole="button"
         accessibilityState={{ expanded }}
       >
-        <View style={[sumStyles.dot, { backgroundColor: segmentColor(segment) }]} />
+        <Ionicons name={iconForSegment(segment, workoutActivity) as any} size={18} color={Colors.textSecondary} />
         <View style={sumStyles.textCol}>
           <Text style={sumStyles.title} numberOfLines={lines}>
             {segment.label || defaultSegmentLabel(segment.segmentType)}
@@ -819,12 +834,14 @@ function RepeatSummaryRow({
   expanded,
   onPress,
   handle,
+  workoutActivity,
 }: {
   group: RepeatGroup;
   paceUnit: PaceUnit;
   expanded: boolean;
   onPress: () => void;
   handle?: React.ReactNode;
+  workoutActivity?: string | null;
 }) {
   const lines = useLargeText() ? undefined : 1;
   return (
@@ -849,7 +866,7 @@ function RepeatSummaryRow({
         {!expanded && group.blocks.map((inner) =>
           inner.blockType === 'segment' ? (
             <View key={inner.id} style={sumStyles.innerLine}>
-              <View style={[sumStyles.smallDot, { backgroundColor: segmentColor(inner) }]} />
+              <Ionicons name={iconForSegment(inner, workoutActivity) as any} size={14} color={Colors.textSecondary} />
               <Text style={sumStyles.innerText} numberOfLines={lines}>
                 {inner.label || defaultSegmentLabel(inner.segmentType)}
                 <Text style={sumStyles.detail}>  {summarizeSegment(inner, paceUnit)}</Text>
@@ -863,6 +880,21 @@ function RepeatSummaryRow({
 }
 
 function SegmentTypePicker({ onPick, onCancel }: { onPick: (t: SegmentType) => void; onCancel: () => void }) {
+  const activities = SEGMENT_TYPES.filter((st) => st.value === 'run' || st.value === 'walk' || st.value === 'bike' || st.value === 'strength');
+  const other = SEGMENT_TYPES.filter((st) => !activities.includes(st));
+  const renderChip = (st: { value: SegmentType; label: string }) => {
+    const c = intervalColor(segmentToIntervalType(st.value));
+    return (
+      <TouchableOpacity
+        key={st.value}
+        style={[pickerTypeStyles.chip, { borderColor: c + '66' }]}
+        onPress={() => onPick(st.value)}
+        activeOpacity={0.7}
+      >
+        <Text style={[pickerTypeStyles.chipText, { color: c }]}>{st.label}</Text>
+      </TouchableOpacity>
+    );
+  };
   return (
     <View style={sumStyles.pickerBox}>
       <View style={sumStyles.pickerHeader}>
@@ -871,21 +903,11 @@ function SegmentTypePicker({ onPick, onCancel }: { onPick: (t: SegmentType) => v
           <Ionicons name="close" size={16} color={Colors.textMuted} />
         </TouchableOpacity>
       </View>
-      <View style={pickerTypeStyles.row}>
-        {SEGMENT_TYPES.map((st) => {
-          const c = intervalColor(segmentToIntervalType(st.value));
-          return (
-            <TouchableOpacity
-              key={st.value}
-              style={[pickerTypeStyles.chip, { borderColor: c + '66' }]}
-              onPress={() => onPick(st.value)}
-              activeOpacity={0.7}
-            >
-              <Text style={[pickerTypeStyles.chipText, { color: c }]}>{st.label}</Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+      <Text style={pickerTypeStyles.groupLabel}>Activities</Text>
+      <View style={pickerTypeStyles.row}>{activities.map(renderChip)}</View>
+      <Text style={pickerTypeStyles.groupLabel}>Other</Text>
+      <View style={pickerTypeStyles.row}>{other.map(renderChip)}</View>
+      <Text style={pickerTypeStyles.hint}>Bike is indoor cycling. Strength and transition can be open-ended.</Text>
     </View>
   );
 }
@@ -894,6 +916,8 @@ const pickerTypeStyles = StyleSheet.create({
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginBottom: Spacing.sm },
   chip: { paddingVertical: Spacing.xs, paddingHorizontal: Spacing.sm, borderRadius: BorderRadius.sm, borderWidth: 1.5, borderColor: Colors.surfaceLight, backgroundColor: Colors.surfaceLight },
   chipText: { fontSize: FontSize.xs, fontWeight: '800', letterSpacing: 0.5, color: Colors.textMuted },
+  groupLabel: { fontSize: FontSize.xs, fontWeight: '700', color: Colors.textMuted, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.6 },
+  hint: { fontSize: FontSize.xs, color: Colors.textMuted, marginBottom: Spacing.sm },
 });
 
 type HrMode = 'below' | 'range' | 'zone';
@@ -1639,6 +1663,7 @@ export function SegmentEditor({
   onOpenAudio,
   workoutCategory,
   quickStartType,
+  workout,
 }: {
   segment: Segment;
   onChange: (s: Segment) => void;
@@ -1646,28 +1671,53 @@ export function SegmentEditor({
   onOpenAudio?: () => void;
   workoutCategory?: WorkoutCategory;
   quickStartType?: QuickStartType;
+  workout?: WorkoutDefinition;
 }) {
   const [typePickerOpen, setTypePickerOpen] = useState(false);
   const [intensityMode, setIntensityMode] = useState<IntensityMode>(getIntensityMode(segment));
   const autoEffort = intensityToEffort(segment.intensity);
   const currentEffort = segment.effort ?? autoEffort ?? 5;
+  const capabilities = workout
+    ? capabilitiesForEditedSegment(workout, segment)
+    : (segment.segmentType === 'rest' || segment.segmentType === 'transition')
+      ? NEUTRAL_CAPABILITIES
+      : getActivityCapabilities(
+        segment.segmentType === 'walk' ? 'walking'
+        : segment.segmentType === 'bike' ? 'indoor_cycling'
+        : segment.segmentType === 'strength' ? 'strength'
+        : segment.activityType ?? 'running',
+      );
+  const availableTargets: TargetType[] = capabilities.supportsDistance
+    ? ['time', 'distance', 'manual']
+    : ['time', 'manual'];
+  const availableIntensity: { key: IntensityMode; label: string }[] = [
+    { key: 'none', label: 'None' },
+    { key: 'effort', label: 'Effort' },
+    ...(capabilities.supportsPace ? [{ key: 'pace' as IntensityMode, label: 'Pace' }] : []),
+    { key: 'hr', label: 'HR' },
+  ];
 
   const update = (partial: Partial<Segment>) => onChange({ ...segment, ...partial });
 
   const changeType = (next: SegmentType) => {
     setTypePickerOpen(false);
-    if (next === segment.segmentType) return;
-    const prevDefault = SEGMENT_DEFAULTS[segment.segmentType].intensity;
-    const untouched =
-      segment.targetPace == null &&
-      segment.intensity === prevDefault &&
-      !(segment.effort != null && segment.effort !== autoEffort);
-    if (untouched) {
-      const nextIntensity = SEGMENT_DEFAULTS[next].intensity;
-      update({ segmentType: next, intensity: nextIntensity, effort: intensityToEffort(nextIntensity) });
-    } else {
-      update({ segmentType: next });
-    }
+    const currentChoice = pickerChoiceFromSegment(segment, workout?.activityType);
+    const nextChoice =
+      next === 'run' || next === 'walk' || next === 'bike' || next === 'strength'
+        ? { kind: 'activity' as const, activity: next === 'walk' ? 'walking' as const : next === 'bike' ? 'indoor_cycling' as const : next === 'strength' ? 'strength' as const : 'running' as const }
+        : { kind: 'purpose' as const, purpose: next === 'warmup' ? 'warmup' as const : next === 'recovery' ? 'recovery' as const : next === 'rest' ? 'rest' as const : next === 'transition' ? 'transition' as const : 'cooldown' as const };
+    if (currentChoice.kind === nextChoice.kind && (
+      (currentChoice.kind === 'activity' && nextChoice.kind === 'activity' && currentChoice.activity === nextChoice.activity) ||
+      (currentChoice.kind === 'purpose' && nextChoice.kind === 'purpose' && currentChoice.purpose === nextChoice.purpose)
+    )) return;
+    const choice =
+      next === 'run' ? { kind: 'activity' as const, activity: 'running' as const }
+      : next === 'walk' ? { kind: 'activity' as const, activity: 'walking' as const }
+      : next === 'bike' ? { kind: 'activity' as const, activity: 'indoor_cycling' as const }
+      : next === 'strength' ? { kind: 'activity' as const, activity: 'strength' as const }
+      : { kind: 'purpose' as const, purpose: next === 'warmup' ? 'warmup' as const : next === 'recovery' ? 'recovery' as const : next === 'rest' ? 'rest' as const : next === 'transition' ? 'transition' as const : 'cooldown' as const };
+    const inherited = workout ? inheritedActivityForSegment(workout, segment.id) : 'running';
+    onChange(applyPickerChoice(segment, choice, inherited));
   };
 
   const switchIntensityMode = (mode: IntensityMode) => {
@@ -1689,8 +1739,13 @@ export function SegmentEditor({
     update({ effort: n, intensity: effortToIntensity(n), targetPace: undefined, targetHeartRate: undefined });
   };
 
-  const typeDot = intervalColor(segmentToIntervalType(segment.segmentType));
-  const typeLabel = SEGMENT_TYPES.find((t) => t.value === segment.segmentType)?.label ?? defaultSegmentLabel(segment.segmentType);
+  const pickerChoice = pickerChoiceFromSegment(segment, workout?.activityType);
+  const typeIcon = iconForSegment(segment, workout?.activityType);
+  const typeLabel = pickerChoice.kind === 'activity'
+    ? (pickerChoice.activity === 'indoor_cycling' ? 'Bike' : pickerChoice.activity === 'walking' ? 'Walk' : pickerChoice.activity === 'strength' ? 'Strength' : 'Run')
+    : (SEGMENT_TYPES.find((t) => t.value === segment.segmentType)?.label ?? defaultSegmentLabel(segment.segmentType));
+  const showActivityOverride =
+    segment.segmentType === 'warmup' || segment.segmentType === 'recovery' || segment.segmentType === 'cooldown';
   const current = segment.target.type;
 
   return (
@@ -1702,14 +1757,42 @@ export function SegmentEditor({
         onPress={() => { hapticTap(); setTypePickerOpen((o) => !o); }}
         activeOpacity={0.7}
       >
-        <View style={[segStyles.typeDot, { backgroundColor: typeDot }]} />
+        <Ionicons name={typeIcon as any} size={18} color={Colors.textSecondary} />
         <Text style={segStyles.typeDropdownText}>{typeLabel}</Text>
         <Ionicons name={typePickerOpen ? 'chevron-up' : 'chevron-down'} size={16} color={Colors.textMuted} />
       </TouchableOpacity>
 
       {typePickerOpen && (
         <View style={segStyles.typeMenu}>
-          {SEGMENT_TYPES.map((st) => {
+          <Text style={[pickerTypeStyles.groupLabel, segStyles.typeMenuGroupLabel]}>Activities</Text>
+          {SEGMENT_TYPES.filter((st) => st.value === 'run' || st.value === 'walk' || st.value === 'bike' || st.value === 'strength').map((st) => {
+            const isActive = pickerChoice.kind === 'activity' && (
+              (st.value === 'run' && pickerChoice.activity === 'running') ||
+              (st.value === 'walk' && pickerChoice.activity === 'walking') ||
+              (st.value === 'bike' && pickerChoice.activity === 'indoor_cycling') ||
+              (st.value === 'strength' && pickerChoice.activity === 'strength')
+            );
+            const c = intervalColor(segmentToIntervalType(st.value));
+            return (
+              <TouchableOpacity
+                key={st.value}
+                style={[segStyles.typeMenuItem, isActive && segStyles.typeMenuItemActive]}
+                onPress={() => { hapticTap(); changeType(st.value); }}
+                activeOpacity={0.7}
+              >
+                <Ionicons
+                  name={iconForSegmentType(st.value) as any}
+                  size={16}
+                  color={isActive ? c : Colors.textSecondary}
+                  style={{ marginRight: 8 }}
+                />
+                <Text style={[segStyles.typeMenuText, isActive && { color: c, fontWeight: '800' }]}>{st.label}</Text>
+                {isActive && <Ionicons name="checkmark" size={16} color={c} style={{ marginLeft: 'auto' }} />}
+              </TouchableOpacity>
+            );
+          })}
+          <Text style={[pickerTypeStyles.groupLabel, segStyles.typeMenuGroupLabel, { marginTop: Spacing.sm }]}>Other</Text>
+          {SEGMENT_TYPES.filter((st) => st.value !== 'run' && st.value !== 'walk' && st.value !== 'bike' && st.value !== 'strength').map((st) => {
             const isActive = segment.segmentType === st.value;
             const c = intervalColor(segmentToIntervalType(st.value));
             return (
@@ -1719,18 +1802,65 @@ export function SegmentEditor({
                 onPress={() => { hapticTap(); changeType(st.value); }}
                 activeOpacity={0.7}
               >
-                {isActive && <Ionicons name="checkmark" size={16} color={c} style={{ marginRight: 4 }} />}
+                <Ionicons
+                  name={iconForSegmentType(st.value) as any}
+                  size={16}
+                  color={isActive ? c : Colors.textSecondary}
+                  style={{ marginRight: 8 }}
+                />
                 <Text style={[segStyles.typeMenuText, isActive && { color: c, fontWeight: '800' }]}>{st.label}</Text>
+                {isActive && <Ionicons name="checkmark" size={16} color={c} style={{ marginLeft: 'auto' }} />}
               </TouchableOpacity>
             );
           })}
+          {(segment.segmentType === 'bike' || pickerChoice.kind === 'activity' && pickerChoice.activity === 'indoor_cycling') && (
+            <Text style={[pickerTypeStyles.hint, segStyles.typeMenuHint]}>Indoor cycling. GPS and distance are not tracked.</Text>
+          )}
         </View>
+      )}
+
+      {showActivityOverride && (
+        <>
+          <Text style={[segStyles.sectionLabel, { marginTop: Spacing.md }]}>Activity</Text>
+          <View style={pickerTypeStyles.row}>
+            <TouchableOpacity
+              style={[pickerTypeStyles.chip, !segment.activityType && { borderColor: Colors.primary }]}
+              onPress={() => {
+                hapticTap();
+                const next = { ...segment };
+                delete next.activityType;
+                const inherited = workout ? inheritedActivityForSegment({ ...workout, blocks: workout.blocks }, segment.id) : 'running';
+                onChange(sanitizeSegmentForCapabilities(next, getActivityCapabilities(inherited)));
+              }}
+              activeOpacity={0.7}
+            >
+              <Text style={pickerTypeStyles.chipText}>Auto</Text>
+            </TouchableOpacity>
+            {ACTIVITY_TYPES.map((activity) => {
+              const active = segment.activityType === activity;
+              return (
+                <TouchableOpacity
+                  key={activity}
+                  style={[pickerTypeStyles.chip, active && { borderColor: Colors.primary }]}
+                  onPress={() => {
+                    hapticTap();
+                    onChange(sanitizeSegmentForCapabilities({ ...segment, activityType: activity }, getActivityCapabilities(activity)));
+                  }}
+                  activeOpacity={0.7}
+                >
+                  <Text style={pickerTypeStyles.chipText}>{activityLabel(activity)}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+          <Text style={pickerTypeStyles.hint}>Auto follows the surrounding workout.</Text>
+        </>
       )}
 
       {/* ── Duration ── */}
       <Text style={[segStyles.sectionLabel, { marginTop: Spacing.lg }]}>Duration</Text>
       <View style={segStyles.tabRow}>
-        {(['time', 'distance', 'manual'] as TargetType[]).map((tt) => {
+        {availableTargets.map((tt) => {
           const active = current === tt;
           return (
             <TouchableOpacity
@@ -1783,12 +1913,7 @@ export function SegmentEditor({
       {/* ── Intensity target ── */}
       <Text style={[segStyles.sectionLabel, { marginTop: Spacing.lg }]}>Intensity target</Text>
       <View style={segStyles.tabRow}>
-        {([
-          { key: 'none' as IntensityMode, label: 'None' },
-          { key: 'effort' as IntensityMode, label: 'Effort' },
-          { key: 'pace' as IntensityMode, label: 'Pace' },
-          { key: 'hr' as IntensityMode, label: 'HR' },
-        ]).map((tab) => {
+        {availableIntensity.map((tab) => {
           const active = intensityMode === tab.key;
           return (
             <TouchableOpacity
@@ -1807,7 +1932,7 @@ export function SegmentEditor({
         <View style={segStyles.intensityNoneCard}>
           <Ionicons name="fitness-outline" size={28} color={Colors.primary} />
           <View style={{ flex: 1 }}>
-            <Text style={segStyles.intensityNoneTitle}>Run freely</Text>
+            <Text style={segStyles.intensityNoneTitle}>No target</Text>
             <Text style={segStyles.intensityNoneDesc}>No specific intensity target.</Text>
           </View>
         </View>
@@ -1876,6 +2001,7 @@ export function RepeatGroupEditor({
   onOpenInner,
   workoutCategory,
   quickStartType,
+  workout,
 }: {
   group: RepeatGroup;
   onChangeReps: (n: number) => void;
@@ -1889,6 +2015,7 @@ export function RepeatGroupEditor({
   onOpenInner?: (segmentId: string) => void;
   workoutCategory?: WorkoutCategory;
   quickStartType?: QuickStartType;
+  workout?: WorkoutDefinition;
 }) {
   const [expandedInnerId, setExpandedInnerId] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -1969,6 +2096,7 @@ export function RepeatGroupEditor({
                 expanded={isOpen}
                 onPress={() => toggleInner(inner.id)}
                 handle={group.blocks.length > 1 ? handle : undefined}
+                workoutActivity={workout?.activityType}
               />
               {isOpen && (
                 <View style={rgStyles.innerBody}>
@@ -1978,6 +2106,7 @@ export function RepeatGroupEditor({
                     paceUnit={paceUnit}
                     workoutCategory={workoutCategory}
                     quickStartType={quickStartType}
+                    workout={workout}
                   />
                   <View style={styles.blockToolbar}>
                     <TouchableOpacity
@@ -2577,12 +2706,13 @@ const segStyles = StyleSheet.create({
 
   // Type dropdown
   typeDropdown: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, backgroundColor: Colors.surface, borderRadius: BorderRadius.md, paddingVertical: Spacing.sm + 2, paddingHorizontal: Spacing.md, borderWidth: 1, borderColor: Colors.surfaceLight },
-  typeDot: { width: 10, height: 10, borderRadius: 5 },
   typeDropdownText: { flex: 1, fontSize: FontSize.md, fontWeight: '700', color: Colors.textPrimary },
-  typeMenu: { marginTop: Spacing.xs, borderRadius: BorderRadius.md, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.surfaceLight, overflow: 'hidden' },
-  typeMenuItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: Spacing.sm, paddingHorizontal: Spacing.md },
+  typeMenu: { marginTop: Spacing.xs, borderRadius: BorderRadius.md, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.surfaceLight, overflow: 'hidden', paddingTop: Spacing.sm, paddingBottom: Spacing.xs },
+  typeMenuGroupLabel: { paddingHorizontal: Spacing.md + Spacing.sm, paddingTop: Spacing.xs },
+  typeMenuItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: Spacing.sm + 2, paddingHorizontal: Spacing.md + Spacing.sm },
+  typeMenuHint: { paddingHorizontal: Spacing.md + Spacing.sm, paddingTop: Spacing.xs },
   typeMenuItemActive: { backgroundColor: Colors.primary + '10' },
-  typeMenuText: { fontSize: FontSize.sm, fontWeight: '600', color: Colors.textPrimary },
+  typeMenuText: { flex: 1, fontSize: FontSize.sm, fontWeight: '600', color: Colors.textPrimary },
 
   // Tabs
   tabRow: { flexDirection: 'row', backgroundColor: Colors.surface, borderRadius: BorderRadius.md, padding: 3, marginBottom: Spacing.sm },
@@ -2613,8 +2743,6 @@ const sumStyles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.xs },
   pressArea: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, paddingVertical: 2, minHeight: 40 },
   pressColumn: { flex: 1 },
-  dot: { width: 10, height: 10, borderRadius: 5 },
-  smallDot: { width: 6, height: 6, borderRadius: 3 },
   textCol: { flex: 1 },
   title: { fontSize: FontSize.md, fontWeight: '700', color: Colors.textPrimary },
   detail: { fontSize: FontSize.xs, color: Colors.textSecondary, fontVariant: ['tabular-nums'], marginTop: 1 },

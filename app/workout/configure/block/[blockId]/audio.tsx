@@ -22,8 +22,8 @@ import {
   SegmentAudioOverrides,
   defaultSegmentLabel,
   TimeRemainingInterval,
-  segmentToIntervalType,
 } from '../../../../../src/workout/workoutTypes';
+import { iconForSegment } from '../../../../../src/workout/segmentConfig';
 import type {
   PaceCueFrequency,
   HrAnnouncementFrequency,
@@ -41,7 +41,7 @@ import {
   PROGRESS_CUE_BASES,
 } from '../../../../../src/components/CueScheduleControls';
 import CollapsibleSection from '../../../../../src/components/CollapsibleSection';
-import { Colors, Spacing, FontSize, BorderRadius, intervalColor } from '../../../../../src/constants/theme';
+import { Colors, Spacing, FontSize, BorderRadius } from '../../../../../src/constants/theme';
 import { hapticTap } from '../../../../../src/audio/haptics';
 
 /* ── Constants ── */
@@ -178,7 +178,6 @@ export default function BlockSegmentAudioScreen() {
 
   if (!segment) return null;
 
-  const segColor = intervalColor(segmentToIntervalType(segment.segmentType, segment.intensity));
   const segLabel = segment.label || defaultSegmentLabel(segment.segmentType);
   const targetText = formatTarget(segment);
   const backTitle = 'Segment';
@@ -190,7 +189,7 @@ export default function BlockSegmentAudioScreen() {
 
         {/* Segment context */}
         <View style={styles.segmentBadge}>
-          <View style={[styles.segDot, { backgroundColor: segColor }]} />
+          <Ionicons name={iconForSegment(segment, liveWorkout?.activityType) as any} size={16} color={Colors.textSecondary} />
           <Text style={styles.segLabel}>{segLabel}</Text>
         </View>
         {targetText ? <Text style={styles.segTarget}>{targetText}</Text> : null}
@@ -566,7 +565,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.sm,
   },
-  segDot: { width: 10, height: 10, borderRadius: 5 },
   segLabel: { fontSize: FontSize.lg, fontWeight: '800', color: Colors.textPrimary },
   segTarget: { fontSize: FontSize.sm, color: Colors.textMuted, marginTop: 2, marginBottom: Spacing.sm },
   inheritanceBanner: {

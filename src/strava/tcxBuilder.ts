@@ -14,17 +14,12 @@
 import type { RoutePoint } from '../workout/workoutTypes';
 import type { HrSample } from '../heartRate/hrTypes';
 import { heartRateAtTime } from '../heartRate/hrStats';
-import type { ActivityType } from '../workout/activityType';
+import type { WorkoutClassification } from '../workout/activityType';
+import { tcxSportForClassification } from '../workout/activityExport';
 
 /** Map SplitCue activity types to TCX sport values. */
-export function tcxSport(activityType?: ActivityType): string {
-  switch (activityType) {
-    case 'indoor_cycling':
-      return 'Biking';
-    case 'running':
-    default:
-      return 'Running';
-  }
+export function tcxSport(activityType?: WorkoutClassification): string {
+  return tcxSportForClassification(activityType ?? 'running') ?? 'Running';
 }
 
 /** A track point only gets a heart rate from a reading this close in time. */
@@ -54,7 +49,7 @@ export function buildTcx(
   durationMs: number,
   totalDistanceMeters?: number,
   heartRate?: HrSample[],
-  activityType?: ActivityType,
+  activityType?: WorkoutClassification,
 ): string {
   const startIso = new Date(startTime).toISOString();
   const sport = tcxSport(activityType);
@@ -119,7 +114,7 @@ export function buildTcxFromHeartRate(
   startTime: number,
   durationMs: number,
   distanceMeters?: number,
-  activityType?: ActivityType,
+  activityType?: WorkoutClassification,
 ): string {
   const startIso = new Date(startTime).toISOString();
   const sport = tcxSport(activityType);

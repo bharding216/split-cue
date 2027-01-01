@@ -11,6 +11,8 @@ export interface GpsSample {
   speed: number | null; // m/s from the OS
   altitude: number | null; // meters above sea level
   altitudeAccuracy: number | null; // vertical accuracy in meters
+  /** Activity being recorded when this fix was captured. */
+  activityType?: import('../workout/activityType').ActivityType;
 }
 
 /** Rolling pace state maintained during a workout. */

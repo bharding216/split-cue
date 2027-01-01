@@ -101,6 +101,13 @@ export interface PaceTrackerResult {
   start: () => Promise<void>;
   stop: () => Promise<void>;
   reset: () => void;
+  /**
+   * Start a new GPS leg without clearing cumulative eligible distance.
+   * The next fix must not add distance from the previous leg.
+   */
+  beginNewLeg: () => void;
+  /** Tag subsequent GPS samples with the active activity. */
+  setSampleActivity: (activity: import('../workout/activityType').ActivityType | null) => void;
   /** Pick up a workout restored after the app was closed. Starts paused; call `resume` to take fixes again. */
   restore: (totalDistanceMeters: number, segments: GpsSample[][]) => void;
   /** Shadow diagnostics from the distance engine (available when algorithm is 'shadow'). */
@@ -133,6 +140,7 @@ export function usePaceTracker(
    * Raised to the resume time on resume, so fixes taken during a pause are never ingested.
    */
   const lastSampleAtRef = useRef(0);
+  const sampleActivityRef = useRef<import('../workout/activityType').ActivityType | null>(null);
   const hadPaceRef = useRef(false);
   const pausedRef = useRef(false);
   const foregroundSampleCountRef = useRef(0);
@@ -181,7 +189,10 @@ export function usePaceTracker(
           if (prevTs > 0 && sample.timestamp - prevTs > GPS_GAP_THRESHOLD_MS) {
             gpsGapCountRef.current += 1;
           }
-          trackSegmentsRef.current[trackSegmentsRef.current.length - 1].push(sample);
+          const tagged = sampleActivityRef.current
+            ? { ...sample, activityType: sampleActivityRef.current }
+            : sample;
+          trackSegmentsRef.current[trackSegmentsRef.current.length - 1].push(tagged);
         }
         if (source === 'background') {
           backgroundSampleCountRef.current += 1;
@@ -371,6 +382,22 @@ export function usePaceTracker(
     engineDistanceRef.current = 0;
   }, []);
 
+  const beginNewLeg = useCallback(() => {
+    backgroundSampleBuffer = [];
+    lastSampleAtRef.current = 0;
+    hadPaceRef.current = false;
+    const segments = trackSegmentsRef.current;
+    if (segments[segments.length - 1].length > 0) segments.push([]);
+    const next = resumePaceState(paceStateRef.current);
+    paceStateRef.current = next;
+    setPaceState(next);
+    distanceEngineRef.current = pauseDistanceEngine(distanceEngineRef.current);
+  }, []);
+
+  const setSampleActivity = useCallback((activity: import('../workout/activityType').ActivityType | null) => {
+    sampleActivityRef.current = activity;
+  }, []);
+
   const restore = useCallback((totalDistanceMeters: number, segments: GpsSample[][]) => {
     const restored = pausePaceState({ ...createPaceState(), totalDistanceMeters });
     paceStateRef.current = restored;
@@ -434,6 +461,8 @@ export function usePaceTracker(
     start,
     stop,
     reset,
+    beginNewLeg,
+    setSampleActivity,
     restore,
     getShadowDiagnostics: getShadowDiagnosticsCallback,
   };

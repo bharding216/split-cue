@@ -61,6 +61,8 @@ interface StravaPushButtonProps {
   stravaActivityId?: number;
   /** Offer sign-in / "Connect with Strava" when Strava isn't linked yet. */
   allowConnect?: boolean;
+  /** Completed workout classification; mixed workouts cannot be exported as one sport. */
+  activityType?: string | null;
 }
 
 type PushState = 'idle' | 'connecting' | 'pushing' | 'success' | 'error';
@@ -80,7 +82,11 @@ export function StravaPushButton({
   notes,
   stravaActivityId,
   allowConnect,
+  activityType,
 }: StravaPushButtonProps) {
+  if (activityType === 'multisport' || activityType === 'strength') {
+    return null;
+  }
   const router = useRouter();
   const { user } = useAuth();
   const strava = useStrava();

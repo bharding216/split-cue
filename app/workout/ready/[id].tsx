@@ -62,7 +62,7 @@ import {
 import { gpsTrackingExpected, heartRateIsRelevant } from '../../../src/readiness/workoutRequirements';
 import type { ReadinessIssue } from '../../../src/readiness/types';
 import { settingsHref } from '../../../src/navigation/settingsRoutes';
-import { resolveActivityType } from '../../../src/workout/activityType';
+import { classifyWorkout } from '../../../src/workout/segmentActivity';
 import { libraryWorkoutTypeLabel } from '../../../src/workout/libraryWorkoutDisplay';
 
 export default function PreWorkoutScreen() {
@@ -180,7 +180,7 @@ function PreWorkoutReady({
   const analyticsCtx = useMemo(
     () => ({
       workoutType: libraryWorkoutTypeLabel(workout),
-      activityType: resolveActivityType(workout.activityType),
+      activityType: classifyWorkout(workout),
       entryPoint: sessionMeta?.source ?? 'pre_workout',
     }),
     [sessionMeta?.source, workout],

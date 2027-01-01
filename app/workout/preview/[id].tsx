@@ -25,7 +25,7 @@ import {
   segmentToIntervalType,
   categorizeWorkout,
 } from '../../../src/workout/workoutTypes';
-import { resolveActivityType } from '../../../src/workout/activityType';
+import { classifyWorkout } from '../../../src/workout/segmentActivity';
 import {
   loadWorkouts,
   deleteWorkout,
@@ -152,7 +152,7 @@ export default function WorkoutPreviewScreen() {
     track('workout_previewed', {
       workout_id: workout.id,
       workout_category: categorizeWorkout(workout),
-      activity_type: resolveActivityType(workout.activityType),
+      activity_type: classifyWorkout(workout),
     });
   }, [workout]);
 

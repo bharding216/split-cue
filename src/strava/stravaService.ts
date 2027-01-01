@@ -374,6 +374,10 @@ async function uploadWorkout(
   completed: CompletedWorkout,
   trigger: PushTrigger,
 ): Promise<PushResult> {
+  const { canExportCompletedWorkout, exportUnsupportedReason } = await import('../workout/activityExport');
+  if (!canExportCompletedWorkout(completed)) {
+    return { success: false, error: exportUnsupportedReason(completed) ?? 'Export is not available for this workout' };
+  }
   try {
     let tcx: string | undefined;
     let hasHr = false;

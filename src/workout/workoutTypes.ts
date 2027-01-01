@@ -8,6 +8,7 @@
  */
 
 import { DEFAULT_PREMIUM_VOICE_ID } from '../audio/voiceCatalog';
+import { applyResolvedActivityToIntervals } from './segmentActivity';
 import type { WorkoutHeartRate } from '../heartRate/hrTypes';
 import type {
   CueDistancePreset,
@@ -23,8 +24,17 @@ import type {
 
 // ── Segment model ────────────────────────────────────────────────────
 
-/** The purpose of a segment within a workout. */
-export type SegmentType = 'warmup' | 'run' | 'recovery' | 'rest' | 'cooldown' | 'walk';
+/** The purpose of a segment within a workout, plus work-activity variants. */
+export type SegmentType =
+  | 'warmup'
+  | 'run'
+  | 'recovery'
+  | 'rest'
+  | 'cooldown'
+  | 'walk'
+  | 'bike'
+  | 'strength'
+  | 'transition';
 
 /** How a segment ends. */
 export type TargetType = 'time' | 'distance' | 'manual';
@@ -95,6 +105,11 @@ export interface Segment {
   hrTargetMax?: number; // upper bound bpm for 'range' mode
   hrTargetZone?: number; // zone id (1-5) for 'zone' mode
   audioOverrides?: SegmentAudioOverrides;
+  /**
+   * Optional activity override. When absent, activity is resolved from the
+   * segment type, surrounding segments, and the workout default.
+   */
+  activityType?: import('./activityType').ActivityType;
 }
 
 /** A group of blocks repeated a number of times. */
@@ -158,8 +173,12 @@ export interface WorkoutDefinition {
   lastUsedAt?: number;
   createdAt: number;
   updatedAt: number;
-  /** What the athlete is doing. Absent means 'running' (backward compat). */
-  activityType?: import('./activityType').ActivityType;
+  /**
+   * Overall workout classification. Absent means 'running' (backward compat).
+   * Mixed-activity workouts store 'multisport'. Segment-level activity is
+   * resolved independently.
+   */
+  activityType?: import('./activityType').WorkoutClassification;
 }
 
 // ── Label presets ────────────────────────────────────────────────────
@@ -172,6 +191,9 @@ export const SEGMENT_LABEL_OPTIONS: Record<SegmentType, readonly string[]> = {
   rest: ['Rest', 'Stop'],
   cooldown: ['Cool Down', 'Easy Jog', 'Walk'],
   walk: ['Walk', 'Power Walk', 'Easy Walk'],
+  bike: ['Bike', 'Ride', 'Spin', 'Easy Ride'],
+  strength: ['Strength', 'Circuit', 'Bodyweight', 'Weights'],
+  transition: ['Transition', 'Changeover'],
 } as const;
 
 
@@ -216,6 +238,14 @@ export interface FlatInterval {
   audioOverrides?: SegmentAudioOverrides;
   /** True when this interval was appended dynamically after the planned workout completed. */
   freeRunContinuation?: boolean;
+  /** Resolved physical activity. Null for rest and transition. */
+  activityType?: import('./activityType').ActivityType | null;
+  /** Resolved purpose, independent of activity. */
+  purpose?: import('./segmentActivity').SegmentPurpose;
+  /** Resolved capabilities for this interval. */
+  capabilities?: import('./activityType').ActivityCapabilities;
+  /** Original segment id, used to match mid-workout edits. */
+  segmentId?: string;
 }
 
 // ── Engine state ─────────────────────────────────────────────────────
@@ -279,6 +309,10 @@ export interface RoutePoint {
   spd?: number | null;
   /** Horizontal accuracy in meters reported by the OS. Added in 1.14.0. */
   acc?: number | null;
+  /** GPS leg index. Discontinuities between legs must not be drawn as a continuous route. */
+  leg?: number;
+  /** Activity recorded at this point, when known. */
+  activityType?: import('./activityType').ActivityType;
 }
 
 export interface IntervalSplit {
@@ -304,6 +338,12 @@ export interface IntervalSplit {
   hrRecoveryDrop?: number;
   /** True when this split was recorded during post-workout free-run continuation. */
   freeRunContinuation?: boolean;
+  /** Resolved activity for this executed segment. Null for rest/transition. */
+  activityType?: import('./activityType').ActivityType | null;
+  /** Resolved purpose of the executed segment. */
+  purpose?: import('./segmentActivity').SegmentPurpose;
+  /** Original segment id when known. */
+  segmentId?: string;
 }
 
 // ── Workout Tags ─────────────────────────────────────────────────────
@@ -389,8 +429,18 @@ export interface CompletedWorkout {
     stationaryCount: number;
     speedComparisons?: { ts: number; dopplerMps: number; positionalMps: number; bias: number }[];
   };
-  /** What the athlete was doing. Absent means 'running' (backward compat). */
-  activityType?: import('./activityType').ActivityType;
+  /**
+   * Classification of what was actually performed. Absent means 'running'.
+   * Mixed-activity workouts store 'multisport'. Later edits to the planned
+   * workout must not change this value.
+   */
+  activityType?: import('./activityType').WorkoutClassification;
+  /** Per-activity durations from executed splits, in milliseconds. */
+  activityDurationsMs?: Partial<Record<import('./activityType').ActivityType | 'transition' | 'rest', number>>;
+  /** Eligible running distance from executed running splits, in meters. */
+  runningDistanceMeters?: number;
+  /** Eligible walking distance from executed walking splits, in meters. */
+  walkingDistanceMeters?: number;
 }
 
 // ── Settings ─────────────────────────────────────────────────────────
@@ -541,6 +591,9 @@ export function defaultSegmentLabel(st: SegmentType): string {
     case 'rest': return 'Rest';
     case 'cooldown': return 'Cool Down';
     case 'walk': return 'Walk';
+    case 'bike': return 'Bike';
+    case 'strength': return 'Strength';
+    case 'transition': return 'Transition';
   }
 }
 
@@ -551,8 +604,11 @@ export function segmentToIntervalType(st: SegmentType, intensity?: Intensity): I
     case 'cooldown': return 'cooldown';
     case 'rest':
     case 'recovery':
-    case 'walk': return 'easy';
+    case 'walk':
+    case 'transition': return 'easy';
     case 'run':
+    case 'bike':
+    case 'strength':
       if (!intensity) return 'hard';
       return (intensity === 'recovery' || intensity === 'easy') ? 'easy' : 'hard';
   }
@@ -751,6 +807,8 @@ function flattenBlockTree(
         intensity: seg.intensity,
         openEnded: seg.target.type === 'manual' || undefined,
         audioOverrides: seg.audioOverrides,
+        segmentId: seg.id,
+        activityType: seg.activityType,
       });
       blockNum++;
     } else {
@@ -786,6 +844,8 @@ function flattenBlockTree(
               intensity: seg.intensity,
               openEnded: seg.target.type === 'manual' || undefined,
               audioOverrides: seg.audioOverrides,
+              segmentId: seg.id,
+              activityType: seg.activityType,
             });
             innerIdx++;
           } else {
@@ -823,7 +883,7 @@ function collectSegments(blocks: WorkoutBlock[]): Segment[] {
 export function flattenWorkout(def: WorkoutDefinition): FlatInterval[] {
   if (!Array.isArray(def.blocks) || def.blocks.length === 0) return [];
   const result = flattenBlockTree(def.blocks, 0, 1);
-  return result.items;
+  return applyResolvedActivityToIntervals(def, result.items);
 }
 
 /** Calculate total duration of a workout in seconds. */
@@ -877,6 +937,16 @@ export function hasDistanceFeature(def: WorkoutDefinition): boolean {
     }
   });
   return found;
+}
+
+/** Distance features that the resolved activity can actually execute. */
+export function hasExecutableDistanceFeature(def: WorkoutDefinition): boolean {
+  return flattenWorkout(def).some(
+    (interval) =>
+      !!interval.distanceMeters &&
+      interval.distanceMeters > 0 &&
+      (interval.capabilities?.supportsDistance ?? true),
+  ) || (!!def.targetDistanceMeters && flattenWorkout(def).some((i) => i.capabilities?.supportsDistance));
 }
 
 /**
@@ -968,7 +1038,7 @@ export function workoutDurationDisplay(
       type: 'open_ended',
       label: 'Duration',
       value: 'Open-ended',
-      subtitle: 'Run until you\u2019re ready to stop.',
+      subtitle: 'Continue until you\u2019re ready to stop.',
     };
   }
 
@@ -1151,13 +1221,19 @@ export const SEGMENT_DEFAULTS: Record<SegmentType, { durationSeconds: number; in
   rest: { durationSeconds: 60, intensity: 'recovery' },
   cooldown: { durationSeconds: 300, intensity: 'easy' },
   walk: { durationSeconds: 300, intensity: 'easy' },
+  bike: { durationSeconds: 1200, intensity: 'easy' },
+  strength: { durationSeconds: 180, intensity: 'moderate' },
+  transition: { durationSeconds: 120, intensity: 'recovery' },
 };
 
 /** Create a new Segment using the per-type smart defaults. */
 export function createDefaultSegment(segmentType: SegmentType): Segment {
   const d = SEGMENT_DEFAULTS[segmentType];
+  const openEnded = segmentType === 'strength' || segmentType === 'transition';
   return createSegment(segmentType, {
-    target: { type: 'time', durationSeconds: d.durationSeconds },
+    target: openEnded
+      ? { type: 'manual' }
+      : { type: 'time', durationSeconds: d.durationSeconds },
     intensity: d.intensity,
     effort: intensityToEffort(d.intensity),
   });

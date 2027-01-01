@@ -25,7 +25,7 @@ import { onSyncStatusChange } from '../sync/cloudSync';
 import { useUnits } from '../hooks/useUnits';
 import { useLargeText } from '../hooks/useLargeText';
 import { track } from '../analytics/track';
-import { activityIcon } from '../workout/activityType';
+import { classificationIcon } from '../workout/activityType';
 import {
   buildHistoryFeed,
   historyActivityMetrics,
@@ -118,7 +118,7 @@ function HistoryActivityRow({
       accessibilityLabel={metrics ? `${name}, ${metrics}` : name}
     >
       <View style={styles.rowIcon}>
-        <Ionicons name={activityIcon(item.activityType) as any} size={18} color={Colors.textSecondary} />
+        <Ionicons name={classificationIcon(item.activityType) as any} size={18} color={Colors.textSecondary} />
       </View>
       <View style={styles.rowBody}>
         <Text style={styles.rowName} numberOfLines={1}>

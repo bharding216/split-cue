@@ -61,6 +61,9 @@ export interface CueContext {
   nextTargetHeartRate?: number; // target heart rate in bpm for next interval
   /** Override text for the "workout complete, continue …" cue (cycling vs running). */
   completionContinueText?: string;
+  currentActivity?: import('../workout/activityType').ActivityType | null;
+  nextActivity?: import('../workout/activityType').ActivityType | null;
+  currentPurpose?: import('../workout/segmentActivity').SegmentPurpose;
 }
 
 /** A spoken phrase: the clips that play it in the premium voice, and the text device TTS speaks. */
@@ -127,6 +130,9 @@ export function buildCueContext(
     paceUnit,
     targetHeartRate: ci.targetHeartRate,
     nextTargetHeartRate: ni?.targetHeartRate,
+    currentActivity: ci.activityType ?? null,
+    nextActivity: ni?.activityType ?? null,
+    currentPurpose: ci.purpose,
   };
 }
 
@@ -266,8 +272,19 @@ function blockSummaryPieces(segments: BlockSegmentSummary[]): Piece[] {
  *   Set start:   "Beginning set 2 of 4. Starting hard for 3 minutes."
  *   Interval:    "Starting easy for 2 minutes."
  */
+function nextActivityStartText(activity: CueContext['nextActivity']): string {
+  if (activity === 'indoor_cycling') return 'start your ride';
+  if (activity === 'strength') return 'start strength';
+  if (activity === 'walking') return 'start your walk';
+  if (activity === 'running') return 'start your run';
+  return 'continue';
+}
+
 export function intervalStartCue(ctx: CueContext): CuePhrase | null {
   const measure = (final: boolean) => measurePieces(ctx.currentDuration, ctx.currentDistanceMeters, final);
+  if (ctx.currentPurpose === 'transition' && measure(true).length === 0) {
+    return toPhrase([piece(`When you're ready, ${nextActivityStartText(ctx.nextActivity)}.`)]);
+  }
   if (measure(true).length === 0) {
     return ctx.currentLabel ? toPhrase([blockTitlePiece(ctx.currentLabel)]) : null;
   }

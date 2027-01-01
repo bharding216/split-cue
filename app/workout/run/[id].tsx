@@ -97,7 +97,10 @@ import { StravaPushButton } from '../../../src/strava/StravaPushButton';
 import { useStrava } from '../../../src/strava/useStrava';
 import { pushWorkoutToStrava } from '../../../src/strava/stravaService';
 import { useRunAnnotations } from '../../../src/hooks/useRunAnnotations';
-import { activityVerbs, resolveActivityType, type ActivityType } from '../../../src/workout/activityType';
+import { activityVerbs, classificationVerbs, type ActivityType } from '../../../src/workout/activityType';
+import { classifyExecutedActivities, classifyWorkout } from '../../../src/workout/segmentActivity';
+import { canExportCompletedWorkout } from '../../../src/workout/activityExport';
+import { workoutNeedsGps } from '../../../src/workout/workoutNeedsGps';
 import { track } from '../../../src/analytics/track';
 import { requestReviewAfterRun } from '../../../src/review/storeReview';
 import { requestCalendarDate } from '../../../src/navigation/calendarFocus';
@@ -227,7 +230,7 @@ export default function ActiveWorkoutScreen() {
         workout_origin: w.origin ?? 'manual',
         workout_category: categorizeWorkout(w),
         preparation_id: meta?.preparationId ?? null,
-        activity_type: resolveActivityType(w.activityType),
+        activity_type: classifyWorkout(w),
       });
 
     const cached = getTempWorkout(id!);
@@ -274,7 +277,7 @@ export default function ActiveWorkoutScreen() {
 
     // For indoor cycling, persist audio changes independently so they don't
     // overwrite global running preferences.
-    const isCycling = workout && resolveActivityType(workout.activityType) === 'indoor_cycling';
+    const isCycling = workout && classifyWorkout(workout) === 'indoor_cycling';
     if (isCycling) {
       const bikeConfig = await loadIndoorBikeConfig();
       bikeConfig.audioSettings = { ...(bikeConfig.audioSettings ?? {}), ...partial };
@@ -372,12 +375,15 @@ function ActiveWorkoutInner({
   const locationAsked = useRef(false);
 
   const { state, capabilities, activityType } = runner;
-  const verbs = activityVerbs(activityType);
+  const classification = runner.workoutClassification ?? classifyWorkout(workout);
+  const verbs =
+    classification === 'running' || classification === 'indoor_cycling' || classification === 'walking'
+      ? activityVerbs(classification)
+      : classificationVerbs(classification);
+  const workoutNeedsLocation = workoutNeedsGps(workout, settings);
   const needsGps =
-    capabilities.supportsGps &&
-    (settings.paceTrackingEnabled ||
-     hasDistanceFeature(workout) ||
-     distanceProgressCuesNeedGps(settings));
+    workoutNeedsLocation &&
+    (state.phase === 'idle' || capabilities.supportsGps);
 
   // Pre-warm GPS while the user is on the setup screen, before pressing Start.
   // Stops automatically when the workout starts or the screen unmounts.
@@ -587,6 +593,10 @@ function ActiveWorkoutInner({
       heartRate: runner.completedHeartRate ?? undefined,
       configuration: workout,
       tags: annotations.tags.length > 0 ? annotations.tags : undefined,
+      activityType: classifyExecutedActivities(
+        (runner.completedSplits ?? []).map((split) => split.activityType),
+        classification,
+      ),
     };
   };
 
@@ -600,7 +610,7 @@ function ActiveWorkoutInner({
   startAutoUploadRef.current = () => {
     if (discardedRef.current || autoUploadStarted.current || !autoUploadEnabled) return;
     const entry = buildCompletedEntry();
-    if (!entry) return;
+    if (!entry || !canExportCompletedWorkout(entry)) return;
     autoUploadStarted.current = true;
     pushWorkoutToStrava(entry, 'auto').catch(() => {});
   };
@@ -625,12 +635,17 @@ function ActiveWorkoutInner({
 
   const color = intervalColor(runner.currentType);
   const finishesRun = runner.isInFreeRun || (runner.isOpenEnded && state.currentIndex === state.intervals.length - 1);
+  const advancesOpenEnded = runner.isOpenEnded && !finishesRun;
+  const nextStartLabel =
+    runner.nextActivityType === 'running' ? 'Start run'
+    : runner.nextActivityType === 'indoor_cycling' ? 'Start ride'
+    : runner.nextActivityType === 'strength' ? 'Start strength'
+    : runner.nextActivityType === 'walking' ? 'Start walk'
+    : 'Next';
 
   const handleStop = () => {
-    const discardTitle = activityType === 'indoor_cycling' ? 'Discard ride?' : 'Discard Run?';
-    const discardBody = activityType === 'indoor_cycling'
-      ? "Rides under a minute aren't saved."
-      : "Runs under a minute aren't saved.";
+    const discardTitle = `${verbs.discard}?`;
+    const discardBody = `${verbs.noun === 'run' ? 'Runs' : verbs.noun === 'ride' ? 'Rides' : 'Workouts'} under a minute aren't saved.`;
     if (runner.elapsedSeconds * 1000 < DISCARD_WINDOW_MS) {
       Alert.alert(discardTitle, discardBody, [
         { text: 'Keep Going', style: 'cancel' },
@@ -645,7 +660,11 @@ function ActiveWorkoutInner({
       ]);
       return;
     }
-    const doneQuestion = activityType === 'indoor_cycling' ? 'Done riding?' : 'Done running?';
+    const doneQuestion =
+      classification === 'indoor_cycling' ? 'Done riding?'
+      : classification === 'running' ? 'Done running?'
+      : classification === 'walking' ? 'Done walking?'
+      : 'Done with this workout?';
     if (runner.isInFreeRun) {
       Alert.alert('Finish activity', doneQuestion, [
         { text: 'Keep Going', style: 'cancel' },
@@ -654,7 +673,7 @@ function ActiveWorkoutInner({
       return;
     }
     if (finishesRun) {
-      const finishTitle = activityType === 'indoor_cycling' ? 'Finish ride' : 'Finish run';
+      const finishTitle = verbs.finish;
       Alert.alert(finishTitle, doneQuestion, [
         { text: 'Keep Going', style: 'cancel' },
         { text: 'Finish', onPress: () => runner.skip() },
@@ -1186,7 +1205,7 @@ function ActiveWorkoutInner({
               style={styles.doneIcon}
             />
             <Text style={styles.doneTitle} maxFontSizeMultiplier={MaxFontScale.display}>
-              {activityType === 'indoor_cycling' ? 'Ride complete' : 'Workout Complete'}
+              {verbs.complete}
             </Text>
           </>
         )}
@@ -1292,7 +1311,7 @@ function ActiveWorkoutInner({
           />
         )}
 
-        {autoUploadEnabled ? (
+        {autoUploadEnabled && completedEntry && canExportCompletedWorkout(completedEntry) ? (
           <View style={styles.stravaAutoRow}>
             <Ionicons name="sync-outline" size={16} color={STRAVA_ORANGE} />
             <Text style={styles.stravaAutoText}>Uploads to Strava when you're done</Text>
@@ -1310,6 +1329,7 @@ function ActiveWorkoutInner({
               splits={completedEntry.splits}
               heartRate={completedEntry.heartRate}
               configuration={completedEntry.configuration}
+              activityType={completedEntry.activityType}
               tags={completedEntry.tags}
             />
           )
@@ -1366,9 +1386,11 @@ function ActiveWorkoutInner({
         <View style={styles.freeRunBanner}>
           <Ionicons name="checkmark-circle" size={14} color={Colors.primary} />
           <Text style={styles.freeRunBannerText}>
-            {activityType === 'indoor_cycling'
+            {classification === 'indoor_cycling'
               ? 'Workout complete \u2014 additional riding'
-              : 'Workout complete \u2014 additional running'}
+              : classification === 'running'
+                ? 'Workout complete \u2014 additional running'
+                : 'Workout complete'}
           </Text>
         </View>
       )}
@@ -1613,28 +1635,28 @@ function ActiveWorkoutInner({
                 style={[styles.controlBtn, styles.sideBtn]}
                 onPress={() => {
                   hapticTap();
-                  if (finishesRun) {
+                  if (finishesRun || advancesOpenEnded) {
                     runner.skip();
                   } else {
                     runner.noteSettingsOpened();
                     setEditSheetVisible(true);
                   }
                 }}
-                onLongPress={finishesRun ? undefined : () => {
+                onLongPress={finishesRun || advancesOpenEnded ? undefined : () => {
                   hapticTap();
                   runner.skip();
                 }}
                 accessibilityRole="button"
-                accessibilityLabel={finishesRun ? 'Finish run' : 'Edit workout'}
+                accessibilityLabel={finishesRun ? verbs.finish : advancesOpenEnded ? nextStartLabel : 'Edit workout'}
               >
                 <Ionicons
-                  name={finishesRun ? 'flag' : 'create-outline'}
+                  name={finishesRun ? 'flag' : advancesOpenEnded ? 'play-skip-forward' : 'create-outline'}
                   size={22}
                   color={Colors.textPrimary}
                 />
               </TouchableOpacity>
               <Text style={styles.controlLabel}>
-                {finishesRun ? 'Finish' : 'Edit workout'}
+                {finishesRun ? 'Finish' : advancesOpenEnded ? nextStartLabel : 'Edit workout'}
               </Text>
             </View>
           </>

@@ -49,8 +49,8 @@ export interface ActiveSessionSnapshot {
   hrSamples?: HrSample[];
   /** App state when the snapshot was written ('active', 'background', ...). */
   appState?: string;
-  /** Activity type for the session (absent means 'running'). */
-  activityType?: import('./activityType').ActivityType;
+  /** Workout classification for the session (absent means 'running'). */
+  activityType?: import('./activityType').WorkoutClassification;
   /** Audio mute override state, persisted for crash recovery. */
   audioMute?: import('./workoutTypes').AudioMuteOverride;
   /** Whether the workout structure was edited mid-run. */

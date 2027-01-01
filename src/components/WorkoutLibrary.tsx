@@ -13,6 +13,9 @@ import {
   Alert,
 } from 'react-native';
 import { FlatList } from 'react-native-gesture-handler';
+import ReanimatedSwipeable, {
+  type SwipeableMethods,
+} from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
@@ -52,6 +55,21 @@ import {
 import { hapticTap } from '../audio/haptics';
 import { Colors, Spacing, FontSize, BorderRadius } from '../constants/theme';
 
+function DeleteAction({ onPress }: { onPress: () => void }) {
+  return (
+    <TouchableOpacity
+      activeOpacity={0.7}
+      onPress={onPress}
+      style={styles.deleteAction}
+      accessibilityRole="button"
+      accessibilityLabel="Delete workout"
+    >
+      <Ionicons name="trash-outline" size={22} color={Colors.white} />
+      <Text style={styles.deleteActionText}>Delete</Text>
+    </TouchableOpacity>
+  );
+}
+
 export function WorkoutLibrary() {
   const router = useRouter();
   const { user } = useAuth();
@@ -67,6 +85,19 @@ export function WorkoutLibrary() {
   const [scheduleWorkout, setScheduleWorkout] = useState<WorkoutDefinition | null>(null);
   const filterRef = useRef(filter);
   filterRef.current = filter;
+  const swipeableRefs = useRef<Map<string, SwipeableMethods>>(new Map());
+  const openSwipeId = useRef<string | null>(null);
+
+  const closeSwipe = useCallback((id: string) => {
+    swipeableRefs.current.get(id)?.close();
+    if (openSwipeId.current === id) openSwipeId.current = null;
+  }, []);
+
+  const closeOpenSwipe = useCallback(() => {
+    if (!openSwipeId.current) return false;
+    closeSwipe(openSwipeId.current);
+    return true;
+  }, [closeSwipe]);
 
   useEffect(() => {
     if (params.filter !== 'pinned' && params.filter !== 'all') return;
@@ -118,15 +149,19 @@ export function WorkoutLibrary() {
 
   const togglePinnedOnly = useCallback(() => {
     hapticTap();
+    closeOpenSwipe();
     setPinnedOnly((prev) => {
       const next = !prev;
       track('my_workouts_filter_changed', { filter: next ? 'pinned' : 'all' });
       return next;
     });
-  }, []);
+  }, [closeOpenSwipe]);
 
   const handleTogglePin = useCallback(async (id: string) => {
     hapticTap();
+    if (openSwipeId.current) {
+      closeSwipe(openSwipeId.current);
+    }
     const next = await togglePin(id);
     track('workout_favorite_toggled', { workout_id: id, is_favorite: next });
     const now = Date.now();
@@ -137,18 +172,10 @@ export function WorkoutLibrary() {
           : workout,
       ),
     );
-  }, []);
+  }, [closeSwipe]);
 
-  const handleCardPress = useCallback(
+  const openConfigure = useCallback(
     (workout: WorkoutDefinition) => {
-      hapticTap();
-      markMyWorkoutsWorkoutSelected();
-      track('my_workouts_workout_selected', {
-        workout_id: workout.id,
-        filter,
-        is_pinned: !!workout.isFavorite,
-        reused: !!workout.lastUsedAt,
-      });
       const draft = { ...workout, id: generateId(), updatedAt: Date.now() };
       setTempWorkout(draft, {
         source: 'saved_template',
@@ -157,8 +184,49 @@ export function WorkoutLibrary() {
       });
       router.push({ pathname: '/workout/configure' as any, params: { id: draft.id } });
     },
-    [router, filter],
+    [router],
   );
+
+  const handleCardPress = useCallback(
+    (workout: WorkoutDefinition) => {
+      if (closeOpenSwipe()) return;
+      hapticTap();
+      markMyWorkoutsWorkoutSelected();
+      track('my_workouts_workout_selected', {
+        workout_id: workout.id,
+        filter,
+        is_pinned: !!workout.isFavorite,
+        reused: !!workout.lastUsedAt,
+      });
+      openConfigure(workout);
+    },
+    [closeOpenSwipe, filter, openConfigure],
+  );
+
+  const confirmDelete = useCallback((workout: WorkoutDefinition) => {
+    Alert.alert(
+      'Delete workout',
+      `Delete \u201c${workout.name}\u201d? This can\u2019t be undone.`,
+      [
+        {
+          text: 'Cancel',
+          style: 'cancel',
+          onPress: () => closeSwipe(workout.id),
+        },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            track('workout_deleted', { workout_id: workout.id });
+            await deleteWorkout(workout.id);
+            closeSwipe(workout.id);
+            await reload();
+          },
+        },
+      ],
+      { cancelable: true, onDismiss: () => closeSwipe(workout.id) },
+    );
+  }, [closeSwipe, reload]);
 
   const openNewRun = useCallback(() => {
     hapticTap();
@@ -182,7 +250,7 @@ export function WorkoutLibrary() {
         }
         case 'edit':
           hapticTap();
-          router.push(`/workout/${workout.id}` as any);
+          openConfigure(workout);
           break;
         case 'schedule':
           hapticTap();
@@ -206,7 +274,7 @@ export function WorkoutLibrary() {
           break;
       }
     },
-    [openShare, reload, router],
+    [openConfigure, openShare, reload, router],
   );
 
   const handleScheduleToDate = useCallback(async (date: string, rule?: RecurrenceRule | null) => {
@@ -311,15 +379,40 @@ export function WorkoutLibrary() {
           </View>
         }
         renderItem={({ item }) => (
-          <LibraryWorkoutCard
-            workout={item}
-            onPress={() => handleCardPress(item)}
-            onTogglePin={() => handleTogglePin(item.id)}
-            onOverflow={() => {
-              hapticTap();
-              setMenuWorkout(item);
+          <ReanimatedSwipeable
+            ref={(ref) => {
+              if (ref) swipeableRefs.current.set(item.id, ref);
+              else swipeableRefs.current.delete(item.id);
             }}
-          />
+            friction={2}
+            rightThreshold={40}
+            overshootRight={false}
+            onSwipeableOpen={() => {
+              if (openSwipeId.current && openSwipeId.current !== item.id) {
+                closeSwipe(openSwipeId.current);
+              }
+              openSwipeId.current = item.id;
+            }}
+            onSwipeableClose={() => {
+              if (openSwipeId.current === item.id) openSwipeId.current = null;
+            }}
+            renderRightActions={() => (
+              <DeleteAction onPress={() => confirmDelete(item)} />
+            )}
+            containerStyle={styles.swipeableContainer}
+            childrenContainerStyle={styles.swipeableChild}
+          >
+            <LibraryWorkoutCard
+              workout={item}
+              onPress={() => handleCardPress(item)}
+              onTogglePin={() => handleTogglePin(item.id)}
+              onOverflow={() => {
+                if (openSwipeId.current) closeSwipe(openSwipeId.current);
+                hapticTap();
+                setMenuWorkout(item);
+              }}
+            />
+          </ReanimatedSwipeable>
         )}
       />
       <WorkoutActionSheet
@@ -387,6 +480,28 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.md,
     paddingBottom: Spacing.xxl * 2,
     flexGrow: 1,
+  },
+  swipeableContainer: {
+    marginBottom: Spacing.sm,
+    borderRadius: BorderRadius.lg,
+    overflow: 'hidden',
+    backgroundColor: Colors.card,
+  },
+  swipeableChild: {
+    backgroundColor: Colors.card,
+    borderRadius: BorderRadius.lg,
+  },
+  deleteAction: {
+    width: 80,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: Colors.danger,
+    gap: 2,
+  },
+  deleteActionText: {
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Colors.white,
   },
   emptyBlock: {
     alignItems: 'center',

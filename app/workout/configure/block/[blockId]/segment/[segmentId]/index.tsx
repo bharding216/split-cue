@@ -143,6 +143,7 @@ export default function ConfigureInnerSegmentScreen() {
           onOpenAudio={openAudio}
           workoutCategory={durationCategory}
           quickStartType={durationQuickStartType}
+          workout={liveWorkout ?? undefined}
           onChange={(updated) =>
             updateBlock(group.id, (current) => {
               if (current.blockType !== 'repeat') return current;

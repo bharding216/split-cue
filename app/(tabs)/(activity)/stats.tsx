@@ -25,7 +25,8 @@ import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../../
 import { useUnits } from '../../../src/hooks/useUnits';
 import { METERS_PER_MILE } from '../../../src/workout/workoutTypes';
 import type { CompletedWorkout } from '../../../src/workout/workoutTypes';
-import { resolveActivityType } from '../../../src/workout/activityType';
+import { runningDistanceMeters, runningDurationMs } from '../../../src/workout/runningMetrics';
+import { resolveWorkoutClassification } from '../../../src/workout/activityType';
 import {
   distanceUnitLabel,
   formatPaceValue,
@@ -57,12 +58,14 @@ function computePeriodStats(entries: CompletedWorkout[]): PeriodStats {
   let timeMs = 0;
   let runCount = 0;
   for (const e of entries) {
-    const isRun = resolveActivityType(e.activityType) === 'running';
+    const classification = resolveWorkoutClassification(e.activityType);
+    const runDistance = runningDistanceMeters(e);
+    const runDuration = runningDurationMs(e);
     timeMs += e.totalDurationMs;
-    if (isRun) {
+    if (classification === 'running' || (classification === 'multisport' && (runDistance > 0 || runDuration > 0))) {
       runCount += 1;
-      distance += e.totalDistanceMeters ?? 0;
-      runTimeMs += e.totalDurationMs;
+      distance += runDistance;
+      runTimeMs += runDuration;
     }
   }
   // Average pace uses only running distance and running time
@@ -110,7 +113,7 @@ function WeeklyDistanceChart({
       const d = new Date(h.completedAt);
       if (d >= startOfWeek && d < endOfWeek) {
         const slot = (d.getDay() + 6) % 7;
-        daily[slot] += h.totalDistanceMeters ?? 0;
+        daily[slot] += runningDistanceMeters(h);
       }
     }
     return daily;

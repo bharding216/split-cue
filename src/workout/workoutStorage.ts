@@ -27,6 +27,8 @@ import {
 } from '../heartRate/hrSampleStore';
 import type { HrSample } from '../heartRate/hrTypes';
 import { shouldPersistCompletedWorkout } from './historyPersistGuard';
+import { sanitizeWorkoutDefinition } from './segmentConfig';
+import { classifyWorkout } from './segmentActivity';
 
 const STORAGE_KEYS = {
   WORKOUTS: '@pacecue/workouts',
@@ -201,7 +203,7 @@ export async function loadWorkouts(): Promise<WorkoutDefinition[]> {
   const raw = await AsyncStorage.getItem(STORAGE_KEYS.WORKOUTS);
   if (!raw) return [];
   const parsed = JSON.parse(raw) as any[];
-  return parsed.map(migrateToBlockModel);
+  return parsed.map((raw) => sanitizeWorkoutDefinition(migrateToBlockModel(raw)));
 }
 
 const workoutsSavedListeners = new Set<() => void>();
@@ -236,12 +238,18 @@ export async function saveWorkouts(
 export async function saveWorkout(
   workout: WorkoutDefinition
 ): Promise<void> {
+  const sanitized = sanitizeWorkoutDefinition(workout);
+  const classification = classifyWorkout(sanitized);
+  const toSave: WorkoutDefinition = {
+    ...sanitized,
+    activityType: classification === 'running' ? undefined : classification,
+  };
   const existing = await loadWorkouts();
-  const idx = existing.findIndex((w) => w.id === workout.id);
+  const idx = existing.findIndex((w) => w.id === toSave.id);
   if (idx >= 0) {
-    existing[idx] = workout;
+    existing[idx] = toSave;
   } else {
-    existing.unshift(workout);
+    existing.unshift(toSave);
   }
   await saveWorkouts(existing);
 }

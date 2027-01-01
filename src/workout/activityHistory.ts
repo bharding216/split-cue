@@ -10,9 +10,10 @@ import type { CompletedWorkout } from './workoutTypes';
 import { formatTime, METERS_PER_MILE } from './workoutTypes';
 import {
   activityLabel,
-  getActivityCapabilities,
-  resolveActivityType,
-  type ActivityType,
+  classificationLabel,
+  getClassificationCapabilities,
+  resolveWorkoutClassification,
+  type WorkoutClassification,
 } from './activityType';
 import { toDateKey, addDateKeyDays, formatWeekdayLong } from './calendarDate';
 import type { PaceUnit } from '../pace/paceTypes';
@@ -24,7 +25,7 @@ export interface HistoryFeedItem {
   completedAt: number;
   totalDurationMs: number;
   totalDistanceMeters?: number;
-  activityType: ActivityType;
+  activityType: WorkoutClassification;
   avgHeartRate: number | null;
 }
 
@@ -55,7 +56,7 @@ export function toHistoryFeedItem(entry: CompletedWorkout): HistoryFeedItem {
     completedAt: entry.completedAt,
     totalDurationMs: entry.totalDurationMs,
     totalDistanceMeters: entry.totalDistanceMeters,
-    activityType: resolveActivityType(entry.activityType),
+    activityType: resolveWorkoutClassification(entry.activityType),
     avgHeartRate: avg != null && avg > 0 ? avg : null,
   };
 }
@@ -63,7 +64,7 @@ export function toHistoryFeedItem(entry: CompletedWorkout): HistoryFeedItem {
 export function historyActivityName(item: Pick<HistoryFeedItem, 'workoutName' | 'activityType'>): string {
   const name = item.workoutName?.trim();
   if (name) return name;
-  return activityLabel(item.activityType);
+  return classificationLabel(item.activityType);
 }
 
 export function historyDateHeading(dateKey: string, now: Date = new Date()): string {
@@ -110,7 +111,7 @@ function paceMinPerMile(distanceMeters: number, durationMs: number): number | nu
 /** Concise metrics line; unavailable values are omitted rather than shown as zero. */
 export function historyActivityMetrics(item: HistoryFeedItem, paceUnit: PaceUnit): string {
   const parts: string[] = [];
-  const capabilities = getActivityCapabilities(item.activityType);
+  const capabilities = getClassificationCapabilities(item.activityType);
   const duration = formatTime(Math.floor(item.totalDurationMs / 1000));
   const distance = item.totalDistanceMeters ?? 0;
 

@@ -7,7 +7,8 @@
  * deliberate distinction.
  */
 
-import { resolveActivityType } from './activityType';
+import { classifyWorkout } from './segmentActivity';
+import { sanitizeWorkoutDefinition } from './segmentConfig';
 import type {
   RepeatGroup,
   Segment,
@@ -98,6 +99,9 @@ function normalizeSegment(segment: Segment): Record<string, unknown> {
     segmentType: segment.segmentType,
     target: normalizeTarget(segment.target),
   };
+  if (segment.activityType && segment.activityType !== 'running') {
+    normalized.activityType = segment.activityType;
+  }
   const label = segment.label?.trim();
   if (label) normalized.label = label;
   if (segment.intensity) normalized.intensity = segment.intensity;
@@ -137,10 +141,11 @@ function normalizeBlock(block: WorkoutBlock): Record<string, unknown> {
 
 /** Execution fields that affect how a workout is performed or guided. */
 export function normalizeWorkoutExecution(workout: WorkoutDefinition): Record<string, unknown> {
+  const sanitized = sanitizeWorkoutDefinition(workout);
   return canonicalize({
-    activityType: resolveActivityType(workout.activityType),
-    blocks: (workout.blocks ?? []).map(normalizeBlock),
-    targetDistanceMeters: normalizePositiveNumber(workout.targetDistanceMeters),
+    activityType: classifyWorkout(sanitized),
+    blocks: (sanitized.blocks ?? []).map(normalizeBlock),
+    targetDistanceMeters: normalizePositiveNumber(sanitized.targetDistanceMeters),
   }) as Record<string, unknown>;
 }
 
@@ -218,7 +223,13 @@ function isValidBlock(block: WorkoutBlock | undefined): boolean {
       block.blocks.every(isValidBlock)
     );
   }
-  return block.blockType === 'segment' && isValidTarget(block.target);
+  if (block.blockType !== 'segment' || !isValidTarget(block.target)) return false;
+  if (block.target.type === 'distance') {
+    const type = block.segmentType;
+    if (type === 'bike' || type === 'strength' || type === 'transition' || type === 'rest') return false;
+    if (block.activityType === 'indoor_cycling' || block.activityType === 'strength') return false;
+  }
+  return true;
 }
 
 /** Incomplete or unusable configurations must not become library records. */

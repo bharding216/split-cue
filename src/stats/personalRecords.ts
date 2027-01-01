@@ -7,7 +7,7 @@
  */
 
 import type { CompletedWorkout, IntervalSplit, RoutePoint } from '../workout/workoutTypes';
-import { resolveActivityType } from '../workout/activityType';
+import { asRunningStatsWorkout } from '../workout/runningMetrics';
 import { analyzeElevation, aggregateByTerrain } from '../pace/elevationAnalysis';
 import type { PaceUnit } from '../pace/paceTypes';
 import { formatDistance, formatPaceValue, metersPerUnit, paceSuffix } from '../units/format';
@@ -139,9 +139,11 @@ function formatElevation(meters: number): string {
 
 // ── Core computation ─────────────────────────────────────────────────
 
-/** Only running workouts — excludes indoor cycling and other non-running activities. */
+/** Only eligible running portions — excludes cycling, strength, walking-only, and non-running mixed legs. */
 function runningOnly(history: CompletedWorkout[]): CompletedWorkout[] {
-  return history.filter((w) => resolveActivityType(w.activityType) === 'running');
+  return history
+    .map(asRunningStatsWorkout)
+    .filter((w): w is CompletedWorkout => w != null);
 }
 
 /** Build the full records list from workout history. Display strings use `unit`. */

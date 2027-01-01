@@ -21,7 +21,8 @@ import { loadHistory } from '../workout/workoutStorage';
 import type { SessionMeta } from '../hooks/useWorkoutRunner';
 import type { ActiveSessionSnapshot } from '../workout/activeSession';
 import type { WorkoutSource } from '../workout/tempWorkoutCache';
-import { resolveActivityType, activityLabel } from '../workout/activityType';
+import { classificationLabel, resolveWorkoutClassification } from '../workout/activityType';
+import { classifyWorkout, resolveWorkoutSegments } from '../workout/segmentActivity';
 import {
   classifySessionEnd,
   runQualifies,
@@ -187,7 +188,15 @@ export function buildWorkoutContext(
   const plannedSeconds = estimatedPlannedSeconds(intervals);
   const runSegments = intervals.filter((i) => i.segmentType === 'run');
   return {
-    activity_type: resolveActivityType(workout.activityType),
+    activity_type: classifyWorkout(workout),
+    workout_classification: classifyWorkout(workout),
+    is_multisport: classifyWorkout(workout) === 'multisport',
+    activity_types: [...new Set(resolveWorkoutSegments(workout).map((item) => item.activity).filter(Boolean))],
+    has_strength: resolveWorkoutSegments(workout).some((item) => item.activity === 'strength'),
+    has_indoor_cycling: resolveWorkoutSegments(workout).some((item) => item.activity === 'indoor_cycling'),
+    has_open_ended_segments: flattenWorkout(workout).some((interval) => interval.openEnded),
+    activity_count: new Set(resolveWorkoutSegments(workout).map((item) => item.activity).filter(Boolean)).size,
+    transition_count: resolveWorkoutSegments(workout).filter((item) => item.purpose === 'transition').length,
     workout_source: resolveWorkoutSource(meta),
     workout_origin: workout.origin ?? 'manual',
     workout_category: categorizeWorkout(workout),
@@ -231,12 +240,14 @@ export function buildWorkoutStartedProps(
   },
 ): Record<string, unknown> {
   const intervals = flattenWorkout(workout);
-  const activity = resolveActivityType(workout.activityType);
+  const activity = classifyWorkout(workout);
   return {
     // Standardized properties
     entry_point: resolveEntryPoint(meta),
     creation_method: resolveCreationMethod(meta, workout),
-    activity_type: activityLabel(activity),
+    activity_type: classificationLabel(activity),
+    workout_classification: activity,
+    is_multisport: activity === 'multisport',
     completion_type: resolveCompletionType(workout),
     segment_count: intervals.length,
     target_type: resolveTargetType(workout),
@@ -307,7 +318,7 @@ export function orphanedSessionProps(
   const elapsedMs = engine.startedAt > 0 ? Math.max(0, endedAt - engine.startedAt - snapshot.pausedMs) : 0;
   const plannedMs = estimatedPlannedSeconds(engine.intervals) * 1000;
   return {
-    activity_type: resolveActivityType(snapshot.activityType ?? workout.activityType),
+    activity_type: resolveWorkoutClassification(snapshot.activityType ?? workout.activityType),
     workout_id: workout.id,
     workout_name: workout.name,
     workout_source: resolveWorkoutSource(snapshot.sessionMeta),

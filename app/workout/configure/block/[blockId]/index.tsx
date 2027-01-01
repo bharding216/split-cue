@@ -192,6 +192,7 @@ export default function ConfigureBlockScreen() {
             onOpenAudio={openAudio}
             workoutCategory={durationCategory}
             quickStartType={durationQuickStartType}
+            workout={liveWorkout ?? undefined}
           />
         ) : (
           <RepeatGroupEditor
@@ -201,6 +202,7 @@ export default function ConfigureBlockScreen() {
             onOpenInner={openInner}
             workoutCategory={durationCategory}
             quickStartType={durationQuickStartType}
+            workout={liveWorkout ?? undefined}
             onChangeReps={(reps) =>
               updateBlock(block.id, (current) =>
                 current.blockType === 'repeat'

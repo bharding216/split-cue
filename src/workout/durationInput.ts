@@ -204,7 +204,9 @@ export function durationPresetsFor(options: DurationPresetOptions): readonly Dur
   if (segmentType === 'recovery' || segmentType === 'rest') return RECOVERY_PRESETS;
   if (segmentType === 'warmup') return WARMUP_PRESETS;
   if (segmentType === 'cooldown') return COOLDOWN_PRESETS;
-  if (segmentType === 'walk') return INTERVAL_PRESETS;
+  if (segmentType === 'walk' || segmentType === 'bike' || segmentType === 'strength' || segmentType === 'transition') {
+    return INTERVAL_PRESETS;
+  }
 
   if (quickStartType === 'intervals' || quickStartType === 'run_walk' || category === 'intervals') {
     return INTERVAL_PRESETS;

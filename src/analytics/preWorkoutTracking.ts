@@ -8,7 +8,7 @@
 import { resolveWorkoutSource } from './workoutContext';
 import type { SessionMeta } from '../hooks/useWorkoutRunner';
 import type { WorkoutDefinition } from '../workout/workoutTypes';
-import { resolveActivityType } from '../workout/activityType';
+import { classifyWorkout } from '../workout/segmentActivity';
 
 export function preWorkoutEventProps(
   workout: WorkoutDefinition,
@@ -21,7 +21,7 @@ export function preWorkoutEventProps(
     template_id: meta?.templateId ?? null,
     plan_workout_id: meta?.planWorkoutId ?? null,
     quick_start_type: meta?.quickStartType ?? null,
-    activity_type: resolveActivityType(workout.activityType),
+    activity_type: classifyWorkout(workout),
     preparation_id: meta?.preparationId ?? null,
   };
 }

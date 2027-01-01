@@ -118,7 +118,8 @@ function buildPaceSegments(
   // Compute raw pace for each segment
   const paces: (number | null)[] = [];
   for (let i = 0; i < route.length - 1; i++) {
-    paces.push(segmentPace(route[i], route[i + 1], metersPerUnit));
+    const sameLeg = (route[i].leg ?? 0) === (route[i + 1].leg ?? 0);
+    paces.push(sameLeg ? segmentPace(route[i], route[i + 1], metersPerUnit) : null);
   }
 
   // Collect valid paces for percentile calculation
@@ -145,8 +146,16 @@ function buildPaceSegments(
 
   for (let i = 1; i < paces.length; i++) {
     const bucket = bucketIndex(paces[i]);
-    if (bucket === currentBucket) {
+    const sameLeg = (route[i].leg ?? 0) === (route[i + 1].leg ?? 0);
+    if (sameLeg && bucket === currentBucket) {
       currentCoords.push(toCoord(route[i + 1]));
+    } else if (!sameLeg) {
+      segments.push({
+        coordinates: currentCoords,
+        color: PACE_COLORS[currentBucket],
+      });
+      currentBucket = bucket;
+      currentCoords = [toCoord(route[i + 1])];
     } else {
       segments.push({
         coordinates: currentCoords,
@@ -287,6 +296,23 @@ export function RouteMap({
     () => route.map(toCoord),
     [route],
   );
+
+  const routeLegs = useMemo(() => {
+    const legs: Coord[][] = [];
+    let current: Coord[] = [];
+    let currentLeg = route[0]?.leg ?? 0;
+    for (const point of route) {
+      const leg = point.leg ?? 0;
+      if (current.length > 0 && leg !== currentLeg) {
+        if (current.length >= 2) legs.push(current);
+        current = [];
+        currentLeg = leg;
+      }
+      current.push(toCoord(point));
+    }
+    if (current.length >= 2) legs.push(current);
+    return legs.length > 0 ? legs : [coordinates];
+  }, [route, coordinates]);
 
   const initialRegion = useMemo(() => boundingRegion(coordinates), [coordinates]);
 
@@ -432,11 +458,14 @@ export function RouteMap({
           />
         ))
       ) : (
-        <Polyline
-          coordinates={coordinates}
-          strokeColor={Colors.accent}
-          strokeWidth={4}
-        />
+        routeLegs.map((legCoords, i) => (
+          <Polyline
+            key={`leg-${i}`}
+            coordinates={legCoords}
+            strokeColor={Colors.accent}
+            strokeWidth={4}
+          />
+        ))
       )}
 
       {/* Interval boundary markers */}

@@ -9,7 +9,7 @@
  * Also exports `WorkoutActionMenu` as an alias for backward compat.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -116,6 +116,9 @@ export function WorkoutActionSheet({
   const insets = useSafeAreaInsets();
   const progress = useSharedValue(0);
   const [modalVisible, setModalVisible] = useState(false);
+  const pendingActionRef = useRef<{ action: WorkoutAction; workout: WorkoutDefinition } | null>(null);
+  const onActionRef = useRef(onAction);
+  onActionRef.current = onAction;
 
   useEffect(() => {
     if (visible) {
@@ -127,6 +130,20 @@ export function WorkoutActionSheet({
       return () => clearTimeout(timer);
     }
   }, [visible, progress]);
+
+  // Presenting another Modal (schedule) or a stack modal (configure) while this
+  // sheet is still dismissing can freeze iOS. Fire the chosen action only
+  // after this sheet has fully unmounted.
+  useEffect(() => {
+    if (modalVisible) return;
+    const pending = pendingActionRef.current;
+    if (!pending) return;
+    pendingActionRef.current = null;
+    const timer = setTimeout(() => {
+      onActionRef.current(pending.action, pending.workout);
+    }, 50);
+    return () => clearTimeout(timer);
+  }, [modalVisible]);
 
   const overlayStyle = useAnimatedStyle(() => ({
     opacity: progress.value * 0.55,
@@ -161,8 +178,8 @@ export function WorkoutActionSheet({
       );
       return;
     }
+    pendingActionRef.current = { action, workout: w };
     onClose();
-    onAction(action, w);
   };
 
   const subtitle = w ? formatMenuSubtitle(w, unit) : '';

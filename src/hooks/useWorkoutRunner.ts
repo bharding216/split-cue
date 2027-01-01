@@ -21,6 +21,7 @@ import {
   RoutePoint,
   generateId,
   IntervalType,
+  flattenWorkout,
   isDistanceInterval,
   isUntimedInterval,
   hasDistanceFeature,
@@ -167,7 +168,22 @@ import { rememberFalseStart, takeRestartContext } from '../analytics/falseStarts
 import { buildEngagementProps } from '../analytics/engagementTracking';
 import { myWorkoutsStartProps } from '../analytics/myWorkoutsTracking';
 import type { WorkoutSource, TempWorkoutMeta } from '../workout/tempWorkoutCache';
-import { resolveActivityType, getActivityCapabilities, type ActivityType } from '../workout/activityType';
+import {
+  getActivityCapabilities,
+  type ActivityType,
+  type WorkoutClassification,
+} from '../workout/activityType';
+import {
+  activityForInterval,
+  capabilitiesForInterval,
+  allowsActivityContinuation,
+  classifyExecutedActivities,
+  classifyWorkout,
+} from '../workout/segmentActivity';
+import {
+  activityDurationsFromSplits,
+  distanceForActivity,
+} from '../workout/activityAccounting';
 import {
   startLiveActivity,
   updateLiveActivity,
@@ -213,8 +229,9 @@ function samplesToRoute(
   const routeAlgorithm: DistanceAlgorithm =
     algorithm === 'shadow' ? 'speed' : algorithm;
   let engine = createDistanceEngine(routeAlgorithm);
+  let leg = 0;
   for (const samples of segments) {
-    // Reset odometer state between segments (pause/resume gaps).
+    // Reset odometer state between segments (pause/resume and activity gaps).
     engine = {
       ...createDistanceEngine(routeAlgorithm),
       totalMeters: engine.totalMeters,
@@ -231,8 +248,11 @@ function samplesToRoute(
         dist: cumDist,
         spd: sample.speed,
         acc: sample.accuracy,
+        leg,
+        ...(sample.activityType ? { activityType: sample.activityType } : {}),
       });
     }
+    if (samples.length > 0) leg += 1;
   }
   return route;
 }
@@ -242,30 +262,34 @@ function samplesToRoute(
  * for the current activity type. Running uses "Free Run"; cycling uses "Open ride".
  */
 /** Activity-appropriate completion-continue cue text. */
-function completionContinueText(activity: ActivityType): string {
+function completionContinueText(activity: ActivityType | WorkoutClassification): string {
   return activity === 'indoor_cycling' ? RIDE_COMPLETE_CONTINUE_TEXT : WORKOUT_COMPLETE_CONTINUE_TEXT;
 }
 
-function continueActivity(state: EngineState, activity: ActivityType): EngineState {
+function continueActivity(state: EngineState, activity: ActivityType | WorkoutClassification): EngineState {
   const continued = continueAsFreeRun(state);
-  if (activity === 'indoor_cycling') {
-    const idx = continued.currentIndex;
-    const intervals = [...continued.intervals];
-    // Carry forward HR target from the preceding interval so threshold
-    // alerts continue working during the open-ended continuation.
-    const preceding = state.intervals[state.intervals.length - 1];
-    intervals[idx] = {
-      ...intervals[idx],
-      label: 'Open ride',
-      blockSegments: [{ label: 'Open ride', durationSeconds: 0 }],
-      ...(preceding?.targetHeartRate != null ? { targetHeartRate: preceding.targetHeartRate } : {}),
-      ...(preceding?.hrTargetMode != null ? { hrTargetMode: preceding.hrTargetMode } : {}),
-      ...(preceding?.hrTargetMax != null ? { hrTargetMax: preceding.hrTargetMax } : {}),
-      ...(preceding?.audioOverrides != null ? { audioOverrides: preceding.audioOverrides } : {}),
-    };
-    return { ...continued, intervals };
-  }
-  return continued;
+  const continuedActivity: ActivityType =
+    activity === 'indoor_cycling' ? 'indoor_cycling' : 'running';
+  const idx = continued.currentIndex;
+  const intervals = [...continued.intervals];
+  const preceding = state.intervals[state.intervals.length - 1];
+  intervals[idx] = {
+    ...intervals[idx],
+    activityType: continuedActivity,
+    purpose: 'work',
+    capabilities: getActivityCapabilities(continuedActivity),
+    ...(activity === 'indoor_cycling'
+      ? {
+          label: 'Open ride',
+          blockSegments: [{ label: 'Open ride', durationSeconds: 0 }],
+          ...(preceding?.targetHeartRate != null ? { targetHeartRate: preceding.targetHeartRate } : {}),
+          ...(preceding?.hrTargetMode != null ? { hrTargetMode: preceding.hrTargetMode } : {}),
+          ...(preceding?.hrTargetMax != null ? { hrTargetMax: preceding.hrTargetMax } : {}),
+          ...(preceding?.audioOverrides != null ? { audioOverrides: preceding.audioOverrides } : {}),
+        }
+      : {}),
+  };
+  return { ...continued, intervals };
 }
 
 export interface WorkoutRunnerControls {
@@ -318,10 +342,14 @@ export interface WorkoutRunnerControls {
   /** Time in the current interval, excluding pauses (seconds). */
   intervalElapsedSeconds: number;
 
-  /** Resolved activity type for the workout. */
+  /** Current segment activity, or the workout classification when the segment is neutral. */
   activityType: import('../workout/activityType').ActivityType;
-  /** Activity capabilities derived from activityType. */
+  /** Overall planned workout classification. */
+  workoutClassification: import('../workout/activityType').WorkoutClassification;
+  /** Capabilities for the current segment. */
   capabilities: import('../workout/activityType').ActivityCapabilities;
+  /** Upcoming segment activity, when known. */
+  nextActivityType: import('../workout/activityType').ActivityType | null;
 
   start: () => void;
   pause: () => void;
@@ -422,9 +450,13 @@ export function useWorkoutRunner(
   }
   settingsRef.current = settings;
   /** Whether GPS tracking was started for this workout. */
+  const plannedClassification = classifyWorkout(workout);
   const usesGpsRef = useRef(
     (resumeFrom?.usesGps ?? false) &&
-    getActivityCapabilities(resolveActivityType(sessionMeta?.activityType ?? workout.activityType)).supportsGps,
+    capabilitiesForInterval(
+      (resumeFrom?.engine.intervals[resumeFrom.engine.currentIndex] ?? flattenWorkout(workout)[0]) as FlatInterval,
+      workout,
+    ).supportsGps,
   );
   /** Time spent paused, for the workout clock. */
   const pausedMsRef = useRef(restored?.pausedMs ?? 0);
@@ -685,7 +717,7 @@ export function useWorkoutRunner(
       intervalStartElapsedMs: intervalStartElapsedRef.current,
       hrSamples: heartRateRef.current.getSamples(),
       appState: AppState.currentState,
-      activityType: activityType !== 'running' ? activityType : undefined,
+      activityType: plannedClassification !== 'running' ? plannedClassification : undefined,
       audioMute: audioMuteRef.current.allMuted || Object.keys(audioMuteRef.current.categoryMutes).length > 0
         ? audioMuteRef.current
         : undefined,
@@ -712,7 +744,8 @@ export function useWorkoutRunner(
     const ps = paceTrackerRef.current.getPaceState();
     const distNow = ps.totalDistanceMeters;
     const intervalDist = distNow - intervalStartDistanceRef.current;
-    const hasDist = settingsRef.current.paceTrackingEnabled && intervalDist > 1;
+    const intervalCaps = capabilitiesForInterval(ci, workout);
+    const hasDist = intervalCaps.supportsDistance && settingsRef.current.paceTrackingEnabled && intervalDist > 1;
 
     const actualSec = actualMs / 1000;
     const mps = hasDist ? intervalDist / actualSec : null;
@@ -738,6 +771,9 @@ export function useWorkoutRunner(
       segmentType: ci.segmentType,
       startElapsedMs,
       endElapsedMs,
+      activityType: activityForInterval(ci, workout),
+      purpose: ci.purpose,
+      ...(ci.segmentId ? { segmentId: ci.segmentId } : {}),
       ...(hr ? { avgHr: hr.avg, maxHr: hr.max } : {}),
       ...(drop != null ? { hrRecoveryDrop: drop } : {}),
       ...(ci.freeRunContinuation ? { freeRunContinuation: true } : {}),
@@ -745,6 +781,33 @@ export function useWorkoutRunner(
   }, [workoutElapsedAt]);
 
   /** Mark the start of a new interval for split tracking. */
+  const syncGpsForInterval = useCallback((interval: FlatInterval | null) => {
+    const caps = interval ? capabilitiesForInterval(interval, workout) : getActivityCapabilities('running');
+    const activity = interval ? activityForInterval(interval, workout) : 'running';
+    const shouldTrack =
+      caps.supportsGps &&
+      settingsRef.current.paceTrackingEnabled &&
+      (settingsRef.current.paceMode !== 'off' ||
+        !!(interval && isDistanceInterval(interval)) ||
+        distanceProgressCuesNeedGps(settingsRef.current) ||
+        settingsRef.current.distanceCalloutEnabled);
+    const tracker = paceTrackerRef.current;
+    tracker.setSampleActivity(activity);
+    if (shouldTrack) {
+      if (!tracker.isTracking) {
+        tracker.beginNewLeg();
+        tracker.start();
+      } else if (activity) {
+        tracker.setSampleActivity(activity);
+      }
+      usesGpsRef.current = true;
+    } else if (tracker.isTracking || usesGpsRef.current) {
+      tracker.stop();
+      tracker.beginNewLeg();
+      usesGpsRef.current = false;
+    }
+  }, [workout]);
+
   const markIntervalStart = useCallback(() => {
     intervalStartedAtRef.current = Date.now();
     intervalStartDistanceRef.current = paceTrackerRef.current.getPaceState().totalDistanceMeters;
@@ -753,7 +816,9 @@ export function useWorkoutRunner(
     lastProgressMark.current = 0;
     lastPaceMark.current = 0;
     lastHrAnnounceMark.current = 0;
-  }, []);
+    hrAlertStateRef.current = createHrAlertState(Date.now());
+    syncGpsForInterval(currentInterval(engineRef.current));
+  }, [syncGpsForInterval]);
 
   /** Save a completed workout to history and expose its ID for tag editing. */
   const saveHistoryEntry = useCallback((elapsedMs: number, finished = true) => {
@@ -774,6 +839,12 @@ export function useWorkoutRunner(
     const finalSplits = splitsRef.current.filter(
       (s) => !s.freeRunContinuation || s.actualDurationMs >= 5000,
     );
+    const executedClassification: WorkoutClassification = classifyExecutedActivities(
+      finalSplits.map((split) => split.activityType),
+      plannedClassification,
+    );
+    const runningDistance = distanceForActivity(finalSplits, 'running');
+    const walkingDistance = distanceForActivity(finalSplits, 'walking');
     const entry: CompletedWorkout = {
       id: entryId,
       workoutId: workout.id,
@@ -796,7 +867,10 @@ export function useWorkoutRunner(
           }
         : undefined,
       shadowDiagnostics: shadow,
-      activityType: activityType !== 'running' ? activityType : undefined,
+      activityType: executedClassification !== 'running' ? executedClassification : undefined,
+      activityDurationsMs: activityDurationsFromSplits(finalSplits),
+      runningDistanceMeters: runningDistance > 0 ? runningDistance : undefined,
+      walkingDistanceMeters: walkingDistance > 0 ? walkingDistance : undefined,
     };
     setCompletedEntryId(entryId);
     setCompletedRoute(entry.route ?? null);
@@ -822,7 +896,7 @@ export function useWorkoutRunner(
       .then(() => {
         clearActiveSession();
         // Only fetch weather for activities that support it (outdoor activities)
-        if (capabilities.supportsWeather) {
+        if (entry.route && entry.route.length > 0) {
           attachRunWeather(entry).catch((e) => console.warn('Failed to attach run weather:', e));
         }
         return true;
@@ -945,14 +1019,14 @@ export function useWorkoutRunner(
         setEngine(next);
 
         if (next.phase === 'finished') {
-          if (!structuredWorkoutDone.current) {
+          if (!structuredWorkoutDone.current && allowsActivityContinuation(plannedClassification)) {
             // Structured workout complete — transition to free-run continuation
             structuredWorkoutDone.current = true;
-            const continued = continueActivity(next, activityType);
+            const continued = continueActivity(next, plannedClassification);
             engineRef.current = continued;
             setEngine(continued);
             markIntervalStart();
-            playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, { completionContinueText: completionContinueText(activityType) });
+            playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, { completionContinueText: completionContinueText(plannedClassification) });
             if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
             firedWarnings.current.clear();
             firedCountdowns.current.clear();
@@ -992,7 +1066,7 @@ export function useWorkoutRunner(
       } else {
         // ── Distance-based interval completion ──
         const ci_dist = currentInterval(s);
-        if (ci_dist && isDistanceInterval(ci_dist)) {
+        if (ci_dist && isDistanceInterval(ci_dist) && capabilitiesForInterval(ci_dist, workout).supportsDistance) {
           const ps = paceTrackerRef.current.getPaceState();
           const intervalDist = ps.totalDistanceMeters - intervalStartDistanceRef.current;
           if (intervalDist >= ci_dist.distanceMeters!) {
@@ -1003,13 +1077,13 @@ export function useWorkoutRunner(
               next = { ...next, totalElapsedMs: workoutElapsedAt(Date.now()) };
             }
             if (next.phase === 'finished') {
-              if (!structuredWorkoutDone.current) {
+              if (!structuredWorkoutDone.current && allowsActivityContinuation(plannedClassification)) {
                 structuredWorkoutDone.current = true;
-                const continued = continueActivity(next, activityType);
+                const continued = continueActivity(next, plannedClassification);
                 engineRef.current = continued;
                 setEngine(continued);
                 markIntervalStart();
-                playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, { completionContinueText: completionContinueText(activityType) });
+                playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, { completionContinueText: completionContinueText(plannedClassification) });
                 if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
                 firedWarnings.current.clear();
                 firedCountdowns.current.clear();
@@ -1058,11 +1132,27 @@ export function useWorkoutRunner(
           // Correct totalElapsedMs to exclude paused time
           const finished = { ...finishWorkout(s), totalElapsedMs: workoutElapsedAt(Date.now()) };
           structuredWorkoutDone.current = true;
-          const continued = continueActivity(finished, activityType);
+          if (!allowsActivityContinuation(plannedClassification)) {
+            engineRef.current = finished;
+            setEngine(finished);
+            playCue('workoutComplete', settingsRef.current.audioCueMode, {});
+            if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
+            stopBackgroundLoop();
+            endLiveActivity();
+            stopSensors();
+            const { qualifies } = classifyAndTrackEnd('distance', finished.totalElapsedMs, true);
+            const eid = saveHistoryEntry(finished.totalElapsedMs, qualifies);
+            if (qualifies) {
+              if (eid) triggerCompletionNotification(eid, finished.totalElapsedMs);
+              setRunCompleted(true);
+            }
+            return;
+          }
+          const continued = continueActivity(finished, plannedClassification);
           engineRef.current = continued;
           setEngine(continued);
           markIntervalStart();
-          playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, { completionContinueText: completionContinueText(activityType) });
+          playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, { completionContinueText: completionContinueText(plannedClassification) });
           if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
           firedWarnings.current.clear();
           firedCountdowns.current.clear();
@@ -1353,23 +1443,27 @@ export function useWorkoutRunner(
     setPremiumVoice(settings.voiceEngine === 'premium' ? settings.premiumVoiceId : null);
   }, [settings.voiceIdentifier, settings.audioInterruptionMode, settings.voiceEngine, settings.premiumVoiceId]);
 
-  // Activity capabilities gate: indoor cycling never uses GPS regardless
-  // of global running preferences.
-  const activityType = resolveActivityType(sessionMeta?.activityType ?? workout.activityType);
-  const capabilities = getActivityCapabilities(activityType);
+  const currentFlat = currentInterval(engine);
+  const currentCaps = currentFlat
+    ? capabilitiesForInterval(currentFlat, workout)
+    : getActivityCapabilities('running');
+  const resolvedCurrent = currentFlat ? activityForInterval(currentFlat, workout) : null;
+  const activityType: ActivityType =
+    resolvedCurrent ??
+    (plannedClassification === 'indoor_cycling' ||
+    plannedClassification === 'walking' ||
+    plannedClassification === 'strength'
+      ? plannedClassification
+      : 'running');
+  const capabilities = currentCaps;
 
-  // Start or stop GPS when the user toggles pace tracking mid-run.
-  // The initial start happens inside `start()`, but if the user turns GPS
-  // on after the run began, nothing was calling paceTracker.start().
-  // paceTrackingEnabled is the hard gate: GPS never starts when it's off,
-  // even if other features (distance callouts, distance cues) would want it.
-  // Activity capabilities are the absolute gate: supportsGps: false means
-  // GPS is never started, period.
+  // Start or stop GPS when the user toggles pace tracking mid-run, or when
+  // the current segment's capabilities change.
   const needsGpsNow =
     capabilities.supportsGps &&
     settings.paceTrackingEnabled &&
     (settings.paceMode !== 'off' ||
-      hasDistanceFeature(workout) ||
+      !!(currentFlat && isDistanceInterval(currentFlat)) ||
       distanceProgressCuesNeedGps(settings) ||
       settings.distanceCalloutEnabled);
   useEffect(() => {
@@ -1378,9 +1472,14 @@ export function useWorkoutRunner(
     const tracker = paceTrackerRef.current;
     if (needsGpsNow && !tracker.isTracking) {
       usesGpsRef.current = true;
+      tracker.beginNewLeg();
       tracker.start();
+    } else if (!needsGpsNow && tracker.isTracking) {
+      tracker.stop();
+      tracker.beginNewLeg();
+      usesGpsRef.current = false;
     }
-  }, [needsGpsNow]);
+  }, [needsGpsNow, engine.currentIndex]);
 
   // If location access is restored mid-workout, resume GPS. If it was revoked,
   // stop tracking so the run screen can explain the gap without inventing data.
@@ -1428,7 +1527,9 @@ export function useWorkoutRunner(
     // Only restart GPS if the activity type actually supports it.
     // A snapshot from a code path that set usesGps=true on an indoor ride
     // (e.g. stale data) must not reactivate GPS.
-    if (resumeFrom.usesGps && capabilities.supportsGps) tracker.start();
+    if (resumeFrom.usesGps && capabilitiesForInterval(engineRef.current.intervals[engineRef.current.currentIndex], workout).supportsGps) {
+      tracker.start();
+    }
     heartRateRef.current.restore(resumeFrom.hrSamples ?? []);
     heartRateRef.current.start();
     startBackgroundLoop();
@@ -1504,22 +1605,10 @@ export function useWorkoutRunner(
     playCue('intervalStart', settingsRef.current.audioCueMode, startCueCtx);
     if (settingsRef.current.hapticEnabled) hapticIntervalChange();
 
-    // Start pace tracking if enabled, for distance workouts, or when cues are by distance.
-    // paceTrackingEnabled is the hard gate: GPS never starts when it's off.
-    // Activity capabilities are the absolute gate: indoor cycling never starts GPS.
-    const caps = getActivityCapabilities(activityType);
-    const needsGps =
-      caps.supportsGps &&
-      settingsRef.current.paceTrackingEnabled &&
-      (settingsRef.current.paceMode !== 'off' ||
-        hasDistanceFeature(workout) ||
-        distanceProgressCuesNeedGps(settingsRef.current) ||
-        settingsRef.current.distanceCalloutEnabled);
-    usesGpsRef.current = needsGps;
-    if (needsGps) {
-      paceTrackerRef.current.reset();
-      paceTrackerRef.current.start();
-    }
+    // GPS starts only when the first segment's capabilities allow it.
+    // Later segments reconfigure tracking through markIntervalStart.
+    paceTrackerRef.current.reset();
+    usesGpsRef.current = false;
     lastHrAnnounceMark.current = 0;
     lastDistanceCalloutMark.current = 0;
     hrAlertStateRef.current = createHrAlertState(Date.now());
@@ -1561,7 +1650,7 @@ export function useWorkoutRunner(
       ...engagement,
       interval_count: next.intervals.length,
       total_duration_seconds: estimatedPlannedSeconds(next.intervals),
-      gps_enabled: needsGps,
+      gps_enabled: needsGpsNow,
       settings: settingsRef.current,
       template_id: sessionMeta?.templateId,
       plan_workout_id: sessionMeta?.planWorkoutId,
@@ -1667,7 +1756,7 @@ export function useWorkoutRunner(
     if (next.phase !== 'finished') {
       engineRef.current = next;
       setEngine(next);
-      skipCountRef.current += 1;
+      if (!skippedWasOpenEnded) skipCountRef.current += 1;
       firedWarnings.current.clear();
       firedCountdowns.current.clear();
       markIntervalStart();
@@ -1679,15 +1768,15 @@ export function useWorkoutRunner(
       updateLiveActivity(buildLAProps(next, false));
       lastLAUpdate.current = Date.now();
       lastLAIndex.current = next.currentIndex;
-    } else if (!structuredWorkoutDone.current && !skippedWasOpenEnded) {
+    } else if (!structuredWorkoutDone.current && !skippedWasOpenEnded && allowsActivityContinuation(plannedClassification)) {
       // Last planned timed/distance interval was skipped — continue as free run.
       // Open-ended intervals are excluded: the user explicitly finished their run.
       structuredWorkoutDone.current = true;
-      const continued = continueActivity(next, activityType);
+      const continued = continueActivity(next, plannedClassification);
       engineRef.current = continued;
       setEngine(continued);
       markIntervalStart();
-      playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, { completionContinueText: completionContinueText(activityType) });
+      playCue('workoutCompleteContinue', settingsRef.current.audioCueMode, { completionContinueText: completionContinueText(plannedClassification) });
       if (settingsRef.current.hapticEnabled) hapticWorkoutComplete();
       firedWarnings.current.clear();
       firedCountdowns.current.clear();
@@ -1989,7 +2078,9 @@ export function useWorkoutRunner(
     plannedCount: plannedIntervalCount(engine),
 
     activityType,
+    workoutClassification: plannedClassification,
     capabilities,
+    nextActivityType: ni ? activityForInterval(ni, workout) : null,
 
     start,
     pause,

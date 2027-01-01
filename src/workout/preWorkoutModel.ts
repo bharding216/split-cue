@@ -7,7 +7,14 @@ import type { HrConnection } from '../heartRate/hrTypes';
 import type { GpsReadinessStatus } from '../hooks/useGpsReadiness';
 import type { LocationAccess } from '../pace/locationPermission';
 import type { PaceUnit } from '../pace/paceTypes';
-import { activityIcon, activityVerbs, getActivityCapabilities, resolveActivityType } from './activityType';
+import {
+  classificationIcon,
+  classificationLabel,
+  classificationVerbs,
+  getClassificationCapabilities,
+  resolveWorkoutClassification,
+} from './activityType';
+import { classifyWorkout, workoutNeedsGpsCapability } from './segmentActivity';
 import { libraryWorkoutConfigSummary, libraryWorkoutTypeLabel } from './libraryWorkoutDisplay';
 import { workoutNeedsGps } from './workoutNeedsGps';
 import type { AppSettings, WorkoutDefinition } from './workoutTypes';
@@ -52,25 +59,33 @@ export interface AudioReadinessView {
 }
 
 export function preWorkoutTitle(workout: WorkoutDefinition): string {
-  const activity = resolveActivityType(workout.activityType);
-  return activity === 'indoor_cycling' ? 'Ready to ride' : 'Ready to run';
+  const classification = classifyWorkout(workout);
+  if (classification === 'indoor_cycling') return 'Ready to ride';
+  if (classification === 'running') return 'Ready to run';
+  if (classification === 'walking') return 'Ready to walk';
+  return 'Ready to start';
 }
 
 export function preWorkoutOverview(
   workout: WorkoutDefinition,
   unit: PaceUnit,
 ): PreWorkoutOverview {
-  const activity = resolveActivityType(workout.activityType);
+  const classification = classifyWorkout(workout);
   const typeLabel = libraryWorkoutTypeLabel(workout);
-  const environmentLabel = activity === 'indoor_cycling' ? 'Indoor bike' : 'Outdoor run';
+  const environmentLabel =
+    classification === 'indoor_cycling' ? 'Indoor bike'
+    : classification === 'strength' ? 'Strength'
+    : classification === 'walking' ? 'Walk'
+    : classification === 'multisport' ? 'Multisport'
+    : 'Outdoor run';
   const summary = libraryWorkoutConfigSummary(workout, unit);
   const primaryTarget =
     summary && summary !== typeLabel ? summary : libraryWorkoutConfigSummary(workout, unit);
 
   return {
     title: preWorkoutTitle(workout),
-    icon: activityIcon(activity),
-    name: workout.name.trim() || activityVerbs(activity).noun,
+    icon: classificationIcon(classification),
+    name: workout.name.trim() || classificationVerbs(classification).noun,
     primaryTarget: primaryTarget || null,
     typeLabel,
     environmentLabel,
@@ -157,7 +172,7 @@ export function heartRateReadinessView(input: {
   devicePaired: boolean | undefined;
   connection: HrConnection;
 }): HeartRateReadinessView {
-  const capabilities = getActivityCapabilities(resolveActivityType(input.workout.activityType));
+  const capabilities = getClassificationCapabilities(classifyWorkout(input.workout));
   if (!capabilities.supportsHeartRate) {
     return { visible: false, status: 'not_connected', label: '' };
   }
@@ -184,7 +199,7 @@ export function audioReadinessView(settings: AppSettings): AudioReadinessView {
 }
 
 export function editWorkoutDestination(workout: WorkoutDefinition, source?: string): string | { pathname: string; params: { id: string } } {
-  if (resolveActivityType(workout.activityType) === 'indoor_cycling' && source === 'quick_start') {
+  if (classifyWorkout(workout) === 'indoor_cycling' && source === 'quick_start') {
     return '/workout/indoor-bike';
   }
   return { pathname: '/workout/configure', params: { id: workout.id } };

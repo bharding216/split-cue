@@ -8,7 +8,7 @@
  */
 
 import type { CompletedWorkout } from '../workout/workoutTypes';
-import { resolveActivityType } from '../workout/activityType';
+import { runningDistanceMeters } from '../workout/runningMetrics';
 import { toDateKey } from '../workout/calendarDate';
 
 export type HistoryPeriod = 'week' | 'month' | 'year' | 'allTime';
@@ -93,9 +93,7 @@ export function computeHistorySummary(entries: CompletedWorkout[]): HistorySumma
   let durationMs = 0;
   for (const entry of entries) {
     durationMs += entry.totalDurationMs;
-    if (resolveActivityType(entry.activityType) === 'running') {
-      distanceMeters += entry.totalDistanceMeters ?? 0;
-    }
+    distanceMeters += runningDistanceMeters(entry);
   }
   return { distanceMeters, durationMs, workoutCount: entries.length };
 }

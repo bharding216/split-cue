@@ -31,6 +31,15 @@ test('resolveActivityType passes through indoor_cycling', () => {
   assert.equal(resolveActivityType('indoor_cycling'), 'indoor_cycling');
 });
 
+test('resolveActivityType passes through walking and strength', () => {
+  assert.equal(resolveActivityType('walking'), 'walking');
+  assert.equal(resolveActivityType('strength'), 'strength');
+});
+
+test('resolveActivityType does not treat multisport as a physical activity', () => {
+  assert.equal(resolveActivityType('multisport'), 'running');
+});
+
 test('resolveActivityType defaults unknown string to running', () => {
   assert.equal(resolveActivityType('swimming'), 'running');
 });
@@ -61,11 +70,33 @@ test('indoor_cycling supports HR and time', () => {
   assert.equal(caps.supportsTime, true);
 });
 
+test('walking supports GPS, pace, distance, HR, time, and weather', () => {
+  const caps = getActivityCapabilities('walking');
+  assert.equal(caps.supportsGps, true);
+  assert.equal(caps.supportsPace, true);
+  assert.equal(caps.supportsDistance, true);
+  assert.equal(caps.supportsHeartRate, true);
+  assert.equal(caps.supportsTime, true);
+  assert.equal(caps.supportsWeather, true);
+});
+
+test('strength does not support GPS, pace, distance, or weather', () => {
+  const caps = getActivityCapabilities('strength');
+  assert.equal(caps.supportsGps, false);
+  assert.equal(caps.supportsPace, false);
+  assert.equal(caps.supportsDistance, false);
+  assert.equal(caps.supportsWeather, false);
+  assert.equal(caps.supportsHeartRate, true);
+  assert.equal(caps.supportsTime, true);
+});
+
 // ── activityLabel ────────────────────────────────────────────────────
 
 test('activityLabel returns expected strings', () => {
   assert.equal(activityLabel('running'), 'Run');
   assert.equal(activityLabel('indoor_cycling'), 'Indoor bike');
+  assert.equal(activityLabel('walking'), 'Walk');
+  assert.equal(activityLabel('strength'), 'Strength');
 });
 
 // ── activityVerbs ────────────────────────────────────────────────────

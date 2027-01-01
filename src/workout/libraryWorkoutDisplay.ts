@@ -3,7 +3,7 @@
  * Enough to recognize a workout without opening it.
  */
 
-import { resolveActivityType } from './activityType';
+import { classifyWorkout } from './segmentActivity';
 import {
   categorizeWorkout,
   flattenWorkout,
@@ -124,7 +124,11 @@ function durationOrDistance(
 
 /** User-facing workout type for the list row. */
 export function libraryWorkoutTypeLabel(workout: WorkoutDefinition): string {
-  if (resolveActivityType(workout.activityType) === 'indoor_cycling') return 'Indoor bike';
+  const classification = classifyWorkout(workout);
+  if (classification === 'indoor_cycling') return 'Indoor bike';
+  if (classification === 'walking') return 'Walk';
+  if (classification === 'strength') return 'Strength';
+  if (classification === 'multisport') return 'Multisport';
   if (runWalkRatio(workout)) return 'Run / walk';
   if (isOpenEnded(workout) && flattenWorkout(workout).length === 1) return 'Free run';
   return CATEGORY_LABELS[categorizeWorkout(workout)] ?? 'Workout';

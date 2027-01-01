@@ -248,7 +248,7 @@ interface PushRequest {
   completedAt: number; // epoch ms
   totalDurationMs: number;
   totalDistanceMeters?: number;
-  /** SplitCue activity type: 'running' | 'indoor_cycling'. Absent means 'running'. */
+  /** SplitCue classification: running, walking, indoor_cycling, strength, or multisport. Absent means running. */
   activityType?: string;
   /** TCX XML string — route-based uploads carry GPS + distance + HR;
    *  indoor uploads carry time + HR only. New app versions use this. */
@@ -261,10 +261,15 @@ interface PushRequest {
 }
 
 /** Map SplitCue activity type to Strava sport_type and type values. */
-function stravaActivityType(activityType?: string): { sportType: string; type: string; trainer: boolean } {
+function stravaActivityType(activityType?: string): { sportType: string; type: string; trainer: boolean } | null {
   switch (activityType) {
     case 'indoor_cycling':
       return { sportType: 'Ride', type: 'Ride', trainer: true };
+    case 'walking':
+      return { sportType: 'Walk', type: 'Walk', trainer: false };
+    case 'strength':
+    case 'multisport':
+      return null;
     case 'running':
     default:
       return { sportType: 'Run', type: 'Run', trainer: false };
@@ -316,6 +321,9 @@ Deno.serve(async (req) => {
     }
 
     const strava = stravaActivityType(rawActivityType);
+    if (!strava) {
+      return errorResponse("This workout type cannot be exported as a single Strava activity", 400);
+    }
 
     // Load the user's Strava connection
     const db = adminClient();

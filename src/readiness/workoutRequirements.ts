@@ -2,18 +2,19 @@
  * Workout-specific measurement requirements used by readiness evaluation.
  */
 
-import { getActivityCapabilities, resolveActivityType } from '../workout/activityType';
+import {
+  resolveWorkoutSegments,
+  workoutHasDistanceTarget,
+  workoutNeedsGpsCapability,
+} from '../workout/segmentActivity';
 import {
   flattenWorkout,
-  hasDistanceFeature,
   type AppSettings,
   type WorkoutDefinition,
 } from '../workout/workoutTypes';
 
 export function workoutRequiresDistance(workout: WorkoutDefinition): boolean {
-  const capabilities = getActivityCapabilities(resolveActivityType(workout.activityType));
-  if (!capabilities.supportsDistance) return false;
-  return hasDistanceFeature(workout);
+  return workoutHasDistanceTarget(workout);
 }
 
 export function workoutHasHeartRateTarget(workout: WorkoutDefinition): boolean {
@@ -26,8 +27,8 @@ export function heartRateIsRelevant(
   workout: WorkoutDefinition,
   settings: AppSettings,
 ): boolean {
-  const capabilities = getActivityCapabilities(resolveActivityType(workout.activityType));
-  if (!capabilities.supportsHeartRate) return false;
+  const anyHr = resolveWorkoutSegments(workout).some((item) => item.capabilities.supportsHeartRate);
+  if (!anyHr) return false;
   return (
     settings.hrRecordEnabled ||
     settings.hrAnnounceEnabled ||
@@ -40,6 +41,5 @@ export function gpsTrackingExpected(
   workout: WorkoutDefinition,
   settings: AppSettings,
 ): boolean {
-  const capabilities = getActivityCapabilities(resolveActivityType(workout.activityType));
-  return capabilities.supportsGps && settings.paceTrackingEnabled;
+  return workoutNeedsGpsCapability(workout) && settings.paceTrackingEnabled;
 }

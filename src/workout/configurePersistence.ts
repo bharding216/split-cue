@@ -10,6 +10,8 @@ import {
   generateId,
   withResolvedCategory,
 } from './workoutTypes';
+import { classifyWorkout } from './segmentActivity';
+import { sanitizeWorkoutDefinition } from './segmentConfig';
 import {
   findReusableWorkout,
   isValidReusableWorkout,
@@ -60,8 +62,11 @@ function createLibraryWorkout(
   pin: boolean,
   now: number,
 ): WorkoutDefinition {
+  const sanitized = sanitizeWorkoutDefinition(workout);
+  const classification = classifyWorkout(sanitized);
   return {
-    ...withResolvedCategory(workout),
+    ...withResolvedCategory(sanitized),
+    activityType: classification === 'running' ? undefined : classification,
     id: generateId(),
     createdAt: now,
     updatedAt: now,

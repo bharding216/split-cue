@@ -25,7 +25,7 @@ import { onSyncStatusChange } from '../../src/sync/cloudSync';
 import { formatDistance } from '../../src/units/format';
 import { DEFAULT_SETTINGS } from '../../src/workout/workoutTypes';
 import type { PaceUnit } from '../../src/pace/paceTypes';
-import { resolveActivityType, activityIcon, type ActivityType } from '../../src/workout/activityType';
+import { resolveWorkoutClassification, classificationIcon, type WorkoutClassification } from '../../src/workout/activityType';
 import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../src/constants/theme';
 import { runDetailsHref } from '../../src/navigation/runRoutes';
 
@@ -90,14 +90,14 @@ export default function HistoryScreen() {
     let hasRunning = false;
     let hasOther = false;
     for (const h of history) {
-      if (resolveActivityType(h.activityType) === 'running') hasRunning = true;
+      if (resolveWorkoutClassification(h.activityType) === 'running') hasRunning = true;
       else hasOther = true;
       if (hasRunning && hasOther) return true;
     }
     return false;
   }, [history]);
 
-  const [activityFilter, setActivityFilter] = useState<'all' | ActivityType>('all');
+  const [activityFilter, setActivityFilter] = useState<'all' | WorkoutClassification>('all');
 
   // Reset filter when mixed activities change (e.g. all cycling deleted)
   useEffect(() => {
@@ -108,7 +108,7 @@ export default function HistoryScreen() {
     () =>
       activityFilter === 'all'
         ? history
-        : history.filter((h) => resolveActivityType(h.activityType) === activityFilter),
+        : history.filter((h) => resolveWorkoutClassification(h.activityType) === activityFilter),
     [history, activityFilter],
   );
 
@@ -192,8 +192,9 @@ export default function HistoryScreen() {
         )}
         renderItem={({ item }) => {
           const entry = item.entry;
-          const entryActivity = resolveActivityType(entry.activityType);
+          const entryActivity = resolveWorkoutClassification(entry.activityType);
           const isCycling = entryActivity === 'indoor_cycling';
+          const hidesDistance = isCycling || entryActivity === 'strength';
           const accentColor = isCycling ? Colors.accent : Colors.primary;
           return (
             <TouchableOpacity
@@ -206,7 +207,7 @@ export default function HistoryScreen() {
                 <View style={styles.cardNameRow}>
                   {hasMixedActivities && (
                     <Ionicons
-                      name={activityIcon(entryActivity) as any}
+                      name={classificationIcon(entryActivity) as any}
                       size={14}
                       color={Colors.textMuted}
                       style={{ marginRight: 6 }}
@@ -218,7 +219,7 @@ export default function HistoryScreen() {
                 </View>
                 <Text style={styles.cardMeta}>
                   {formatDate(entry.completedAt)}
-                  {!isCycling && entry.totalDistanceMeters != null && entry.totalDistanceMeters > 0
+                  {!hidesDistance && entry.totalDistanceMeters != null && entry.totalDistanceMeters > 0
                     ? ` \u00b7 ${formatDistance(entry.totalDistanceMeters, paceUnit)}`
                     : ''}
                   {' \u00b7 '}
