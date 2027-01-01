@@ -26,6 +26,7 @@ import {
   saveHeartRateSamples,
 } from '../heartRate/hrSampleStore';
 import type { HrSample } from '../heartRate/hrTypes';
+import { shouldPersistCompletedWorkout } from './historyPersistGuard';
 
 const STORAGE_KEYS = {
   WORKOUTS: '@pacecue/workouts',
@@ -204,11 +205,22 @@ export async function loadWorkouts(): Promise<WorkoutDefinition[]> {
 }
 
 const workoutsSavedListeners = new Set<() => void>();
+const historySavedListeners = new Set<() => void>();
 
 /** Called after every successful saveWorkouts(). Returns an unsubscribe function. */
 export function onWorkoutsSaved(listener: () => void): () => void {
   workoutsSavedListeners.add(listener);
   return () => workoutsSavedListeners.delete(listener);
+}
+
+/** Called after history is written. Returns an unsubscribe function. */
+export function onHistorySaved(listener: () => void): () => void {
+  historySavedListeners.add(listener);
+  return () => historySavedListeners.delete(listener);
+}
+
+function notifyHistorySaved(): void {
+  historySavedListeners.forEach((listener) => listener());
 }
 
 export async function saveWorkouts(
@@ -325,17 +337,42 @@ export async function loadHistory(): Promise<CompletedWorkout[]> {
   });
 }
 
+/** In-memory guard so a discard can block a save that has not started yet. */
+const preventedHistorySaves = new Set<string>();
+
+/** Stop a completed workout from being written, including a save still in flight. */
+export function preventCompletedWorkoutSave(id: string): void {
+  preventedHistorySaves.add(id);
+}
+
+export function isCompletedWorkoutSavePrevented(id: string): boolean {
+  return preventedHistorySaves.has(id);
+}
+
 export async function saveCompletedWorkout(
   entry: CompletedWorkout
 ): Promise<void> {
   return withHistoryLock(async () => {
+    const { isHistoryIdDeleted } = await import('../sync/cloudSync');
+    const deleted = await isHistoryIdDeleted(entry.id).catch(() => false);
     const history = await loadHistory();
+    const alreadySaved = history.some((item) => item.id === entry.id);
+    if (
+      !shouldPersistCompletedWorkout({
+        prevented: preventedHistorySaves.has(entry.id),
+        deleted,
+        alreadySaved,
+      })
+    ) {
+      return;
+    }
     history.unshift(entry);
     if (history.length > 200) history.length = 200;
     await AsyncStorage.setItem(
       STORAGE_KEYS.HISTORY,
       JSON.stringify(history)
     );
+    notifyHistorySaved();
   });
 }
 
@@ -349,27 +386,43 @@ export async function updateHistoryEntry(
     if (idx >= 0) {
       history[idx] = { ...updater(history[idx]), updatedAt: Date.now() };
       await AsyncStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(history));
+      notifyHistorySaved();
     }
     return history;
   });
 }
 
 export async function deleteHistoryEntry(id: string): Promise<CompletedWorkout[]> {
-  const history = await loadHistory();
-  const updated = history.filter((h) => h.id !== id);
-  await AsyncStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(updated));
-  deleteHeartRateSamples(id);
+  const result = await deleteHistoryEntryDetailed(id);
+  return result.history;
+}
 
-  import('../sync/cloudSync').then(({ trackHistoryDeletion }) => {
-    trackHistoryDeletion(id);
-  }).catch(() => {});
+export async function deleteHistoryEntryDetailed(
+  id: string,
+): Promise<{ history: CompletedWorkout[]; existed: boolean }> {
+  return withHistoryLock(async () => {
+    const history = await loadHistory();
+    const updated = history.filter((h) => h.id !== id);
+    const existed = updated.length !== history.length;
+    if (existed) {
+      await AsyncStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(updated));
+    }
+    deleteHeartRateSamples(id);
 
-  return updated;
+    // Record the tombstone even when the entry is already gone so a later
+    // sync cannot restore a run the athlete already deleted.
+    const { trackHistoryDeletion } = await import('../sync/cloudSync');
+    await trackHistoryDeletion(id);
+
+    if (existed) notifyHistorySaved();
+    return { history: updated, existed };
+  });
 }
 
 export async function clearHistory(): Promise<void> {
   await AsyncStorage.removeItem(STORAGE_KEYS.HISTORY);
   clearAllHeartRateSamples();
+  notifyHistorySaved();
 }
 
 export async function clearAllUserData(): Promise<void> {
@@ -379,6 +432,7 @@ export async function clearAllUserData(): Promise<void> {
     '@pacecue/last_sync',
     '@pacecue/deleted_workout_ids',
     '@pacecue/deleted_history_ids',
+    '@pacecue/pending_schedule_unlinks',
     '@pacecue/plan_cache',
     '@pacecue/recurrence_cache',
     '@pacecue/configure_drafts',

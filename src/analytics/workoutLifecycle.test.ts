@@ -306,6 +306,20 @@ describe('matching starts to terminal events', () => {
   });
 });
 
+describe('discarding a finished workout', () => {
+  it('keeps the original in-run discard event name for summary discards', () => {
+    const result = classifySessionEnd({
+      endMethod: 'discard',
+      elapsedMs: 45_000,
+      plannedMs: 30 * MIN,
+      structuredComplete: false,
+    });
+    assert.equal(result.outcome, 'discarded');
+    assert.equal(result.eventName, 'workout_discarded');
+    assert.equal(result.qualifies, false);
+  });
+});
+
 describe('indoor cycling and free runs', () => {
   it('qualifies a 20-minute indoor ride stopped halfway through a long plan', () => {
     const result = classifySessionEnd({

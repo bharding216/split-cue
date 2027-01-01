@@ -30,6 +30,7 @@ import type { EncodedHeartRate } from '../heartRate/hrEncoding';
 import { syncHrCloudConsent } from '../heartRate/hrConsent';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { WorkoutDefinition, CompletedWorkout } from '../workout/workoutTypes';
+import { shouldDropSyncedHistory } from './historyDeletionSync';
 
 const LAST_SYNC_KEY = '@pacecue/last_sync';
 const DELETED_WORKOUTS_KEY = '@pacecue/deleted_workout_ids';
@@ -143,6 +144,15 @@ export async function trackHistoryDeletion(id: string): Promise<void> {
   }
 }
 
+/** True when this history ID was deleted locally and must not be saved again. */
+export async function isHistoryIdDeleted(id: string): Promise<boolean> {
+  const raw = await AsyncStorage.getItem(DELETED_HISTORY_KEY);
+  const ids: string[] = raw ? JSON.parse(raw) : [];
+  return ids.includes(id);
+}
+
+export { shouldDropSyncedHistory } from './historyDeletionSync';
+
 // ── Main sync ────────────────────────────────────────────────
 
 export async function syncAll(userId: string): Promise<void> {
@@ -151,6 +161,10 @@ export async function syncAll(userId: string): Promise<void> {
   setStatus('syncing');
 
   try {
+    const { processPendingScheduleUnlinks } = await import('../workout/scheduleCompletionCleanup');
+    await processPendingScheduleUnlinks(userId).catch((err) => {
+      console.warn('Failed to reopen scheduled workouts after deletion:', err);
+    });
     const [, history] = await Promise.all([
       syncWorkouts(userId),
       syncHistory(userId),
@@ -305,11 +319,10 @@ async function syncHistory(userId: string): Promise<CompletedWorkout[]> {
   const merged = new Map<string, CompletedWorkout>();
 
   for (const local of localHistory) {
-    if (locallyDeleted.includes(local.id)) continue;
+    if (shouldDropSyncedHistory(local.id, locallyDeleted, remoteMap.get(local.id)?.deleted_at)) continue;
     if (merged.has(local.id)) continue;
 
     const remoteRow = remoteMap.get(local.id);
-    if (remoteRow?.deleted_at) continue;
 
     const remoteEntry = remoteRow?.data as CompletedWorkout | undefined;
     merged.set(
@@ -321,8 +334,7 @@ async function syncHistory(userId: string): Promise<CompletedWorkout[]> {
   // Add remote-only entries
   for (const remoteRow of remote) {
     if (merged.has(remoteRow.history_id)) continue;
-    if (remoteRow.deleted_at) continue;
-    if (locallyDeleted.includes(remoteRow.history_id)) continue;
+    if (shouldDropSyncedHistory(remoteRow.history_id, locallyDeleted, remoteRow.deleted_at)) continue;
 
     merged.set(remoteRow.history_id, remoteRow.data as CompletedWorkout);
   }
@@ -341,7 +353,7 @@ async function syncHistory(userId: string): Promise<CompletedWorkout[]> {
       if (!freshIds.has(id)) merged.delete(id);
     }
     for (const entry of freshLocal) {
-      if (locallyDeleted.includes(entry.id)) continue;
+      if (shouldDropSyncedHistory(entry.id, locallyDeleted, remoteMap.get(entry.id)?.deleted_at)) continue;
       const current = merged.get(entry.id);
       if (!current) {
         if (remoteMap.get(entry.id)?.deleted_at) continue;

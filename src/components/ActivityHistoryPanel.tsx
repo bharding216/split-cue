@@ -14,6 +14,9 @@ import {
   Modal,
   Pressable,
 } from 'react-native';
+import ReanimatedSwipeable, {
+  type SwipeableMethods,
+} from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useAuth } from '../contexts/AuthContext';
@@ -43,6 +46,7 @@ import { runDetailsHref } from '../navigation/runRoutes';
 import { distanceUnitLabel, toDisplayDistance } from '../units/format';
 import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../constants/theme';
 import { hapticTap } from '../audio/haptics';
+import { useDeleteCompletedWorkout } from '../hooks/useDeleteCompletedWorkout';
 
 function HistoryVolumeChart({
   buckets,
@@ -76,6 +80,21 @@ function HistoryVolumeChart({
         );
       })}
     </View>
+  );
+}
+
+function DeleteAction({ onPress }: { onPress: () => void }) {
+  return (
+    <TouchableOpacity
+      activeOpacity={0.7}
+      onPress={onPress}
+      style={styles.deleteAction}
+      accessibilityRole="button"
+      accessibilityLabel="Delete"
+    >
+      <Ionicons name="trash-outline" size={22} color={Colors.white} />
+      <Text style={styles.deleteActionText}>Delete</Text>
+    </TouchableOpacity>
   );
 }
 
@@ -127,6 +146,9 @@ export function ActivityHistoryPanel({ isActive }: { isActive: boolean }) {
   const [ready, setReady] = useState(!planLoading);
   const [error, setError] = useState(false);
   const viewedRef = useRef(false);
+  const swipeableRefs = useRef<Map<string, SwipeableMethods>>(new Map());
+  const openSwipeId = useRef<string | null>(null);
+  const { requestDelete } = useDeleteCompletedWorkout();
 
   const reload = useCallback(async () => {
     try {
@@ -175,8 +197,17 @@ export function ActivityHistoryPanel({ isActive }: { isActive: boolean }) {
   const hasHistory = history.length > 0;
   const periodHasWorkouts = periodEntries.length > 0;
 
+  const closeSwipe = useCallback((id: string) => {
+    swipeableRefs.current.get(id)?.close();
+    if (openSwipeId.current === id) openSwipeId.current = null;
+  }, []);
+
   const openActivity = useCallback(
     (item: HistoryFeedItem) => {
+      if (openSwipeId.current) {
+        closeSwipe(openSwipeId.current);
+        return;
+      }
       hapticTap();
       track('history_activity_opened', {
         entry_id: item.id,
@@ -184,7 +215,17 @@ export function ActivityHistoryPanel({ isActive }: { isActive: boolean }) {
       });
       router.push(runDetailsHref(item.id, historyActivityName(item)) as any);
     },
-    [router],
+    [closeSwipe, router],
+  );
+
+  const handleDelete = useCallback(
+    (item: HistoryFeedItem) => {
+      requestDelete(item.id, {
+        onDeleted: () => closeSwipe(item.id),
+        onCancel: () => closeSwipe(item.id),
+      });
+    },
+    [closeSwipe, requestDelete],
   );
 
   const changePeriod = (next: HistoryPeriod) => {
@@ -316,7 +357,30 @@ export function ActivityHistoryPanel({ isActive }: { isActive: boolean }) {
           <Text style={styles.sectionTitle}>{section.title}</Text>
         )}
         renderItem={({ item }) => (
-          <HistoryActivityRow item={item} onPress={() => openActivity(item)} />
+          <ReanimatedSwipeable
+            ref={(ref) => {
+              if (ref) swipeableRefs.current.set(item.id, ref);
+              else swipeableRefs.current.delete(item.id);
+            }}
+            friction={2}
+            rightThreshold={40}
+            overshootRight={false}
+            onSwipeableOpen={() => {
+              if (openSwipeId.current && openSwipeId.current !== item.id) {
+                closeSwipe(openSwipeId.current);
+              }
+              openSwipeId.current = item.id;
+            }}
+            onSwipeableClose={() => {
+              if (openSwipeId.current === item.id) openSwipeId.current = null;
+            }}
+            renderRightActions={() => (
+              <DeleteAction onPress={() => handleDelete(item)} />
+            )}
+            containerStyle={styles.swipeableContainer}
+          >
+            <HistoryActivityRow item={item} onPress={() => openActivity(item)} />
+          </ReanimatedSwipeable>
         )}
       />
 
@@ -464,6 +528,23 @@ const styles = StyleSheet.create({
     marginTop: Spacing.md,
     marginBottom: Spacing.sm,
   },
+  swipeableContainer: {
+    marginBottom: Spacing.sm,
+    borderRadius: BorderRadius.lg,
+    overflow: 'hidden',
+  },
+  deleteAction: {
+    width: 80,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: Colors.danger,
+    gap: 2,
+  },
+  deleteActionText: {
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Colors.white,
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -471,7 +552,6 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.lg,
     paddingVertical: Spacing.sm + 2,
     paddingHorizontal: Spacing.md,
-    marginBottom: Spacing.sm,
     borderWidth: 1,
     borderColor: Colors.surfaceLight,
     gap: Spacing.sm,

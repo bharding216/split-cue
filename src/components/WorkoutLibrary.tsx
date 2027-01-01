@@ -22,6 +22,7 @@ import {
   loadWorkouts,
   deleteWorkout,
   duplicateWorkout,
+  onHistorySaved,
   onWorkoutsSaved,
   togglePin,
 } from '../workout/workoutStorage';
@@ -101,6 +102,12 @@ export function WorkoutLibrary() {
 
   useEffect(() => {
     return onWorkoutsSaved(() => {
+      reload();
+    });
+  }, [reload]);
+
+  useEffect(() => {
+    return onHistorySaved(() => {
       reload();
     });
   }, [reload]);

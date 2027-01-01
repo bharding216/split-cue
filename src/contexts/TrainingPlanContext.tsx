@@ -39,7 +39,8 @@ import {
   type WorkoutAnalysis,
   type PlanModification,
 } from '../ai/planService';
-import { loadHistory } from '../workout/workoutStorage';
+import { loadHistory, onHistorySaved } from '../workout/workoutStorage';
+import { processPendingScheduleUnlinks } from '../workout/scheduleCompletionCleanup';
 import { cancelRunReminder, rescheduleRunReminder } from '../notifications/runReminders';
 import {
   loadRecurrenceState,
@@ -286,6 +287,7 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
     try {
       if (!user) {
         stateOwnerId.current = null;
+        await processPendingScheduleUnlinks(null).catch(() => {});
         setHistory(await loadHistory());
         setPlans([]);
         setArchivedPlans([]);
@@ -298,6 +300,10 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
         setRefreshing(false);
         return;
       }
+
+      await processPendingScheduleUnlinks(user.id).catch((err) => {
+        console.warn('Failed to reopen scheduled workouts after deletion:', err);
+      });
 
       const remote = Promise.all([
         loadActivePlans(user.id),
@@ -455,6 +461,12 @@ export function TrainingPlanProvider({ children }: { children: React.ReactNode }
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    return onHistorySaved(() => {
+      loadHistory().then(setHistory).catch(() => {});
+    });
+  }, []);
 
   useEffect(() => {
     if (!user || stateOwnerId.current !== user.id) return;

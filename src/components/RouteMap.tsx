@@ -265,6 +265,8 @@ interface RouteMapProps {
   width?: number;
   /** Personal records to show as markers on the route. */
   records?: PersonalRecord[];
+  /** Hide the built-in heading when a parent already titles the section. */
+  hideTitle?: boolean;
 }
 
 export function RouteMap({
@@ -273,6 +275,7 @@ export function RouteMap({
   paceUnit = 'minPerMile',
   height = 250,
   records,
+  hideTitle = false,
 }: RouteMapProps) {
   const mapRef = useRef<MapView>(null);
   const fullscreenMapRef = useRef<MapView>(null);
@@ -577,10 +580,12 @@ export function RouteMap({
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Route</Text>
-        {overlayToggle}
-      </View>
+      {(!hideTitle || overlayToggle) && (
+        <View style={[styles.header, hideTitle && styles.headerToggleOnly]}>
+          {!hideTitle && <Text style={styles.title}>Route</Text>}
+          {overlayToggle}
+        </View>
+      )}
 
       <View style={[styles.mapWrapper, { height }]}>
         <MapView
@@ -680,6 +685,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: Spacing.xs,
     paddingHorizontal: Spacing.xs,
+  },
+  headerToggleOnly: {
+    justifyContent: 'flex-end',
   },
   title: {
     color: Colors.textPrimary,

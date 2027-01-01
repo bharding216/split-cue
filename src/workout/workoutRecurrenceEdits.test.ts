@@ -11,6 +11,7 @@ import {
   mergeScheduledWorkouts,
   modifyOccurrence,
   splitSeriesFromOccurrence,
+  uncompleteOccurrencesForHistory,
   type RecurrenceState,
 } from './workoutRecurrenceEdits';
 import type { PlanWorkout } from '../types/database';
@@ -258,6 +259,45 @@ describe('occurrence and series edits', () => {
     assert.equal(expanded.find((item) => item.original_date === '2026-01-12')?.status, 'completed');
     assert.equal(expanded.find((item) => item.original_date === '2026-01-19')?.status, 'planned');
     assert.equal(next.recurrences[0].endDate, undefined);
+  });
+
+  it('reopens a recurring occurrence after its completed run is deleted', () => {
+    const completed = completeOccurrence(
+      state(),
+      { recurrenceId: 'series-1', originalDate: '2026-01-12', userId: 'user-1' },
+      'run-9',
+    );
+    const next = uncompleteOccurrencesForHistory(completed, 'run-9');
+    const expanded = expandRecurrencesToPlanWorkouts(next.recurrences, next.exceptions, {
+      rangeStart: '2026-01-01',
+      rangeEnd: '2026-01-31',
+    });
+    assert.equal(expanded.find((item) => item.original_date === '2026-01-12')?.status, 'planned');
+    assert.equal(expanded.find((item) => item.original_date === '2026-01-12')?.completed_workout_id, null);
+    assert.equal(next.recurrences[0].id, 'series-1');
+    assert.equal(expanded.find((item) => item.original_date === '2026-01-19')?.status, 'planned');
+  });
+
+  it('keeps a modified recurring occurrence after its completed run is deleted', () => {
+    const modified = modifyOccurrence(
+      state(),
+      { recurrenceId: 'series-1', originalDate: '2026-01-12', userId: 'user-1' },
+      { workout: workout('Easy Run', 50) },
+    );
+    const completed = completeOccurrence(
+      modified,
+      { recurrenceId: 'series-1', originalDate: '2026-01-12', userId: 'user-1' },
+      'run-9',
+    );
+    const next = uncompleteOccurrencesForHistory(completed, 'run-9');
+    assert.equal(next.exceptions[0]?.type, 'modified');
+    assert.equal(next.exceptions[0]?.completedWorkoutId, undefined);
+    const expanded = expandRecurrencesToPlanWorkouts(next.recurrences, next.exceptions, {
+      rangeStart: '2026-01-01',
+      rangeEnd: '2026-01-31',
+    });
+    assert.equal(minutesOf(expanded.find((item) => item.original_date === '2026-01-12')), 50);
+    assert.equal(expanded.find((item) => item.original_date === '2026-01-12')?.status, 'planned');
   });
 });
 

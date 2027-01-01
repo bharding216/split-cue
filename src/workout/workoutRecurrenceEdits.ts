@@ -233,6 +233,34 @@ export function completeOccurrence(
   return next;
 }
 
+/**
+ * Reopen occurrences completed by a deleted history entry.
+ * Modified date/workout overrides stay in place; a completion-only
+ * exception is removed so the occurrence returns to the series default.
+ */
+export function uncompleteOccurrencesForHistory(
+  state: RecurrenceState,
+  completedWorkoutId: string,
+  now = new Date(),
+): RecurrenceState {
+  const next = cloneState(state);
+  next.exceptions = next.exceptions.flatMap((exception) => {
+    if (exception.type !== 'completed' || exception.completedWorkoutId !== completedWorkoutId) {
+      return [exception];
+    }
+    if (exception.scheduledDate || exception.workoutOverrides) {
+      return [{
+        ...exception,
+        type: 'modified' as const,
+        completedWorkoutId: undefined,
+        updatedAt: nowIso(now),
+      }];
+    }
+    return [];
+  });
+  return next;
+}
+
 export function modifyOccurrence(
   state: RecurrenceState,
   occurrence: { recurrenceId: string; originalDate: string; userId: string },

@@ -105,6 +105,24 @@ import { activityCalendarHref } from '../../../src/navigation/activityRoutes';
 import { runDetailsHref } from '../../../src/navigation/runRoutes';
 import { loadHistory } from '../../../src/workout/workoutStorage';
 import { useTrainingPlan } from '../../../src/contexts/TrainingPlanContext';
+import { showAppToast } from '../../../src/components/AppToast';
+import {
+  confirmDiscardFinishedWorkout,
+  showDiscardFinishedWorkoutError,
+} from '../../../src/workout/confirmDiscardFinishedWorkout';
+import {
+  DISCARD_WORKOUT_COPY,
+  buildWorkoutDiscardedProps,
+  discardSuccessToast,
+  discardedWorkoutReturnHref,
+  historyEntryWasExported,
+} from '../../../src/workout/discardFinishedWorkout';
+import { runDiscardFinishedWorkout } from '../../../src/workout/runDiscardFinishedWorkout';
+import { getPendingStravaUpload } from '../../../src/strava/stravaService';
+import {
+  processPendingScheduleUnlinks,
+  queueScheduleUnlink,
+} from '../../../src/workout/scheduleCompletionCleanup';
 import { RunReviewCard } from '../../../src/components/RunReviewCard';
 import { detectNewRecords, detectNewAwards } from '../../../src/stats/personalRecords';
 import type { PersonalRecord, AwardBadge } from '../../../src/stats/personalRecords';
@@ -318,10 +336,13 @@ function ActiveWorkoutInner({
   const {
     completeWorkout: completePlanWorkout,
     startRunReview,
+    dismissRunReview,
     ensurePlan,
     planWorkouts,
     refresh: refreshPlans,
   } = useTrainingPlan();
+  const discardedRef = useRef(false);
+  const discardBusy = useRef(false);
   const { user } = useAuth();
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [audioSheetVisible, setAudioSheetVisible] = useState(false);
@@ -489,10 +510,18 @@ function ActiveWorkoutInner({
       state.phase !== 'finished' ||
       !runner.completedEntryId ||
       !sessionMeta?.planWorkoutId ||
-      planCompletionDone.current
+      planCompletionDone.current ||
+      discardedRef.current
     ) return;
     planCompletionDone.current = true;
     completePlanWorkout(sessionMeta.planWorkoutId, runner.completedEntryId).then(() => {
+      if (discardedRef.current && runner.completedEntryId) {
+        queueScheduleUnlink(runner.completedEntryId)
+          .then(() => processPendingScheduleUnlinks(user?.id))
+          .then(() => refreshPlans())
+          .catch((e) => console.warn('Failed to reopen discarded scheduled workout:', e));
+        return;
+      }
       if (sessionMeta.planWorkoutId?.startsWith('rec:')) {
         track('recurring_workout_completed', {});
       }
@@ -569,7 +598,7 @@ function ActiveWorkoutInner({
   const autoUploadStarted = useRef(false);
   const startAutoUploadRef = useRef<() => void>(() => {});
   startAutoUploadRef.current = () => {
-    if (autoUploadStarted.current || !autoUploadEnabled) return;
+    if (discardedRef.current || autoUploadStarted.current || !autoUploadEnabled) return;
     const entry = buildCompletedEntry();
     if (!entry) return;
     autoUploadStarted.current = true;
@@ -645,12 +674,92 @@ function ActiveWorkoutInner({
   };
 
   const handleFinishedDone = useCallback(() => {
+    if (discardBusy.current) return;
     hapticTap();
     track('post_workout_done', { selected_feel: selectedFeel });
     leaveFinishedScreen();
     requestCalendarDate(localDateKey(0), undefined, 'workout_complete', runner.completedEntryId ?? undefined);
     router.navigate(activityCalendarHref() as any);
   }, [leaveFinishedScreen, router, selectedFeel, runner.completedEntryId]);
+
+  const executeDiscardWorkout = useCallback(async () => {
+    if (discardBusy.current) return;
+    discardBusy.current = true;
+    discardedRef.current = true;
+    autoUploadStarted.current = true;
+    try {
+      const result = await runDiscardFinishedWorkout(
+        runner.completedEntryId,
+        runner.waitForHistorySave,
+        user?.id,
+      );
+      if (!result.ok) {
+        discardedRef.current = false;
+        autoUploadStarted.current = false;
+        showDiscardFinishedWorkoutError(() => {
+          executeDiscardWorkout().catch(() => {});
+        });
+        return;
+      }
+
+      track(
+        'workout_discarded',
+        buildWorkoutDiscardedProps({
+          workoutSessionId: runner.workoutSessionId,
+          workoutType: workout.category ?? categorizeWorkout(workout),
+          activityType,
+          durationMs: state.totalElapsedMs,
+          workoutSource: resolveWorkoutSource(sessionMeta),
+          prescribedComplete: runner.runCompleted,
+          endedEarly: !runner.runCompleted,
+          alreadyPersisted: result.alreadyPersisted,
+          alreadyExported: result.alreadyExported,
+        }),
+      );
+      dismissRunReview();
+      await refreshPlans().catch(() => {});
+      router.dismissAll();
+      router.navigate(discardedWorkoutReturnHref() as any);
+      showAppToast(discardSuccessToast(result.alreadyExported));
+    } finally {
+      discardBusy.current = false;
+    }
+  }, [
+    activityType,
+    dismissRunReview,
+    refreshPlans,
+    router,
+    runner.completedEntryId,
+    runner.runCompleted,
+    runner.waitForHistorySave,
+    runner.workoutSessionId,
+    sessionMeta,
+    state.totalElapsedMs,
+    user?.id,
+    workout,
+  ]);
+
+  const handleDiscardWorkout = useCallback(() => {
+    if (discardBusy.current) return;
+    hapticTap();
+    const entryId = runner.completedEntryId;
+    const openConfirm = (alreadyExported: boolean) => {
+      confirmDiscardFinishedWorkout(alreadyExported, () => {
+        executeDiscardWorkout().catch(() => {});
+      });
+    };
+    if (!entryId) {
+      openConfirm(false);
+      return;
+    }
+    loadHistory()
+      .then((history) => {
+        const saved = history.find((entry) => entry.id === entryId);
+        const pending = getPendingStravaUpload(entryId);
+        openConfirm(historyEntryWasExported(saved) || !!pending);
+      })
+      .catch(() => openConfirm(!!getPendingStravaUpload(entryId)));
+  }, [executeDiscardWorkout, runner.completedEntryId]);
 
   const handleViewDetails = useCallback(() => {
     const entryId = runner.completedEntryId;
@@ -1223,6 +1332,18 @@ function ActiveWorkoutInner({
         >
           <Text style={styles.detailsLinkText}>View workout details</Text>
           <Ionicons name="chevron-forward" size={16} color={Colors.textSecondary} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.discardBtn}
+          onPress={handleDiscardWorkout}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Discard workout"
+          accessibilityHint="Removes this workout from history and statistics"
+        >
+          <Ionicons name="trash-outline" size={16} color={Colors.danger} />
+          <Text style={styles.discardBtnText}>{DISCARD_WORKOUT_COPY.action}</Text>
         </TouchableOpacity>
         {shareSheet}
       </ScrollView>
@@ -3324,5 +3445,19 @@ const styles = StyleSheet.create({
     fontSize: FontSize.sm,
     fontWeight: '600',
     color: Colors.textSecondary,
+  },
+  discardBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: Spacing.md,
+    minHeight: 44,
+    minWidth: 44,
+  },
+  discardBtnText: {
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Colors.danger,
   },
 });

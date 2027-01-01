@@ -99,3 +99,11 @@ export async function notifyWorkoutComplete(
     trigger,
   }).catch((e) => console.warn('Workout complete notification failed:', e));
 }
+
+/** Drop a completion notification after the athlete discards that workout. */
+export async function dismissWorkoutCompleteNotification(entryId: string): Promise<void> {
+  if (Platform.OS === 'web') return;
+  const identifier = `${WORKOUT_COMPLETE_PREFIX}${entryId}`;
+  await Notifications.cancelScheduledNotificationAsync(identifier).catch(() => {});
+  await Notifications.dismissNotificationAsync(identifier).catch(() => {});
+}

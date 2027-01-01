@@ -905,6 +905,30 @@ export async function completePlanWorkout(
   }
 }
 
+/**
+ * Reopen scheduled workouts that were completed by a deleted history entry.
+ * The scheduled workout itself stays on the calendar.
+ */
+export async function uncompletePlanWorkoutsForHistory(
+  userId: string,
+  completedWorkoutId: string,
+): Promise<void> {
+  const { error } = await supabase
+    .from('plan_workouts')
+    .update({
+      status: 'planned',
+      completed_workout_id: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('user_id', userId)
+    .eq('completed_workout_id', completedWorkoutId)
+    .eq('status', 'completed');
+
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
 /** Move a plan workout to a different date, recalculating week_number. */
 export async function movePlanWorkout(
   workoutId: string,

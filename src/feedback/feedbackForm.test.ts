@@ -1,22 +1,31 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  acceptFollowUpEmailSuggestion,
   beginFeedbackSubmit,
   buildFeedbackSubmitBody,
+  canAttemptFeedbackSubmit,
   canSubmitFeedback,
+  createInitialFeedbackEmailUiState,
   createInitialFeedbackForm,
+  dismissFollowUpEmailSuggestion,
   FEEDBACK_PLACEHOLDER,
   feedbackAnalyticsMetadata,
   feedbackPrompt,
   finishFeedbackSubmitFailure,
   finishFeedbackSubmitSuccess,
   followUpEmailError,
+  followUpEmailSuggestion,
   FOLLOW_UP_EMAIL_INVALID,
   FOLLOW_UP_EMAIL_REQUIRED,
+  noteFollowUpEmailEdited,
+  prepareFeedbackSubmit,
   setFeedbackEmail,
   setFeedbackMessage,
   setFollowUp,
+  shouldShowFollowUpEmailError,
   toggleSentiment,
+  visibleFollowUpEmailSuggestion,
 } from './feedbackForm';
 import { parseFeedbackSubmission } from './feedbackPayload';
 
@@ -118,6 +127,7 @@ describe('email opt-in and validation', () => {
     let state = setFollowUp(toggleSentiment(createInitialFeedbackForm(), 'happy'), true);
     assert.equal(followUpEmailError(state), FOLLOW_UP_EMAIL_REQUIRED);
     assert.equal(canSubmitFeedback(state), false);
+    assert.equal(canAttemptFeedbackSubmit(state), true);
 
     state = setFeedbackEmail(state, 'not-an-email');
     assert.equal(followUpEmailError(state), FOLLOW_UP_EMAIL_INVALID);
@@ -131,6 +141,134 @@ describe('email opt-in and validation', () => {
     assert.equal(body.email, 'runner@example.com');
     assert.equal(body.open_to_followup, true);
   });
+
+  it('does not block submission when follow-up is off and the email field is invalid', () => {
+    let state = toggleSentiment(createInitialFeedbackForm(), 'happy');
+    state = setFeedbackEmail(state, 'not-an-email');
+    assert.equal(state.followUp, false);
+    assert.equal(followUpEmailError(state), null);
+    assert.equal(canSubmitFeedback(state), true);
+
+    const body = buildFeedbackSubmitBody(state, extras);
+    assert.equal(body.email, null);
+    assert.equal(body.open_to_followup, false);
+  });
+
+  it('trims whitespace before validating and submitting a follow-up email', () => {
+    let state = setFollowUp(toggleSentiment(createInitialFeedbackForm(), 'okay'), true);
+    state = setFeedbackEmail(state, '  runner@example.com  ');
+    assert.equal(followUpEmailError(state), null);
+    assert.equal(canSubmitFeedback(state), true);
+    assert.equal(buildFeedbackSubmitBody(state, extras).email, 'runner@example.com');
+  });
+
+  it('accepts plus-addressed and uppercase provider emails', () => {
+    let state = setFollowUp(toggleSentiment(createInitialFeedbackForm(), 'love'), true);
+    state = setFeedbackEmail(state, 'Runner+Hills@GMAIL.COM');
+    assert.equal(followUpEmailError(state), null);
+    assert.equal(followUpEmailSuggestion(state), null);
+    assert.equal(canSubmitFeedback(state), true);
+  });
+
+  it('hides email errors until blur or submit', () => {
+    let state = setFollowUp(toggleSentiment(createInitialFeedbackForm(), 'meh'), true);
+    state = setFeedbackEmail(state, 'not-an-email');
+    const typing = createInitialFeedbackEmailUiState();
+    assert.equal(shouldShowFollowUpEmailError(state, typing), false);
+
+    const blurred = { ...typing, blurred: true };
+    assert.equal(shouldShowFollowUpEmailError(state, blurred), true);
+    assert.equal(followUpEmailError(state), FOLLOW_UP_EMAIL_INVALID);
+  });
+
+  it('does not show a typo suggestion for an incomplete address', () => {
+    let state = setFollowUp(toggleSentiment(createInitialFeedbackForm(), 'okay'), true);
+    state = setFeedbackEmail(state, 'runner@gmail');
+    const ui = { ...createInitialFeedbackEmailUiState(), blurred: true };
+    assert.equal(visibleFollowUpEmailSuggestion(state, ui), null);
+    assert.equal(followUpEmailError(state), FOLLOW_UP_EMAIL_INVALID);
+  });
+});
+
+describe('email typo suggestions', () => {
+  function followUpState(email: string) {
+    return setFeedbackEmail(
+      setFollowUp(toggleSentiment(createInitialFeedbackForm(), 'happy'), true),
+      email,
+    );
+  }
+
+  it('shows a suggestion after blur and hides it while the user is still typing', () => {
+    const state = followUpState('brandon@gmail.con');
+    const typing = createInitialFeedbackEmailUiState();
+    assert.equal(visibleFollowUpEmailSuggestion(state, typing), null);
+
+    const blurred = { ...typing, blurred: true };
+    assert.equal(visibleFollowUpEmailSuggestion(state, blurred), 'brandon@gmail.com');
+    assert.equal(shouldShowFollowUpEmailError(state, blurred), false);
+  });
+
+  it('accepts a suggestion, replaces the email, and revalidates', () => {
+    const state = followUpState('brandon@gmail.con');
+    const ui = { ...createInitialFeedbackEmailUiState(), blurred: true };
+    const accepted = acceptFollowUpEmailSuggestion(state, ui, 'brandon@gmail.com');
+    assert.equal(accepted.state.email, 'brandon@gmail.com');
+    assert.equal(followUpEmailError(accepted.state), null);
+    assert.equal(visibleFollowUpEmailSuggestion(accepted.state, accepted.ui), null);
+    assert.equal(canSubmitFeedback(accepted.state), true);
+  });
+
+  it('dismisses a suggestion and allows submit without showing it again', () => {
+    const state = followUpState('brandon@gmail.con');
+    const ui = dismissFollowUpEmailSuggestion(state, {
+      ...createInitialFeedbackEmailUiState(),
+      blurred: true,
+    });
+    assert.equal(visibleFollowUpEmailSuggestion(state, ui), null);
+    assert.equal(prepareFeedbackSubmit(state, ui).status, 'ready');
+  });
+
+  it('shows a new suggestion after the dismissed address is edited', () => {
+    let state = followUpState('brandon@gmail.con');
+    let ui = dismissFollowUpEmailSuggestion(state, {
+      ...createInitialFeedbackEmailUiState(),
+      blurred: true,
+    });
+    ui = noteFollowUpEmailEdited(state.email, 'brandon@yahoo.con', ui);
+    state = setFeedbackEmail(state, 'brandon@yahoo.con');
+    assert.equal(ui.dismissedSuggestionFor, null);
+    assert.equal(visibleFollowUpEmailSuggestion(state, { ...ui, blurred: true }), 'brandon@yahoo.com');
+  });
+
+  it('pauses submit when a typo is first detected while the email field is focused', () => {
+    const state = followUpState('brandon@gmail.con');
+    const focused = createInitialFeedbackEmailUiState();
+    assert.equal(focused.blurred, false);
+    const prepared = prepareFeedbackSubmit(state, focused);
+    assert.deepEqual(prepared, {
+      status: 'suggestion',
+      suggestion: 'brandon@gmail.com',
+    });
+    assert.equal(
+      visibleFollowUpEmailSuggestion(state, { ...focused, submitAttempted: true }),
+      'brandon@gmail.com',
+    );
+  });
+
+  it('requires an email on submit when follow-up is enabled', () => {
+    const state = setFollowUp(toggleSentiment(createInitialFeedbackForm(), 'happy'), true);
+    const prepared = prepareFeedbackSubmit(state, createInitialFeedbackEmailUiState());
+    assert.deepEqual(prepared, {
+      status: 'email_required',
+      error: FOLLOW_UP_EMAIL_REQUIRED,
+    });
+  });
+
+  it('does not require an email on submit when follow-up is disabled', () => {
+    const state = toggleSentiment(createInitialFeedbackForm(), 'happy');
+    const prepared = prepareFeedbackSubmit(state, createInitialFeedbackEmailUiState());
+    assert.equal(prepared.status, 'ready');
+  });
 });
 
 describe('successful submission, confirmation, and retry', () => {
@@ -140,11 +278,23 @@ describe('successful submission, confirmation, and retry', () => {
     assert.ok(started);
     assert.equal(started.submitting, true);
     assert.equal(beginFeedbackSubmit(started), null);
+    assert.equal(
+      prepareFeedbackSubmit(started, createInitialFeedbackEmailUiState()).status,
+      'duplicate',
+    );
+    assert.equal(
+      prepareFeedbackSubmit(state, createInitialFeedbackEmailUiState(), { submittingLock: true }).status,
+      'duplicate',
+    );
 
     state = finishFeedbackSubmitSuccess(started);
     assert.equal(state.submitted, true);
     assert.equal(state.submitting, false);
     assert.equal(canSubmitFeedback(state), false);
+    assert.equal(
+      prepareFeedbackSubmit(state, createInitialFeedbackEmailUiState()).status,
+      'duplicate',
+    );
   });
 
   it('returns to a retryable form after failure', () => {

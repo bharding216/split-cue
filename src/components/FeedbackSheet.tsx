@@ -41,22 +41,33 @@ import { staticDeviceInfo, devicePlatform, deviceOsVersion } from '../analytics/
 import { invokeEdgeFunction } from '../ai/invokeEdgeFunction';
 import { useAuth } from '../contexts/AuthContext';
 import { useLargeText } from '../hooks/useLargeText';
+import { normalizeEmail } from '../feedback/emailValidation';
 import {
+  acceptFollowUpEmailSuggestion,
   beginFeedbackSubmit,
   buildFeedbackSubmitBody,
-  canSubmitFeedback,
+  canAttemptFeedbackSubmit,
+  createInitialFeedbackEmailUiState,
   createInitialFeedbackForm,
+  dismissFollowUpEmailSuggestion,
   FEEDBACK_PLACEHOLDER,
   feedbackAnalyticsMetadata,
   feedbackPrompt,
   finishFeedbackSubmitFailure,
   finishFeedbackSubmitSuccess,
+  FOLLOW_UP_EMAIL_SUGGESTION_ACCEPT,
+  FOLLOW_UP_EMAIL_SUGGESTION_DISMISS,
   followUpEmailError,
+  noteFollowUpEmailEdited,
+  prepareFeedbackSubmit,
   SENTIMENT_OPTIONS,
   setFeedbackEmail,
   setFeedbackMessage,
   setFollowUp,
+  shouldShowFollowUpEmailError,
   toggleSentiment,
+  visibleFollowUpEmailSuggestion,
+  type FeedbackEmailUiState,
   type FeedbackFormState,
   type FeedbackSentiment,
 } from '../feedback/feedbackForm';
@@ -121,16 +132,20 @@ export function FeedbackSheet({ visible, onDismiss, screen }: FeedbackSheetProps
   const [form, setForm] = useState<FeedbackFormState>(() => createInitialFeedbackForm(user?.email));
   const [coolingDown, setCoolingDown] = useState(false);
   const [emailTouched, setEmailTouched] = useState(false);
+  const [emailUi, setEmailUi] = useState<FeedbackEmailUiState>(createInitialFeedbackEmailUiState);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const messageRef = useRef<TextInput>(null);
   const scrollRef = useRef<ScrollView>(null);
   const openedRef = useRef(false);
   const submittingLock = useRef(false);
+  const suggestionTrackedFor = useRef<string | null>(null);
 
   const resetForm = useCallback((email?: string | null) => {
     setForm(createInitialFeedbackForm(email));
     setEmailTouched(false);
+    setEmailUi(createInitialFeedbackEmailUiState());
     submittingLock.current = false;
+    suggestionTrackedFor.current = null;
   }, []);
 
   const resolvedEmail = emailTouched ? form.email : (form.email || user?.email || '');
@@ -233,18 +248,34 @@ export function FeedbackSheet({ visible, onDismiss, screen }: FeedbackSheetProps
   }, [screen]);
 
   const handleSubmit = useCallback(async () => {
-    if (submittingLock.current || coolingDown) return;
+    if (coolingDown || submittingLock.current) return;
 
-    const emailError = followUpEmailError(formWithEmail);
-    if (emailError) {
-      Alert.alert('Feedback', emailError);
+    submittingLock.current = true;
+    const prepared = prepareFeedbackSubmit(formWithEmail, emailUi, {
+      submittingLock: false,
+    });
+    if (prepared.status === 'duplicate' || prepared.status === 'missing_content') {
+      submittingLock.current = false;
       return;
     }
 
-    const started = beginFeedbackSubmit(formWithEmail);
-    if (!started) return;
+    if (prepared.status !== 'ready') {
+      submittingLock.current = false;
+      setEmailUi((current) => ({
+        ...current,
+        blurred: true,
+        submitAttempted: true,
+      }));
+      Keyboard.dismiss();
+      return;
+    }
 
-    submittingLock.current = true;
+    const started = beginFeedbackSubmit(prepared.state);
+    if (!started) {
+      submittingLock.current = false;
+      return;
+    }
+
     hapticTap();
     Keyboard.dismiss();
     setForm(started);
@@ -254,7 +285,7 @@ export function FeedbackSheet({ visible, onDismiss, screen }: FeedbackSheetProps
       const deviceModel = [info.manufacturer, info.model_name].filter(Boolean).join(' ') || null;
 
       const res = await invokeEdgeFunction('submit-feedback', {
-        body: buildFeedbackSubmitBody(formWithEmail, {
+        body: buildFeedbackSubmitBody(prepared.state, {
           appVersion: Constants.expoConfig?.version ?? null,
           platform: devicePlatform(),
           osVersion: deviceOsVersion(),
@@ -297,10 +328,53 @@ export function FeedbackSheet({ visible, onDismiss, screen }: FeedbackSheetProps
     } finally {
       submittingLock.current = false;
     }
-  }, [coolingDown, form, formWithEmail, screen]);
+  }, [coolingDown, emailUi, form, formWithEmail, screen]);
 
-  const submitEnabled = canSubmitFeedback(formWithEmail) && !coolingDown;
-  const emailError = followUpEmailError(formWithEmail);
+  const emailSuggestion = visibleFollowUpEmailSuggestion(formWithEmail, emailUi);
+  const showEmailError = shouldShowFollowUpEmailError(formWithEmail, emailUi);
+  const emailError = showEmailError ? followUpEmailError(formWithEmail) : null;
+  const submitEnabled = canAttemptFeedbackSubmit(formWithEmail) && !coolingDown && !emailSuggestion;
+
+  useEffect(() => {
+    if (!emailSuggestion) return;
+    const trackedKey = normalizeEmail(formWithEmail.email);
+    if (suggestionTrackedFor.current === trackedKey) return;
+    suggestionTrackedFor.current = trackedKey;
+    track('feedback_email_suggestion_shown', { screen: screen ?? null });
+  }, [emailSuggestion, formWithEmail.email, screen]);
+
+  const handleEmailChange = useCallback((email: string) => {
+    setEmailTouched(true);
+    setEmailUi((ui) => noteFollowUpEmailEdited(resolvedEmail, email, ui));
+    setForm((current) => setFeedbackEmail(current, email));
+  }, [resolvedEmail]);
+
+  const handleEmailBlur = useCallback(() => {
+    const trimmed = normalizeEmail(resolvedEmail);
+    if (trimmed !== resolvedEmail) {
+      setEmailTouched(true);
+      setForm((current) => setFeedbackEmail(current, trimmed));
+    }
+    setEmailUi((current) => ({ ...current, blurred: true }));
+  }, [resolvedEmail]);
+
+  const handleUseEmailSuggestion = useCallback(() => {
+    if (!emailSuggestion) return;
+    hapticTap();
+    const accepted = acceptFollowUpEmailSuggestion(formWithEmail, emailUi, emailSuggestion);
+    setEmailTouched(true);
+    setForm((current) => ({ ...current, email: accepted.state.email }));
+    setEmailUi(accepted.ui);
+    suggestionTrackedFor.current = null;
+    track('feedback_email_suggestion_accepted', { screen: screen ?? null });
+  }, [emailSuggestion, emailUi, formWithEmail, screen]);
+
+  const handleKeepEmail = useCallback(() => {
+    hapticTap();
+    setEmailUi((current) => dismissFollowUpEmailSuggestion(formWithEmail, current));
+    track('feedback_email_suggestion_dismissed', { screen: screen ?? null });
+  }, [formWithEmail, screen]);
+
   const keyboardOpen = keyboardHeight > 0;
   const keyboardGap = Spacing.sm;
   const sheetPaddingBottom = keyboardOpen ? Spacing.md : insets.bottom + Spacing.lg;
@@ -438,6 +512,8 @@ export function FeedbackSheet({ visible, onDismiss, screen }: FeedbackSheetProps
                 onPress={() => {
                   hapticTap();
                   setForm((current) => setFollowUp(current, !current.followUp));
+                  setEmailUi(createInitialFeedbackEmailUiState());
+                  suggestionTrackedFor.current = null;
                 }}
                 activeOpacity={0.7}
                 accessibilityRole="checkbox"
@@ -459,18 +535,71 @@ export function FeedbackSheet({ visible, onDismiss, screen }: FeedbackSheetProps
                     placeholder="Email address"
                     placeholderTextColor={Colors.textMuted}
                     value={resolvedEmail}
-                    onChangeText={(email) => {
-                      setEmailTouched(true);
-                      setForm((current) => setFeedbackEmail(current, email));
-                    }}
+                    onChangeText={handleEmailChange}
+                    onBlur={handleEmailBlur}
                     keyboardType="email-address"
                     autoCapitalize="none"
                     autoCorrect={false}
+                    spellCheck={false}
+                    autoComplete="email"
+                    textContentType="emailAddress"
+                    returnKeyType="done"
+                    onSubmitEditing={() => Keyboard.dismiss()}
                     maxLength={254}
                     accessibilityLabel="Email address"
+                    accessibilityHint="I'll use this email to get back to you"
                   />
-                  {emailError && resolvedEmail.trim().length > 0 ? (
-                    <Text style={styles.emailError}>{emailError}</Text>
+                  {emailSuggestion ? (
+                    <View
+                      style={styles.emailSuggestion}
+                      accessibilityLiveRegion="polite"
+                    >
+                      <Text
+                        style={styles.emailSuggestionText}
+                        accessibilityLabel={`Did you mean ${emailSuggestion}?`}
+                      >
+                        Did you mean{' '}
+                        <Text style={styles.emailSuggestionAddress}>{emailSuggestion}</Text>
+                        ?
+                      </Text>
+                      <View
+                        style={[
+                          styles.emailSuggestionActions,
+                          largeText && styles.emailSuggestionActionsStacked,
+                        ]}
+                      >
+                        <TouchableOpacity
+                          style={styles.emailSuggestionPrimary}
+                          onPress={handleUseEmailSuggestion}
+                          activeOpacity={0.7}
+                          accessibilityRole="button"
+                          accessibilityLabel={`${FOLLOW_UP_EMAIL_SUGGESTION_ACCEPT}: ${emailSuggestion}`}
+                        >
+                          <Text style={styles.emailSuggestionPrimaryLabel}>
+                            {FOLLOW_UP_EMAIL_SUGGESTION_ACCEPT}
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.emailSuggestionSecondary}
+                          onPress={handleKeepEmail}
+                          activeOpacity={0.7}
+                          accessibilityRole="button"
+                          accessibilityLabel={FOLLOW_UP_EMAIL_SUGGESTION_DISMISS}
+                        >
+                          <Text style={styles.emailSuggestionSecondaryLabel}>
+                            {FOLLOW_UP_EMAIL_SUGGESTION_DISMISS}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ) : null}
+                  {emailError ? (
+                    <Text
+                      style={styles.emailError}
+                      accessibilityLiveRegion="polite"
+                    >
+                      {emailError}
+                    </Text>
                   ) : null}
                 </View>
               )}
@@ -655,6 +784,58 @@ const styles = StyleSheet.create({
     color: Colors.danger,
     marginBottom: Spacing.sm,
     marginTop: -4,
+  },
+  emailSuggestion: {
+    backgroundColor: Colors.surfaceLight,
+    borderRadius: BorderRadius.md,
+    padding: Spacing.md,
+    marginBottom: Spacing.sm,
+    marginTop: -4,
+    gap: Spacing.sm,
+  },
+  emailSuggestionText: {
+    fontSize: FontSize.sm,
+    color: Colors.textSecondary,
+    lineHeight: 20,
+  },
+  emailSuggestionAddress: {
+    color: Colors.primary,
+    fontWeight: '600',
+  },
+  emailSuggestionActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  emailSuggestionActionsStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+  },
+  emailSuggestionPrimary: {
+    backgroundColor: Colors.primary,
+    borderRadius: BorderRadius.md,
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    alignItems: 'center',
+  },
+  emailSuggestionPrimaryLabel: {
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Colors.background,
+  },
+  emailSuggestionSecondary: {
+    borderRadius: BorderRadius.md,
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: Colors.textMuted,
+    backgroundColor: Colors.background,
+  },
+  emailSuggestionSecondaryLabel: {
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Colors.textPrimary,
   },
   submitBtn: {
     backgroundColor: Colors.primary,

@@ -5,6 +5,8 @@
  * Newer versions send optional sentiment independently of classification.
  */
 
+import { isValidEmailAddress } from './emailValidation';
+
 export const FEEDBACK_CATEGORIES = ['bug', 'idea', 'other'] as const;
 export type FeedbackCategory = (typeof FEEDBACK_CATEGORIES)[number];
 
@@ -47,7 +49,7 @@ export function isFeedbackSentiment(value: unknown): value is FeedbackSentiment 
 }
 
 export function isValidFeedbackEmail(value: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+  return isValidEmailAddress(value);
 }
 
 function optionalTrimmedString(value: unknown): string | null {

@@ -24,7 +24,7 @@ import {
   totalWorkoutSeconds,
   formatTime,
 } from '../../../src/workout/workoutTypes';
-import { loadHistory, loadWorkouts, onWorkoutsSaved } from '../../../src/workout/workoutStorage';
+import { loadHistory, loadWorkouts, onHistorySaved, onWorkoutsSaved } from '../../../src/workout/workoutStorage';
 import { getRecentWorkouts } from '../../../src/workout/recentWorkouts';
 import { scheduledWorkoutDetail } from '../../../src/workout/scheduledWorkoutDisplay';
 import { setTempWorkout } from '../../../src/workout/tempWorkoutCache';
@@ -135,6 +135,12 @@ export default function HomeScreen() {
 
   useEffect(() => {
     return onWorkoutsSaved(() => {
+      reload();
+    });
+  }, [reload]);
+
+  useEffect(() => {
+    return onHistorySaved(() => {
       reload();
     });
   }, [reload]);

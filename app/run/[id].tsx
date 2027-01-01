@@ -57,6 +57,7 @@ import { HeartRateSection } from '../../src/components/HeartRateSection';
 import { useSubscription } from '../../src/contexts/SubscriptionContext';
 import { useTrainingPlan } from '../../src/contexts/TrainingPlanContext';
 import { firstSearchParam } from '../../src/navigation/runRoutes';
+import { activityHref } from '../../src/navigation/activityRoutes';
 import { trackHr } from '../../src/analytics/hrEvents';
 import { RunWeatherCard } from '../../src/components/RunWeatherCard';
 import { attachRunWeather } from '../../src/weather/weatherService';
@@ -68,6 +69,8 @@ import { formatResultMark, resultOf } from '../../src/sharing/shareText';
 import { Colors, Spacing, FontSize, BorderRadius, MaxFontScale } from '../../src/constants/theme';
 import { useLargeText } from '../../src/hooks/useLargeText';
 import { useHeartRateSamples } from '../../src/hooks/useHeartRateSamples';
+import { useDeleteCompletedWorkout } from '../../src/hooks/useDeleteCompletedWorkout';
+import { CompletedWorkoutActionSheet } from '../../src/components/CompletedWorkoutActionSheet';
 import { isInternalBuild } from '../../src/diagnostics/internalFlags';
 import { replayRoute, formatComparison } from '../../src/pace/odometerReplay';
 import { exportTrackTestResult, formatTrackTestReport } from '../../src/pace/trackTest';
@@ -336,6 +339,8 @@ export default function RunDetailsScreen() {
   const [paceUnit, setPaceUnit] = useState<PaceUnit>(DEFAULT_SETTINGS.paceUnit);
   const [splitDistance, setSplitDistance] = useState<SplitDistancePreset>(DEFAULT_SETTINGS.splitDistance);
   const [loading, setLoading] = useState(true);
+  const [menuVisible, setMenuVisible] = useState(false);
+  const { requestDelete } = useDeleteCompletedWorkout();
 
   const chartWidth = screenWidth - Spacing.lg * 2;
   const headerTitle =
@@ -459,6 +464,30 @@ export default function RunDetailsScreen() {
     });
   };
 
+  const headerMenu = run
+    ? () => (
+        <TouchableOpacity
+          onPress={() => setMenuVisible(true)}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          accessibilityRole="button"
+          accessibilityLabel="More options"
+        >
+          <Ionicons name="ellipsis-horizontal" size={24} color={Colors.textPrimary} />
+        </TouchableOpacity>
+      )
+    : undefined;
+
+  const handleDeleteFromMenu = () => {
+    if (!run) return;
+    setMenuVisible(false);
+    requestDelete(run.id, {
+      onDeleted: () => {
+        if (router.canGoBack()) router.back();
+        else router.replace(activityHref({ view: 'history' }) as any);
+      },
+    });
+  };
+
   if (loading) {
     return (
       <>
@@ -491,6 +520,7 @@ export default function RunDetailsScreen() {
         options={{
           title: headerTitle || run.workoutName,
           headerBackTitle: 'Activity',
+          headerRight: headerMenu,
         }}
       />
       <Stack.Screen.BackButton>Activity</Stack.Screen.BackButton>
@@ -563,6 +593,7 @@ export default function RunDetailsScreen() {
               paceUnit={paceUnit}
               height={280}
               records={statsRecords}
+              hideTitle
             />
           </View>
         )}
@@ -674,6 +705,11 @@ export default function RunDetailsScreen() {
         {isInternalBuild && <DiagnosticsSection run={run} />}
       </ScrollView>
       {shareSheet}
+      <CompletedWorkoutActionSheet
+        visible={menuVisible}
+        onDelete={handleDeleteFromMenu}
+        onClose={() => setMenuVisible(false)}
+      />
     </>
   );
 }

@@ -23,6 +23,7 @@ import {
   completeOccurrence,
   modifyOccurrence,
   splitSeriesFromOccurrence,
+  uncompleteOccurrencesForHistory,
   type RecurrenceState,
   type SeriesEditResult,
 } from '../workout/workoutRecurrenceEdits';
@@ -324,6 +325,15 @@ export async function saveCompletedOccurrence(
   completedWorkoutId: string,
 ): Promise<RecurrenceState> {
   const next = completeOccurrence(state, occurrence, completedWorkoutId);
+  await persistStateDiff(state, next);
+  return next;
+}
+
+export async function saveUncompletedHistory(
+  state: RecurrenceState,
+  completedWorkoutId: string,
+): Promise<RecurrenceState> {
+  const next = uncompleteOccurrencesForHistory(state, completedWorkoutId);
   await persistStateDiff(state, next);
   return next;
 }

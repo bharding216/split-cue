@@ -281,6 +281,10 @@ export interface WorkoutRunnerControls {
   intervalNumber: string; // e.g. "3 / 12"
   /** ID of the saved CompletedWorkout (available after finish). */
   completedEntryId: string | null;
+  /** Execution-session ID for this attempt, used to group analytics events. */
+  workoutSessionId: string;
+  /** Wait for the post-finish history write, including a still-pending save. */
+  waitForHistorySave: () => Promise<boolean>;
   /** GPS route saved with the completed workout (available after finish). */
   completedRoute: RoutePoint[] | null;
   /** Interval splits captured during the workout (available after finish). */
@@ -495,6 +499,7 @@ export function useWorkoutRunner(
 
   // Prevent saving history more than once per workout
   const historySaved = useRef(false);
+  const historySavePromise = useRef<Promise<boolean>>(Promise.resolve(false));
   /** Whether the structured workout completed and free-run continuation is active. */
   const structuredWorkoutDone = useRef(
     restored ? restored.engine.intervals.some((i) => i.freeRunContinuation) : false,
@@ -808,17 +813,23 @@ export function useWorkoutRunner(
         sample_count: entry.heartRate.sampleCount,
       });
     }
-    saveCompletedWorkout(entry)
+    historySavePromise.current = saveCompletedWorkout(entry)
       .then(() => {
         clearActiveSession();
         // Only fetch weather for activities that support it (outdoor activities)
         if (capabilities.supportsWeather) {
-          return attachRunWeather(entry).catch((e) => console.warn('Failed to attach run weather:', e));
+          attachRunWeather(entry).catch((e) => console.warn('Failed to attach run weather:', e));
         }
+        return true;
       })
-      .catch((e) => console.warn('Failed to save workout history:', e));
+      .catch((e) => {
+        console.warn('Failed to save workout history:', e);
+        return false;
+      });
     return entryId;
   }, [workout.id, workout.name, sessionMeta]);
+
+  const waitForHistorySave = useCallback(() => historySavePromise.current, []);
 
   /** Fire a local notification for the completed workout (skipped when foregrounded). */
   const triggerCompletionNotification = useCallback((entryId: string, durationMs: number) => {
@@ -1449,6 +1460,7 @@ export function useWorkoutRunner(
     engineRef.current = next;
     setEngine(next);
     historySaved.current = false;
+    historySavePromise.current = Promise.resolve(false);
     structuredWorkoutDone.current = false;
     splitsRef.current = [];
     firedWarnings.current.clear();
@@ -1934,6 +1946,8 @@ export function useWorkoutRunner(
       : null,
 
     completedEntryId,
+    workoutSessionId: workoutSessionIdRef.current,
+    waitForHistorySave,
     completedRoute,
     completedSplits,
     completedHeartRate,
