@@ -48,6 +48,12 @@ import {
 } from '../workout/workoutTypes';
 import { resolveDurationQuickStartType } from '../workout/durationInput';
 import { workoutConfigurationsEqual } from '../workout/workoutConfiguration';
+import {
+  CUSTOM_SEGMENT_NAME_MAX_LENGTH,
+  customNamePlaceholder,
+  normalizeCustomName,
+  segmentDisplayName,
+} from '../workout/segmentName';
 import { DurationInput } from './DurationInput';
 import { DistanceField } from './DistancePicker';
 import { formatConfiguredDistance } from '../workout/distancePicker';
@@ -505,7 +511,7 @@ export function WorkoutEditorForm({ initial, onSave, onSaveAsNew, onCancel, auto
           onReorder={moveBlock}
           gap={Spacing.sm}
           scrollRef={scrollRef}
-          itemLabel={(b) => (b.blockType === 'segment' ? b.label || defaultSegmentLabel(b.segmentType) : `Repeat ${b.repetitions}×`)}
+          itemLabel={(b) => (b.blockType === 'segment' ? segmentDisplayName(b) : `Repeat ${b.repetitions}×`)}
           renderItem={(block, bi, handle) => {
             const isOpen = !pushBlockEditor && expandedId === block.id;
             const blockCard = (
@@ -818,7 +824,7 @@ function SegmentSummaryRow({
         <Ionicons name={iconForSegment(segment, workoutActivity) as any} size={18} color={Colors.textSecondary} />
         <View style={sumStyles.textCol}>
           <Text style={sumStyles.title} numberOfLines={lines}>
-            {segment.label || defaultSegmentLabel(segment.segmentType)}
+            {segmentDisplayName(segment)}
           </Text>
           <Text style={sumStyles.detail} numberOfLines={lines}>{summarizeSegment(segment, paceUnit)}</Text>
         </View>
@@ -868,7 +874,7 @@ function RepeatSummaryRow({
             <View key={inner.id} style={sumStyles.innerLine}>
               <Ionicons name={iconForSegment(inner, workoutActivity) as any} size={14} color={Colors.textSecondary} />
               <Text style={sumStyles.innerText} numberOfLines={lines}>
-                {inner.label || defaultSegmentLabel(inner.segmentType)}
+                {segmentDisplayName(inner)}
                 <Text style={sumStyles.detail}>  {summarizeSegment(inner, paceUnit)}</Text>
               </Text>
             </View>
@@ -1675,6 +1681,10 @@ export function SegmentEditor({
 }) {
   const [typePickerOpen, setTypePickerOpen] = useState(false);
   const [intensityMode, setIntensityMode] = useState<IntensityMode>(getIntensityMode(segment));
+  const [nameDraft, setNameDraft] = useState(segment.customName ?? '');
+  useEffect(() => {
+    setNameDraft(segment.customName ?? '');
+  }, [segment.id, segment.customName]);
   const autoEffort = intensityToEffort(segment.intensity);
   const currentEffort = segment.effort ?? autoEffort ?? 5;
   const capabilities = workout
@@ -1818,6 +1828,31 @@ export function SegmentEditor({
           )}
         </View>
       )}
+
+      <Text style={[segStyles.sectionLabel, { marginTop: Spacing.lg }]}>Name (optional)</Text>
+      <TextInput
+        style={segStyles.nameInput}
+        value={nameDraft}
+        onChangeText={(text) => setNameDraft(text.slice(0, CUSTOM_SEGMENT_NAME_MAX_LENGTH))}
+        onBlur={() => {
+          const customName = normalizeCustomName(nameDraft);
+          setNameDraft(customName ?? '');
+          if (customName === normalizeCustomName(segment.customName)) return;
+          const next = { ...segment };
+          if (customName) next.customName = customName;
+          else delete next.customName;
+          onChange(next);
+        }}
+        placeholder={customNamePlaceholder(segment.segmentType)}
+        placeholderTextColor={Colors.textMuted}
+        autoFocus={false}
+        autoCorrect
+        autoCapitalize="sentences"
+        multiline={false}
+        maxLength={CUSTOM_SEGMENT_NAME_MAX_LENGTH}
+        returnKeyType="done"
+        accessibilityLabel="Segment name, optional"
+      />
 
       {showActivityOverride && (
         <>
@@ -2078,7 +2113,7 @@ export function RepeatGroupEditor({
         onReorder={onMoveInner}
         gap={Spacing.sm}
         scrollRef={scrollRef}
-        itemLabel={(b) => (b.blockType === 'segment' ? b.label || defaultSegmentLabel(b.segmentType) : 'Nested repeat')}
+        itemLabel={(b) => (b.blockType === 'segment' ? segmentDisplayName(b) : 'Nested repeat')}
         renderItem={(inner, ii, handle) => {
           if (inner.blockType !== 'segment') {
             return (
@@ -2707,6 +2742,7 @@ const segStyles = StyleSheet.create({
   // Type dropdown
   typeDropdown: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, backgroundColor: Colors.surface, borderRadius: BorderRadius.md, paddingVertical: Spacing.sm + 2, paddingHorizontal: Spacing.md, borderWidth: 1, borderColor: Colors.surfaceLight },
   typeDropdownText: { flex: 1, fontSize: FontSize.md, fontWeight: '700', color: Colors.textPrimary },
+  nameInput: { backgroundColor: Colors.surface, borderRadius: BorderRadius.md, paddingVertical: Spacing.sm + 2, paddingHorizontal: Spacing.md, borderWidth: 1, borderColor: Colors.surfaceLight, fontSize: FontSize.md, color: Colors.textPrimary },
   typeMenu: { marginTop: Spacing.xs, borderRadius: BorderRadius.md, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.surfaceLight, overflow: 'hidden', paddingTop: Spacing.sm, paddingBottom: Spacing.xs },
   typeMenuGroupLabel: { paddingHorizontal: Spacing.md + Spacing.sm, paddingTop: Spacing.xs },
   typeMenuItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: Spacing.sm + 2, paddingHorizontal: Spacing.md + Spacing.sm },

@@ -50,6 +50,7 @@ import {
   defaultSegmentLabel,
   segmentToIntervalType,
 } from '../workout/workoutTypes';
+import { segmentDisplayName } from '../workout/segmentName';
 import { migrateToBlockModel } from '../workout/workoutStorage';
 import { hapticTap } from '../audio/haptics';
 import { aiClientMeta, useAiOutcome, type AiInputMethod } from '../analytics/aiOutcome';
@@ -194,7 +195,7 @@ function SegmentDetail({ seg }: { seg: Segment }) {
         style={[detailStyles.intervalName, large && detailStyles.intervalNameLarge]}
         numberOfLines={large ? undefined : 1}
       >
-        {seg.label || defaultSegmentLabel(seg.segmentType)}
+        {segmentDisplayName(seg)}
       </Text>
       {dur > 0 && (
         <Text style={detailStyles.intervalTime}>{formatTime(dur)}</Text>
@@ -416,7 +417,7 @@ function describeBlocks(blocks: WorkoutBlock[], indent = '  '): string[] {
     const effort = block.targetPace != null
       ? `${formatTime(block.targetPace * 60)}/mi`
       : block.intensity;
-    const label = block.label || defaultSegmentLabel(block.segmentType);
+    const label = segmentDisplayName(block);
     return [`${indent}- ${label} (${block.segmentType}): ${target}${effort ? `, ${effort}` : ''}`];
   });
 }

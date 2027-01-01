@@ -165,4 +165,22 @@ describe('edit destination', () => {
       params: { id: 'easy' },
     });
   });
+
+  it('keeps indoor bike interval templates on the configure screen', () => {
+    const intervals: WorkoutDefinition = {
+      id: 'bike-intervals',
+      name: 'Bike intervals',
+      activityType: 'indoor_cycling',
+      createdAt: 1,
+      updatedAt: 1,
+      blocks: [
+        { id: 'wu', blockType: 'segment', segmentType: 'bike', activityType: 'indoor_cycling', target: { type: 'time', durationSeconds: 300 } },
+        { id: 'cd', blockType: 'segment', segmentType: 'bike', activityType: 'indoor_cycling', target: { type: 'time', durationSeconds: 300 } },
+      ],
+    };
+    assert.deepEqual(editWorkoutDestination(intervals, 'quick_start'), {
+      pathname: '/workout/configure',
+      params: { id: 'bike-intervals' },
+    });
+  });
 });

@@ -21,6 +21,7 @@ import {
   defaultSegmentLabel,
   parseWorkoutCategory,
 } from '../workout/workoutTypes';
+import { segmentDisplayName } from '../workout/segmentName';
 import { migrateToBlockModel } from '../workout/workoutStorage';
 import { HistorySummary, serializeHistorySummary } from './historySummary';
 
@@ -84,7 +85,7 @@ function serializeWorkoutForContext(workout: WorkoutDefinition): string {
   const serializeBlockTree = (blocks: WorkoutBlock[], indent = ''): string => {
     return blocks.map((b) => {
       if (b.blockType === 'segment') {
-        const label = b.label || defaultSegmentLabel(b.segmentType);
+        const label = segmentDisplayName(b);
         const parts = [`${label} (${b.segmentType})`];
 
         if (b.target.type === 'time' && b.target.durationSeconds) {

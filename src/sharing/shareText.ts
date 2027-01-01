@@ -16,6 +16,7 @@ import {
   formatTime,
   defaultSegmentLabel,
 } from '../workout/workoutTypes';
+import { segmentDisplayName } from '../workout/segmentName';
 import type { PaceUnit } from '../pace/paceTypes';
 import { formatDistance, formatPace, metersPerUnit, paceSuffix } from '../units/format';
 import { computeIntervalConsistency } from '../stats/intervalConsistency';
@@ -72,7 +73,7 @@ export interface PaceprintShareOptions {
 
 function describeBlock(block: WorkoutBlock, unit: PaceUnit): string {
   if (block.blockType === 'segment') {
-    const label = block.label || defaultSegmentLabel(block.segmentType);
+    const label = segmentDisplayName(block);
     if (block.target.type === 'distance' && block.target.distanceMeters) {
       return `${formatDistance(block.target.distanceMeters, unit)} ${label}`;
     }

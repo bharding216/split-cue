@@ -10,6 +10,8 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import type { WorkoutDefinition } from '../workout/workoutTypes';
 import { libraryWorkoutSubtitle } from '../workout/libraryWorkoutDisplay';
+import { classificationIcon } from '../workout/activityType';
+import { classifyWorkout } from '../workout/segmentActivity';
 import { formatLibraryRecencyLabel } from '../workout/libraryRecency';
 import { Colors, Spacing, FontSize, BorderRadius } from '../constants/theme';
 import { useUnits } from '../hooks/useUnits';
@@ -40,6 +42,11 @@ export function LibraryWorkoutCard({
         accessibilityRole="button"
         accessibilityLabel={`${workout.name}, ${subtitle}, ${recency}${workout.isFavorite ? ', pinned' : ''}`}
       >
+        <Ionicons
+          name={classificationIcon(classifyWorkout(workout)) as any}
+          size={18}
+          color={Colors.textMuted}
+        />
         <View style={styles.textCol}>
           <Text style={styles.name} numberOfLines={1}>
             {workout.name}

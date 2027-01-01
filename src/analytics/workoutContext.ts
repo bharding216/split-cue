@@ -23,6 +23,9 @@ import type { ActiveSessionSnapshot } from '../workout/activeSession';
 import type { WorkoutSource } from '../workout/tempWorkoutCache';
 import { classificationLabel, resolveWorkoutClassification } from '../workout/activityType';
 import { classifyWorkout, resolveWorkoutSegments } from '../workout/segmentActivity';
+import { customNameCounts } from '../workout/segmentName';
+import { matchingPresetId } from '../workout/quickStartPresets';
+import { templateAnalyticsProps } from '../workout/moreActivitiesCatalog';
 import {
   classifySessionEnd,
   runQualifies,
@@ -187,7 +190,13 @@ export function buildWorkoutContext(
   const intervals = flattenWorkout(workout);
   const plannedSeconds = estimatedPlannedSeconds(intervals);
   const runSegments = intervals.filter((i) => i.segmentType === 'run');
+  const named = customNameCounts(resolveWorkoutSegments(workout).map((item) => item.segment));
+  const repeatGroups = (workout.blocks ?? []).filter((block) => block.blockType === 'repeat');
   return {
+    uses_custom_segment_names: named.usesCustomNames,
+    custom_named_segment_count: named.customNamedSegmentCount,
+    repeat_group_count: repeatGroups.length,
+    round_count: repeatGroups.reduce((max, group) => Math.max(max, group.blockType === 'repeat' ? group.repetitions : 1), 1),
     activity_type: classifyWorkout(workout),
     workout_classification: classifyWorkout(workout),
     is_multisport: classifyWorkout(workout) === 'multisport',
@@ -201,6 +210,8 @@ export function buildWorkoutContext(
     workout_origin: workout.origin ?? 'manual',
     workout_category: categorizeWorkout(workout),
     quick_start_type: meta?.quickStartType,
+    ...(meta?.quickStartType ? templateAnalyticsProps(meta.quickStartType) : {}),
+    template_preset: meta?.quickStartType ? matchingPresetId(meta.quickStartType, workout, settings.paceUnit) : undefined,
     interval_count: intervals.length,
     planned_duration_s: plannedSeconds,
     planned_distance_m: totalWorkoutDistanceMeters(workout),

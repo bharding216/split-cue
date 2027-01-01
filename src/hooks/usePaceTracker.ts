@@ -43,6 +43,10 @@ import {
   addWorkoutSessionLocationListener,
   isWorkoutSessionSupported,
 } from '../../modules/workout-session';
+import {
+  createGpsTrackingController,
+  type GpsTrackingController,
+} from '../pace/gpsTrackingController';
 
 const BACKGROUND_LOCATION_TASK = 'pace-cue-background-location';
 
@@ -134,6 +138,7 @@ export function usePaceTracker(
   const foregroundSubRef = useRef<Location.LocationSubscription | null>(null);
   const sessionLocationSubRef = useRef<{ remove(): void } | null>(null);
   const trackingRef = useRef(false);
+  const gpsControllerRef = useRef<GpsTrackingController | null>(null);
   const trackSegmentsRef = useRef<GpsSample[][]>([[]]);
   /**
    * Newest sample timestamp ingested. The foreground watcher and background task can both deliver the same fixes.
@@ -268,22 +273,27 @@ export function usePaceTracker(
     commit(resumePaceState(paceStateRef.current));
   }, [commit]);
 
-  /** Start GPS tracking. */
-  const start = useCallback(async () => {
-    if (trackingRef.current) return;
-
-    // Never prompt here: the workout timer is already running. Permission is
-    // requested from the pre-run screen and the post-run background offer.
-    const { status: fgStatus } =
-      await Location.getForegroundPermissionsAsync();
-    if (fgStatus !== 'granted') {
-      setPermissionStatus('denied');
-      return;
+  const releaseNativeSubscriptions = useCallback(async () => {
+    if (foregroundSubRef.current) {
+      foregroundSubRef.current.remove();
+      foregroundSubRef.current = null;
     }
+    sessionLocationSubRef.current?.remove();
+    sessionLocationSubRef.current = null;
 
-    setPermissionStatus('granted');
-    trackingRef.current = true;
-    setIsTracking(true);
+    try {
+      const isRegistered = await TaskManager.isTaskRegisteredAsync(
+        BACKGROUND_LOCATION_TASK,
+      );
+      if (isRegistered) {
+        await Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK);
+      }
+    } catch (e) {
+      console.warn('Failed to stop background location:', e);
+    }
+  }, []);
+
+  const startNativeSubscriptions = useCallback(async (generation: number) => {
     backgroundSampleBuffer = [];
 
     // On Android the workout session (started by useWorkoutRunner for GPS
@@ -295,6 +305,7 @@ export function usePaceTracker(
 
     const { status: bgStatus } =
       await Location.getBackgroundPermissionsAsync();
+    if (gpsControllerRef.current && !gpsControllerRef.current.isDesired()) return;
     // Background permission is optional — foreground still works
     if (bgStatus !== 'granted') {
       console.warn('Background location not granted — pace tracking will pause when backgrounded');
@@ -320,6 +331,11 @@ export function usePaceTracker(
       },
     );
 
+    if (gpsControllerRef.current && !gpsControllerRef.current.isDesired()) {
+      await releaseNativeSubscriptions();
+      return;
+    }
+
     // Start background location updates (survives backgrounding)
     if (bgStatus === 'granted') {
       try {
@@ -339,31 +355,47 @@ export function usePaceTracker(
         console.warn('Failed to start background location:', e);
       }
     }
-  }, [processSample, processSessionSample]);
+    void generation;
+  }, [processSample, processSessionSample, releaseNativeSubscriptions]);
 
-  /** Stop GPS tracking. */
+  if (!gpsControllerRef.current) {
+    gpsControllerRef.current = createGpsTrackingController({
+      getForegroundPermission: async () => {
+        // Never prompt here: the workout timer is already running. Permission is
+        // requested from the pre-run screen and the post-run background offer.
+        const { status } = await Location.getForegroundPermissionsAsync();
+        return status === 'granted' ? 'granted' : status === 'denied' ? 'denied' : 'undetermined';
+      },
+      startSubscriptions: startNativeSubscriptions,
+      stopSubscriptions: releaseNativeSubscriptions,
+    });
+  }
+
+  /** Start GPS tracking. Concurrent calls share one in-flight start. */
+  const start = useCallback(async () => {
+    const controller = gpsControllerRef.current;
+    if (!controller) return;
+    await controller.start();
+    const granted = controller.permissionStatus() === 'granted';
+    setPermissionStatus(granted ? 'granted' : controller.permissionStatus() === 'denied' ? 'denied' : 'undetermined');
+    const active = controller.isActive();
+    trackingRef.current = active;
+    setIsTracking(active);
+  }, []);
+
+  /** Stop GPS tracking. Safe while a start is still waiting on permission. */
   const stop = useCallback(async () => {
+    const controller = gpsControllerRef.current;
     trackingRef.current = false;
     setIsTracking(false);
-
-    if (foregroundSubRef.current) {
-      foregroundSubRef.current.remove();
-      foregroundSubRef.current = null;
+    if (!controller) {
+      await releaseNativeSubscriptions();
+      return;
     }
-    sessionLocationSubRef.current?.remove();
-    sessionLocationSubRef.current = null;
-
-    try {
-      const isRegistered = await TaskManager.isTaskRegisteredAsync(
-        BACKGROUND_LOCATION_TASK,
-      );
-      if (isRegistered) {
-        await Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK);
-      }
-    } catch (e) {
-      console.warn('Failed to stop background location:', e);
-    }
-  }, []);
+    await controller.stop();
+    trackingRef.current = controller.isActive();
+    setIsTracking(controller.isActive());
+  }, [releaseNativeSubscriptions]);
 
   /** Reset pace state (e.g. new workout). */
   const reset = useCallback(() => {
@@ -428,9 +460,11 @@ export function usePaceTracker(
     return () => sub.remove();
   }, [drainBackgroundBuffer]);
 
-  // Clean up on unmount
+  // Clean up on unmount: cancel a pending start and release subscriptions.
   useEffect(() => {
     return () => {
+      trackingRef.current = false;
+      void gpsControllerRef.current?.dispose();
       if (foregroundSubRef.current) {
         foregroundSubRef.current.remove();
         foregroundSubRef.current = null;

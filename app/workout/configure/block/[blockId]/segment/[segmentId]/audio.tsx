@@ -23,9 +23,9 @@ import {
   DEFAULT_SETTINGS,
   Segment,
   SegmentAudioOverrides,
-  defaultSegmentLabel,
   TimeRemainingInterval,
 } from '../../../../../../../src/workout/workoutTypes';
+import { segmentDisplayName } from '../../../../../../../src/workout/segmentName';
 import { iconForSegment } from '../../../../../../../src/workout/segmentConfig';
 import type {
   PaceCueFrequency,
@@ -193,7 +193,7 @@ export default function SegmentAudioScreen() {
 
   if (!segment) return null;
 
-  const segLabel = segment.label || defaultSegmentLabel(segment.segmentType);
+  const segLabel = segmentDisplayName(segment);
   const targetText = formatTarget(segment);
   const backTitle = 'Segment';
 

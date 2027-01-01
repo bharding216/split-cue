@@ -40,6 +40,8 @@ import { requestCalendarDate } from '../../../src/navigation/calendarFocus';
 import { activityCalendarHref, activityHref } from '../../../src/navigation/activityRoutes';
 import type { PlanWorkout } from '../../../src/types/database';
 import { Colors, Spacing, FontSize, BorderRadius } from '../../../src/constants/theme';
+import { classificationIcon, resolveWorkoutClassification } from '../../../src/workout/activityType';
+import { classifyWorkout } from '../../../src/workout/segmentActivity';
 
 /* ── Constants ─────────────────────────────────────────────────────── */
 
@@ -361,6 +363,11 @@ export default function HomeScreen() {
                     accessibilityRole="button"
                     accessibilityLabel={workout.name}
                   >
+                    <Ionicons
+                      name={classificationIcon(classifyWorkout(workout)) as any}
+                      size={16}
+                      color={Colors.textMuted}
+                    />
                     <View style={styles.recentCardMain}>
                       <Text style={styles.recentName} numberOfLines={1}>
                         {workout.name}
@@ -424,6 +431,11 @@ export default function HomeScreen() {
                     accessibilityRole="button"
                     accessibilityLabel={config.name || run.workoutName}
                   >
+                    <Ionicons
+                      name={classificationIcon(resolveWorkoutClassification(run.activityType)) as any}
+                      size={16}
+                      color={Colors.textMuted}
+                    />
                     <View style={styles.recentCardMain}>
                       <Text style={styles.recentName} numberOfLines={1}>
                         {config.name || run.workoutName}
@@ -611,6 +623,7 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: Spacing.sm,
   },
   recentCardMain: {
     flex: 1,

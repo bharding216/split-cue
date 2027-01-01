@@ -28,6 +28,7 @@ import {
   type RepeatGroup,
   defaultSegmentLabel,
 } from '../workout/workoutTypes';
+import { segmentDisplayName } from '../workout/segmentName';
 import { migrateToBlockModel } from '../workout/workoutStorage';
 import { useUnits } from '../hooks/useUnits';
 import { formatPace, formatSegmentDistance } from '../units/format';
@@ -145,7 +146,7 @@ export function ModificationReview({ items, coachMessage, onApply, onKeepOrigina
   };
 
   const formatSegment = (seg: Segment): string => {
-    const label = seg.label || defaultSegmentLabel(seg.segmentType);
+    const label = segmentDisplayName(seg);
     let duration: string;
     if (seg.target.type === 'distance' && seg.target.distanceMeters) {
       duration = formatSegmentDistance(seg.target.distanceMeters, unit);

@@ -17,7 +17,7 @@ import {
 import { classifyWorkout, workoutNeedsGpsCapability } from './segmentActivity';
 import { libraryWorkoutConfigSummary, libraryWorkoutTypeLabel } from './libraryWorkoutDisplay';
 import { workoutNeedsGps } from './workoutNeedsGps';
-import type { AppSettings, WorkoutDefinition } from './workoutTypes';
+import { flattenWorkout, type AppSettings, type WorkoutDefinition } from './workoutTypes';
 
 export type GpsIndicatorStatus =
   | 'acquiring'
@@ -198,8 +198,13 @@ export function audioReadinessView(settings: AppSettings): AudioReadinessView {
   };
 }
 
+function isSimpleIndoorRide(workout: WorkoutDefinition): boolean {
+  if (classifyWorkout(workout) !== 'indoor_cycling') return false;
+  return flattenWorkout(workout).length === 1;
+}
+
 export function editWorkoutDestination(workout: WorkoutDefinition, source?: string): string | { pathname: string; params: { id: string } } {
-  if (classifyWorkout(workout) === 'indoor_cycling' && source === 'quick_start') {
+  if (source === 'quick_start' && isSimpleIndoorRide(workout)) {
     return '/workout/indoor-bike';
   }
   return { pathname: '/workout/configure', params: { id: workout.id } };

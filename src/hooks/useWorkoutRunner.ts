@@ -29,6 +29,7 @@ import {
   DISTANCE_INTERVAL_MAX_MS,
   estimatedPlannedSeconds,
   totalWorkoutDistanceMeters,
+  formatTime,
 } from '../workout/workoutTypes';
 import {
   createEngineState,
@@ -184,6 +185,10 @@ import {
   activityDurationsFromSplits,
   distanceForActivity,
 } from '../workout/activityAccounting';
+import {
+  distanceInEpochWindow,
+  fallbackIntervalDistance,
+} from '../workout/intervalDistanceAccounting';
 import {
   startLiveActivity,
   updateLiveActivity,
@@ -350,6 +355,10 @@ export interface WorkoutRunnerControls {
   capabilities: import('../workout/activityType').ActivityCapabilities;
   /** Upcoming segment activity, when known. */
   nextActivityType: import('../workout/activityType').ActivityType | null;
+  /** Round label for repeated circuits, e.g. "Round 2 of 3". */
+  roundLabel: string | null;
+  /** Upcoming segment display name and length, when known. */
+  upNextLabel: string | null;
 
   start: () => void;
   pause: () => void;
@@ -743,8 +752,31 @@ export function useWorkoutRunner(
 
     const ps = paceTrackerRef.current.getPaceState();
     const distNow = ps.totalDistanceMeters;
-    const intervalDist = distNow - intervalStartDistanceRef.current;
     const intervalCaps = capabilitiesForInterval(ci, workout);
+    const previouslyAttributed = splitsRef.current.reduce(
+      (sum, split) => sum + (split.distanceMeters ?? 0),
+      0,
+    );
+    const mixedWorkout = classifyWorkout(workout) !== 'running';
+    let intervalDist = 0;
+    if (intervalCaps.supportsDistance && settingsRef.current.paceTrackingEnabled) {
+      const track = paceTrackerRef.current.getTrackSegments();
+      const startEpoch = intervalStartedAtRef.current;
+      const endEpoch = expiredEarlier ? s.intervalEndsAt : now;
+      const reconstructed =
+        startEpoch > 0 && track.some((segment) => segment.length > 0)
+          ? distanceInEpochWindow(track, startEpoch, endEpoch, settingsRef.current.distanceAlgorithm)
+          : 0;
+      if ((expiredEarlier || mixedWorkout) && reconstructed > 1) {
+        intervalDist = reconstructed;
+      } else if (expiredEarlier || mixedWorkout) {
+        intervalDist = fallbackIntervalDistance(distNow, previouslyAttributed, true);
+      } else {
+        intervalDist = distNow - intervalStartDistanceRef.current;
+      }
+    }
+    intervalStartDistanceRef.current = previouslyAttributed + Math.max(0, intervalDist);
+    intervalStartedAtRef.current = expiredEarlier ? s.intervalEndsAt : now;
     const hasDist = intervalCaps.supportsDistance && settingsRef.current.paceTrackingEnabled && intervalDist > 1;
 
     const actualSec = actualMs / 1000;
@@ -759,6 +791,7 @@ export function useWorkoutRunner(
 
     splitsRef.current.push({
       label: ci.label,
+      ...(ci.customName ? { customName: ci.customName } : {}),
       type: ci.type,
       plannedDurationSec: ci.durationSeconds,
       actualDurationMs: actualMs,
@@ -796,14 +829,18 @@ export function useWorkoutRunner(
     if (shouldTrack) {
       if (!tracker.isTracking) {
         tracker.beginNewLeg();
-        tracker.start();
+        void tracker.start();
       } else if (activity) {
         tracker.setSampleActivity(activity);
       }
       usesGpsRef.current = true;
-    } else if (tracker.isTracking || usesGpsRef.current) {
-      tracker.stop();
-      tracker.beginNewLeg();
+    } else {
+      // Stop even when a start is still pending so a late permission
+      // response cannot reactivate GPS during Strength, Bike, Rest, or Transition.
+      void tracker.stop();
+      if (tracker.isTracking || usesGpsRef.current) {
+        tracker.beginNewLeg();
+      }
       usesGpsRef.current = false;
     }
   }, [workout]);
@@ -852,7 +889,13 @@ export function useWorkoutRunner(
       completedAt: Date.now(),
       totalDurationMs: elapsedMs,
       splits: [...finalSplits],
-      totalDistanceMeters: ps.totalDistanceMeters > 0 ? ps.totalDistanceMeters : undefined,
+      totalDistanceMeters: (() => {
+        if (executedClassification !== 'running' && executedClassification !== 'walking') {
+          const eligible = (runningDistance ?? 0) + (walkingDistance ?? 0);
+          return eligible > 0 ? eligible : undefined;
+        }
+        return ps.totalDistanceMeters > 0 ? ps.totalDistanceMeters : undefined;
+      })(),
       route: trackSegments.length > 0 ? samplesToRoute(trackSegments, settingsRef.current.distanceAlgorithm) : undefined,
       configuration: workout,
       templateId: sessionMeta?.templateId,
@@ -1007,7 +1050,10 @@ export function useWorkoutRunner(
 
         let next = advanceInterval(s);
         while (next.phase === 'running' && isIntervalExpired(next)) {
-          // Capture split for each skipped-over interval (backgrounded catch-up)
+          // Apply the skipped interval's GPS policy before attributing its split,
+          // then capture distance for that window only.
+          engineRef.current = next;
+          syncGpsForInterval(currentInterval(next));
           captureSplit(next);
           next = advanceInterval(next);
         }
@@ -1469,17 +1515,8 @@ export function useWorkoutRunner(
   useEffect(() => {
     const phase = engineRef.current.phase;
     if (phase !== 'running' && phase !== 'paused') return;
-    const tracker = paceTrackerRef.current;
-    if (needsGpsNow && !tracker.isTracking) {
-      usesGpsRef.current = true;
-      tracker.beginNewLeg();
-      tracker.start();
-    } else if (!needsGpsNow && tracker.isTracking) {
-      tracker.stop();
-      tracker.beginNewLeg();
-      usesGpsRef.current = false;
-    }
-  }, [needsGpsNow, engine.currentIndex]);
+    syncGpsForInterval(currentInterval(engineRef.current));
+  }, [needsGpsNow, engine.currentIndex, syncGpsForInterval]);
 
   // If location access is restored mid-workout, resume GPS. If it was revoked,
   // stop tracking so the run screen can explain the gap without inventing data.
@@ -1493,10 +1530,10 @@ export function useWorkoutRunner(
         .then(({ status }) => {
           const tracker = paceTrackerRef.current;
           if (status !== 'granted') {
-            if (tracker.isTracking) tracker.stop();
+            if (tracker.isTracking) void tracker.stop();
             return;
           }
-          if (!tracker.isTracking) tracker.start();
+          syncGpsForInterval(currentInterval(engineRef.current));
         })
         .catch(() => {});
     });
@@ -1524,11 +1561,12 @@ export function useWorkoutRunner(
     if (!resumeFrom) return;
     const tracker = paceTrackerRef.current;
     tracker.restore(resumeFrom.totalDistanceMeters, resumeFrom.trackSegments);
-    // Only restart GPS if the activity type actually supports it.
-    // A snapshot from a code path that set usesGps=true on an indoor ride
-    // (e.g. stale data) must not reactivate GPS.
-    if (resumeFrom.usesGps && capabilitiesForInterval(engineRef.current.intervals[engineRef.current.currentIndex], workout).supportsGps) {
-      tracker.start();
+    // Use the same activity-aware GPS sync as a normal segment change so
+    // restoration tags samples correctly and never starts GPS for Strength,
+    // indoor cycling, Rest, or Transition.
+    syncGpsForInterval(currentInterval(engineRef.current));
+    if (engineRef.current.phase === 'paused') {
+      tracker.pause();
     }
     heartRateRef.current.restore(resumeFrom.hrSamples ?? []);
     heartRateRef.current.start();
@@ -2081,6 +2119,16 @@ export function useWorkoutRunner(
     workoutClassification: plannedClassification,
     capabilities,
     nextActivityType: ni ? activityForInterval(ni, workout) : null,
+    roundLabel: ci && ci.blockHasCustomNames && ci.totalSets > 1 ? `Round ${ci.setNumber} of ${ci.totalSets}` : null,
+    upNextLabel: ni
+      ? `${ni.label}${
+          ni.openEnded
+            ? ''
+            : ni.durationSeconds > 0
+              ? ` · ${ni.durationSeconds < 60 ? `${Math.round(ni.durationSeconds)} sec` : formatTime(ni.durationSeconds)}`
+              : ''
+        }`
+      : null,
 
     start,
     pause,

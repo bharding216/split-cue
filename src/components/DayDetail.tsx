@@ -17,6 +17,9 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import type { DayEntry } from '../contexts/TrainingPlanContext';
 import type { WorkoutDefinition, WorkoutBlock, Segment, RepeatGroup, CompletedWorkout } from '../workout/workoutTypes';
 import { formatTime, totalWorkoutSeconds, totalWorkoutDistanceMeters, isDistanceInterval, defaultSegmentLabel, segmentToIntervalType } from '../workout/workoutTypes';
+import { segmentDisplayName } from '../workout/segmentName';
+import { classificationIcon } from '../workout/activityType';
+import { classifyWorkout } from '../workout/segmentActivity';
 import { Colors, Spacing, FontSize, BorderRadius, intervalColor } from '../constants/theme';
 import type { PaceUnit } from '../pace/paceTypes';
 import { useUnits } from '../hooks/useUnits';
@@ -88,7 +91,7 @@ function buildPreviewRows(workout: WorkoutDefinition): PreviewRow[] {
         repeatCount: 1,
         intervals: [{
           type: segmentToIntervalType(seg.segmentType, seg.intensity),
-          label: seg.label || defaultSegmentLabel(seg.segmentType),
+          label: segmentDisplayName(seg),
           durationSeconds: dur,
           distanceMeters: dist,
         }],
@@ -99,7 +102,7 @@ function buildPreviewRows(workout: WorkoutDefinition): PreviewRow[] {
         .filter((b): b is Segment => b.blockType === 'segment')
         .map((seg) => ({
           type: segmentToIntervalType(seg.segmentType, seg.intensity),
-          label: seg.label || defaultSegmentLabel(seg.segmentType),
+          label: segmentDisplayName(seg),
           durationSeconds: seg.target.type === 'time' ? (seg.target.durationSeconds ?? 0) : 0,
           distanceMeters: seg.target.type === 'distance' ? seg.target.distanceMeters : undefined,
         }));
@@ -161,14 +164,17 @@ function WorkoutPreview({
 
   return (
     <View style={styles.workoutPreview}>
-      {(showName || recurring) && (
-        <View style={styles.workoutNameRow}>
-          {showName ? <Text style={styles.workoutName}>{workout.name}</Text> : null}
-          {recurring && (
-            <Ionicons name="repeat-outline" size={14} color={Colors.textMuted} accessibilityLabel="Repeats" />
-          )}
-        </View>
-      )}
+      <View style={styles.workoutNameRow}>
+        <Ionicons
+          name={classificationIcon(classifyWorkout(workout)) as any}
+          size={14}
+          color={Colors.textMuted}
+        />
+        {showName ? <Text style={styles.workoutName}>{workout.name}</Text> : null}
+        {recurring && (
+          <Ionicons name="repeat-outline" size={14} color={Colors.textMuted} accessibilityLabel="Repeats" />
+        )}
+      </View>
       <Text style={styles.workoutDuration}>
         {formatWorkoutTotal(workout, unit)}
       </Text>

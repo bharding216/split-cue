@@ -42,6 +42,19 @@ const AUTO_WORKOUT_NAMES = new Set(
     '3:1 run / walk',
     '5:1 run / walk',
     'free run',
+    'indoor bike',
+    'open ride',
+    '30-minute ride',
+    '45-minute ride',
+    'bike intervals',
+    'strength training',
+    '30-minute strength',
+    '45-minute strength',
+    '60-minute strength',
+    'full body circuit',
+    'quick circuit',
+    'custom circuit',
+    'bike + run brick',
   ].map((name) => name.toLowerCase()),
 );
 
@@ -104,6 +117,8 @@ function normalizeSegment(segment: Segment): Record<string, unknown> {
   }
   const label = segment.label?.trim();
   if (label) normalized.label = label;
+  const customName = segment.customName?.replace(/\s+/g, ' ').trim();
+  if (customName) normalized.customName = customName.slice(0, 50);
   if (segment.intensity) normalized.intensity = segment.intensity;
   const effort = normalizeNumber(segment.effort);
   if (effort != null) normalized.effort = effort;

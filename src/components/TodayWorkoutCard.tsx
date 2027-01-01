@@ -14,6 +14,8 @@ import {
   scheduledWorkoutLabel,
 } from '../workout/scheduledWorkoutDisplay';
 import { Colors, Spacing, FontSize, BorderRadius } from '../constants/theme';
+import { classificationIcon } from '../workout/activityType';
+import { classifyWorkout } from '../workout/segmentActivity';
 import { useLargeText } from '../hooks/useLargeText';
 
 interface TodayWorkoutCardProps {
@@ -82,7 +84,16 @@ export function TodayWorkoutCard({ planWorkout, onView, freshlyDetailed }: Today
         <Text style={[styles.statusBadge, { color: Colors.primary }]}>Ready</Text>
       </View>
 
-      <Text style={styles.title}>{label}</Text>
+      <View style={styles.titleRow}>
+        {workoutData ? (
+          <Ionicons
+            name={classificationIcon(classifyWorkout(workoutData)) as any}
+            size={16}
+            color={Colors.textMuted}
+          />
+        ) : null}
+        <Text style={styles.title}>{label}</Text>
+      </View>
 
       <View style={styles.metaRow}>
         {duration && (
@@ -149,6 +160,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.xs,
     marginBottom: Spacing.sm,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
   },
   labelBadge: {
     fontSize: FontSize.xs,

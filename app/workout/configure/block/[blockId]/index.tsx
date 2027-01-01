@@ -11,8 +11,8 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   Segment,
   categorizeWorkout,
-  defaultSegmentLabel,
 } from '../../../../../src/workout/workoutTypes';
+import { segmentDisplayName } from '../../../../../src/workout/segmentName';
 import { resolveDurationQuickStartType } from '../../../../../src/workout/durationInput';
 import {
   RepeatGroupEditor,
@@ -128,7 +128,7 @@ export default function ConfigureBlockScreen() {
 
   const title =
     block?.blockType === 'segment'
-      ? block.label || defaultSegmentLabel(block.segmentType)
+      ? segmentDisplayName(block)
       : block?.blockType === 'repeat'
         ? `Repeat ${block.repetitions}×`
         : 'Edit block';

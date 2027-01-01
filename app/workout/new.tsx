@@ -15,7 +15,9 @@ import {
 import { useRouter, useLocalSearchParams, Stack } from 'expo-router';
 import type { QuickStartType } from '../../src/workout/workoutTypes';
 import { WorkoutTypeGrid } from '../../src/components/WorkoutTypeGrid';
+import { MoreActivitiesSection } from '../../src/components/MoreActivitiesSection';
 import { track } from '../../src/analytics/track';
+import { templateAnalyticsProps } from '../../src/workout/moreActivitiesCatalog';
 import { Colors, Spacing, FontSize } from '../../src/constants/theme';
 
 export default function NewWorkoutScreen() {
@@ -23,8 +25,9 @@ export default function NewWorkoutScreen() {
   const { addToDate } = useLocalSearchParams<{ addToDate?: string }>();
 
   const pickTemplate = (type: QuickStartType) => {
-    track('new_workout_template_picked', { type, has_date: !!addToDate });
-    track('workout_type_selected', { type, source: addToDate ? 'calendar' : 'library' });
+    const templateProps = templateAnalyticsProps(type);
+    track('new_workout_template_picked', { type, has_date: !!addToDate, ...templateProps });
+    track('workout_type_selected', { type, source: addToDate ? 'calendar' : 'library', ...templateProps });
     router.replace({
       pathname: '/workout/configure' as any,
       params: {
@@ -48,6 +51,7 @@ export default function NewWorkoutScreen() {
         </Text>
 
         <WorkoutTypeGrid onSelect={pickTemplate} />
+        <MoreActivitiesSection onSelect={pickTemplate} />
       </ScrollView>
     </>
   );

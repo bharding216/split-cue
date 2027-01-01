@@ -7,7 +7,13 @@
  */
 
 import type { CompletedWorkout, IntervalSplit, RoutePoint } from '../workout/workoutTypes';
-import { asRunningStatsWorkout } from '../workout/runningMetrics';
+import {
+  asRunningStatsWorkout,
+  contributesToRunningStats,
+  longestContinuousRunningMeters,
+  runningDistanceMeters,
+  runningRecordRoutes,
+} from '../workout/runningMetrics';
 import { analyzeElevation, aggregateByTerrain } from '../pace/elevationAnalysis';
 import type { PaceUnit } from '../pace/paceTypes';
 import { formatDistance, formatPaceValue, metersPerUnit, paceSuffix } from '../units/format';
@@ -146,6 +152,11 @@ function runningOnly(history: CompletedWorkout[]): CompletedWorkout[] {
     .filter((w): w is CompletedWorkout => w != null);
 }
 
+/** Original workouts that contain eligible running, used for continuous PRs. */
+function runningSources(history: CompletedWorkout[]): CompletedWorkout[] {
+  return history.filter(contributesToRunningStats);
+}
+
 /** Build the full records list from workout history. Display strings use `unit`. */
 function computeRecords(history: CompletedWorkout[], unit: PaceUnit): PersonalRecord[] {
   const runs = runningOnly(history);
@@ -168,12 +179,13 @@ function computeRecords(history: CompletedWorkout[], unit: PaceUnit): PersonalRe
     let bestTimeMs: number | null = null;
     let bestWorkout: CompletedWorkout | null = null;
 
-    for (const w of runs) {
-      if (!w.route || w.route.length < 2) continue;
-      const time = timeForDistance(w.route, target.meters);
-      if (time !== null && (bestTimeMs === null || time < bestTimeMs)) {
-        bestTimeMs = time;
-        bestWorkout = w;
+    for (const w of runningSources(history)) {
+      for (const route of runningRecordRoutes(w)) {
+        const time = timeForDistance(route, target.meters);
+        if (time !== null && (bestTimeMs === null || time < bestTimeMs)) {
+          bestTimeMs = time;
+          bestWorkout = w;
+        }
       }
     }
 
@@ -194,22 +206,23 @@ function computeRecords(history: CompletedWorkout[], unit: PaceUnit): PersonalRe
 
   // ── Longest run (by distance) — running only ──
   let longestDist: CompletedWorkout | null = null;
-  for (const w of runs) {
+  for (const w of runningSources(history)) {
+    const continuous = longestContinuousRunningMeters(w);
     if (
-      w.totalDistanceMeters &&
-      w.totalDistanceMeters > 0 &&
-      (!longestDist || w.totalDistanceMeters > (longestDist.totalDistanceMeters ?? 0))
+      continuous > 0 &&
+      (!longestDist || continuous > longestContinuousRunningMeters(longestDist))
     ) {
       longestDist = w;
     }
   }
-  if (longestDist && longestDist.totalDistanceMeters) {
+  if (longestDist) {
+    const continuous = longestContinuousRunningMeters(longestDist);
     records.push({
       category: 'longest_run',
       label: 'Longest Run',
       icon: 'map-outline',
-      value: longestDist.totalDistanceMeters,
-      displayValue: formatDistance(longestDist.totalDistanceMeters, unit),
+      value: continuous,
+      displayValue: formatDistance(continuous, unit),
       unit: '',
       workoutId: longestDist.workoutId,
       workoutName: longestDist.workoutName,
@@ -240,10 +253,23 @@ function computeRecords(history: CompletedWorkout[], unit: PaceUnit): PersonalRe
 
   // ── Best average pace (runs >= 1 mile) — running only ──
   let bestPace: { pace: number; workout: CompletedWorkout } | null = null;
-  for (const w of runs) {
-    const pace = avgPaceMinPerMile(w);
-    if (pace !== null && (!bestPace || pace < bestPace.pace)) {
-      bestPace = { pace, workout: w };
+  for (const w of runningSources(history)) {
+    const stats = asRunningStatsWorkout(w);
+    if (!stats) continue;
+    if ((w.activityType ?? 'running') === 'running' || w.activityType == null) {
+      const pace = avgPaceMinPerMile(stats);
+      if (pace !== null && (!bestPace || pace < bestPace.pace)) {
+        bestPace = { pace, workout: w };
+      }
+      continue;
+    }
+    for (const route of runningRecordRoutes(w)) {
+      const meters = route[route.length - 1]?.dist ?? 0;
+      const durationMs = (route[route.length - 1]?.ts ?? 0) - (route[0]?.ts ?? 0);
+      const pace = avgPaceMinPerMile({ ...stats, totalDistanceMeters: meters, totalDurationMs: durationMs });
+      if (pace !== null && (!bestPace || pace < bestPace.pace)) {
+        bestPace = { pace, workout: w };
+      }
     }
   }
   if (bestPace) {
@@ -262,18 +288,20 @@ function computeRecords(history: CompletedWorkout[], unit: PaceUnit): PersonalRe
 
   // ── Fastest uphill pace — running only ──
   let bestUphill: { pace: number; workout: CompletedWorkout } | null = null;
-  for (const w of runs) {
-    if (!w.route || w.route.length < 10) continue;
-    const analysis = analyzeElevation(w.route);
-    if (!analysis) continue;
-    const aggs = aggregateByTerrain(analysis.segments);
-    const uphill = aggs.find((a) => a.type === 'uphill');
-    if (
-      uphill?.avgPaceMinPerMile &&
-      uphill.totalDistanceMeters > 100 &&
-      (!bestUphill || uphill.avgPaceMinPerMile < bestUphill.pace)
-    ) {
-      bestUphill = { pace: uphill.avgPaceMinPerMile, workout: w };
+  for (const w of runningSources(history)) {
+    for (const route of runningRecordRoutes(w)) {
+      if (route.length < 10) continue;
+      const analysis = analyzeElevation(route);
+      if (!analysis) continue;
+      const aggs = aggregateByTerrain(analysis.segments);
+      const uphill = aggs.find((a) => a.type === 'uphill');
+      if (
+        uphill?.avgPaceMinPerMile &&
+        uphill.totalDistanceMeters > 100 &&
+        (!bestUphill || uphill.avgPaceMinPerMile < bestUphill.pace)
+      ) {
+        bestUphill = { pace: uphill.avgPaceMinPerMile, workout: w };
+      }
     }
   }
   if (bestUphill) {
@@ -292,12 +320,15 @@ function computeRecords(history: CompletedWorkout[], unit: PaceUnit): PersonalRe
 
   // ── Most elevation gain — running only ──
   let maxGain: { gain: number; workout: CompletedWorkout } | null = null;
-  for (const w of runs) {
-    if (!w.route || w.route.length < 10) continue;
-    const analysis = analyzeElevation(w.route);
-    if (!analysis) continue;
-    if (!maxGain || analysis.totalElevationGainMeters > maxGain.gain) {
-      maxGain = { gain: analysis.totalElevationGainMeters, workout: w };
+  for (const w of runningSources(history)) {
+    let gain = 0;
+    for (const route of runningRecordRoutes(w)) {
+      if (route.length < 10) continue;
+      const analysis = analyzeElevation(route);
+      if (analysis) gain += analysis.totalElevationGainMeters;
+    }
+    if (gain > 0 && (!maxGain || gain > maxGain.gain)) {
+      maxGain = { gain, workout: w };
     }
   }
   if (maxGain) {
@@ -469,9 +500,12 @@ function computeAwards(history: CompletedWorkout[]): AwardBadge[] {
   }
 
   // ── Pace milestones (fastest mile time, running only) ──
-  for (const w of sortedRuns) {
-    if (!w.route || w.route.length < 2) continue;
-    const mileTimeMs = timeForDistance(w.route, METERS_PER_MILE);
+  for (const w of runningSources(sorted)) {
+    let mileTimeMs: number | null = null;
+    for (const route of runningRecordRoutes(w)) {
+      const time = timeForDistance(route, METERS_PER_MILE);
+      if (time !== null && (mileTimeMs === null || time < mileTimeMs)) mileTimeMs = time;
+    }
     if (mileTimeMs === null) continue;
     const mileMinutes = mileTimeMs / 60000;
     for (const ms of PACE_MILESTONES) {
@@ -489,17 +523,14 @@ function computeAwards(history: CompletedWorkout[]): AwardBadge[] {
   }
 
   // ── Special awards (running-specific) ──
-  const hasHillRun = sortedRuns.some((w) => {
-    if (!w.route || w.route.length < 10) return false;
-    const analysis = analyzeElevation(w.route);
-    return analysis && analysis.totalElevationGainMeters > 50;
-  });
+  const hillGain = (w: CompletedWorkout): number =>
+    runningRecordRoutes(w).reduce((sum, route) => {
+      if (route.length < 10) return sum;
+      return sum + (analyzeElevation(route)?.totalElevationGainMeters ?? 0);
+    }, 0);
+  const hasHillRun = runningSources(sorted).some((w) => hillGain(w) > 50);
   if (hasHillRun) {
-    const hillRun = sortedRuns.find((w) => {
-      if (!w.route || w.route.length < 10) return false;
-      const analysis = analyzeElevation(w.route);
-      return analysis && analysis.totalElevationGainMeters > 50;
-    })!;
+    const hillRun = runningSources(sorted).find((w) => hillGain(w) > 50)!;
     awards.push({
       id: 'first_hills',
       label: 'Hill Climber',
@@ -511,10 +542,7 @@ function computeAwards(history: CompletedWorkout[]): AwardBadge[] {
   }
 
   // 5K finisher (running only)
-  const first5k = sortedRuns.find((w) => {
-    if (!w.route || w.route.length < 2) return false;
-    return w.route[w.route.length - 1].dist >= 5000;
-  });
+  const first5k = runningSources(sorted).find((w) => longestContinuousRunningMeters(w) >= 5000);
   if (first5k) {
     awards.push({
       id: 'first_5k',
@@ -527,10 +555,7 @@ function computeAwards(history: CompletedWorkout[]): AwardBadge[] {
   }
 
   // 10K finisher (running only)
-  const first10k = sortedRuns.find((w) => {
-    if (!w.route || w.route.length < 2) return false;
-    return w.route[w.route.length - 1].dist >= 10000;
-  });
+  const first10k = runningSources(sorted).find((w) => longestContinuousRunningMeters(w) >= 10000);
   if (first10k) {
     awards.push({
       id: 'first_10k',
@@ -633,8 +658,8 @@ export function computeStats(
 
   // Running distance only — cycling doesn't contribute to running mileage
   const runs = runningOnly(history);
-  const totalDistanceMeters = runs.reduce(
-    (sum, w) => sum + (w.totalDistanceMeters ?? 0),
+  const totalDistanceMeters = history.reduce(
+    (sum, w) => sum + runningDistanceMeters(w),
     0,
   );
   // Total training time includes all activities

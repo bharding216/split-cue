@@ -42,6 +42,7 @@ import { localeDefaultPaceUnit } from '../i18n/localeUnits';
 import { prepareWorkoutAudio } from '../audio/prepareVoice';
 import { loadConfigureDraft } from './configureDraft';
 import { configureSessionKey, restoreConfigureDraft } from './configureLifecycle';
+import { templateAnalyticsProps } from './moreActivitiesCatalog';
 
 interface ConfigureSessionValue {
   workout: WorkoutDefinition | null;
@@ -161,6 +162,7 @@ export function ConfigureSessionProvider({ children }: { children: React.ReactNo
       track('workout_config_opened', {
         source: 'quick_start',
         quick_start_type: quickStart,
+        ...templateAnalyticsProps(quickStart),
       });
       return;
     }

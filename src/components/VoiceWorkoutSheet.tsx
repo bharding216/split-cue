@@ -51,13 +51,13 @@ import {
   flattenWorkout,
   formatTime,
   totalWorkoutSeconds,
-  defaultSegmentLabel,
   segmentToIntervalType,
   categorizeWorkout,
   generateId,
   withResolvedCategory,
   type WorkoutCategory,
 } from '../workout/workoutTypes';
+import { segmentDisplayName } from '../workout/segmentName';
 import { saveWorkout } from '../workout/workoutStorage';
 import { track } from '../analytics/track';
 import { aiClientMeta, useAiOutcome } from '../analytics/aiOutcome';
@@ -199,7 +199,7 @@ function BlocksPreview({ blocks }: { blocks: WorkoutBlock[] }) {
             <View key={bi} style={prevStyles.intervalRow}>
               <View style={[prevStyles.dot, { backgroundColor: intervalColor(segmentToIntervalType(seg.segmentType, seg.intensity)) }]} />
               <Text style={prevStyles.intervalName} numberOfLines={large ? undefined : 1}>
-                {seg.label || defaultSegmentLabel(seg.segmentType)}
+                {segmentDisplayName(seg)}
               </Text>
               <Text style={prevStyles.intervalDuration}>
                 {dur > 0 ? formatTime(dur) : 'GPS'}
@@ -227,7 +227,7 @@ function BlocksPreview({ blocks }: { blocks: WorkoutBlock[] }) {
                 <View key={ii} style={prevStyles.intervalRow}>
                   <View style={[prevStyles.dot, { backgroundColor: intervalColor(segmentToIntervalType(seg.segmentType, seg.intensity)) }]} />
                   <Text style={prevStyles.intervalName} numberOfLines={large ? undefined : 1}>
-                    {seg.label || defaultSegmentLabel(seg.segmentType)}
+                    {segmentDisplayName(seg)}
                   </Text>
                   <Text style={prevStyles.intervalDuration}>
                     {dur > 0 ? formatTime(dur) : 'GPS'}

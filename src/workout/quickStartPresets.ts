@@ -21,6 +21,13 @@ import {
   seg,
   time,
   timedRunWorkout,
+  indoorBikeTemplateWorkout,
+  bikeIntervalsWorkout,
+  strengthTemplateWorkout,
+  fullBodyCircuitWorkout,
+  quickCircuitWorkout,
+  customCircuitWorkout,
+  brickTemplateWorkout,
 } from './quickStartFactory';
 import { generateId } from './workoutTypes';
 
@@ -109,6 +116,26 @@ export const QUICK_START_PRESETS: Partial<Record<QuickStartType, QuickStartPrese
     { id: 'run_walk_1_1', label: '1:1', build: () => runWalkWorkout(60, 60, 8, 'Run / Walk') },
     { id: 'run_walk_3_1', label: '3:1', build: () => runWalkWorkout(180, 60, 8, '3:1 run / walk') },
     { id: 'run_walk_5_1', label: '5:1', build: () => runWalkWorkout(300, 60, 8, '5:1 run / walk') },
+  ],
+  indoor_bike: [
+    { id: 'bike_open', label: 'Open ride', build: () => indoorBikeTemplateWorkout('open', 'Indoor bike') },
+    { id: 'bike_30', label: '30 min', build: () => indoorBikeTemplateWorkout(1800, '30-minute ride') },
+    { id: 'bike_45', label: '45 min', build: () => indoorBikeTemplateWorkout(2700, '45-minute ride') },
+    { id: 'bike_intervals', label: 'Intervals', build: () => bikeIntervalsWorkout() },
+  ],
+  strength: [
+    { id: 'strength_open', label: 'Open workout', build: () => strengthTemplateWorkout('open') },
+    { id: 'strength_30', label: '30 min', build: () => strengthTemplateWorkout(1800) },
+    { id: 'strength_45', label: '45 min', build: () => strengthTemplateWorkout(2700) },
+    { id: 'strength_60', label: '60 min', build: () => strengthTemplateWorkout(3600) },
+  ],
+  circuit: [
+    { id: 'circuit_full', label: 'Full body', build: () => fullBodyCircuitWorkout() },
+    { id: 'circuit_quick', label: 'Quick circuit', build: () => quickCircuitWorkout() },
+    { id: 'circuit_custom', label: 'Custom circuit', build: () => customCircuitWorkout() },
+  ],
+  brick: [
+    { id: 'brick_default', label: 'Bike + run', build: () => brickTemplateWorkout() },
   ],
 };
 

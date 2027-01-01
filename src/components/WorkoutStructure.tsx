@@ -6,7 +6,8 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import type { WorkoutDefinition, WorkoutBlock, Segment, RepeatGroup } from '../workout/workoutTypes';
-import { formatTime, defaultSegmentLabel, segmentToIntervalType } from '../workout/workoutTypes';
+import { formatTime, segmentToIntervalType } from '../workout/workoutTypes';
+import { segmentDisplayName } from '../workout/segmentName';
 import { Colors, Spacing, FontSize, BorderRadius, intervalColor } from '../constants/theme';
 import type { PaceUnit } from '../pace/paceTypes';
 import { useUnits } from '../hooks/useUnits';
@@ -36,8 +37,8 @@ function getRows(blocks: WorkoutBlock[], unit: PaceUnit): StructureRow[] {
         // Single-segment repeat: inline
         const seg = rg.blocks[0] as Segment;
         const label = rg.repetitions > 1
-          ? `${rg.repetitions}× ${seg.label || defaultSegmentLabel(seg.segmentType)}`
-          : seg.label || defaultSegmentLabel(seg.segmentType);
+          ? `${rg.repetitions}× ${segmentDisplayName(seg)}`
+          : segmentDisplayName(seg);
         rows.push({
           label: appendTarget(label, seg, unit),
           detail: seg.intensity ? seg.intensity.charAt(0).toUpperCase() + seg.intensity.slice(1) : '',
@@ -46,7 +47,7 @@ function getRows(blocks: WorkoutBlock[], unit: PaceUnit): StructureRow[] {
       } else {
         // Multi-segment repeat: show header + inner
         const firstSeg = rg.blocks.find((b): b is Segment => b.blockType === 'segment');
-        const mainLabel = firstSeg ? (firstSeg.label || defaultSegmentLabel(firstSeg.segmentType)) : 'Repeat';
+        const mainLabel = firstSeg ? segmentDisplayName(firstSeg) : 'Repeat';
         const secondSeg = rg.blocks.length > 1 ? rg.blocks.find((b, i): b is Segment => i > 0 && b.blockType === 'segment') : undefined;
 
         let detail = '';
@@ -90,7 +91,7 @@ function appendTarget(label: string, seg: Segment, unit: PaceUnit): string {
 }
 
 function segmentRow(seg: Segment, unit: PaceUnit): StructureRow {
-  const label = seg.label || defaultSegmentLabel(seg.segmentType);
+  const label = segmentDisplayName(seg);
   return {
     label: appendTarget(label, seg, unit),
     detail: seg.intensity ? seg.intensity.charAt(0).toUpperCase() + seg.intensity.slice(1) : '',

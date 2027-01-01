@@ -15,15 +15,18 @@ import {
 import { useRouter } from 'expo-router';
 import type { QuickStartType } from '../../../src/workout/workoutTypes';
 import { WorkoutTypeGrid } from '../../../src/components/WorkoutTypeGrid';
+import { MoreActivitiesSection } from '../../../src/components/MoreActivitiesSection';
 import { track } from '../../../src/analytics/track';
+import { templateAnalyticsProps } from '../../../src/workout/moreActivitiesCatalog';
 import { Colors, Spacing, FontSize } from '../../../src/constants/theme';
 
 export default function NewRunScreen() {
   const router = useRouter();
 
   const openQuickStart = (type: QuickStartType) => {
-    track('home_template_tapped', { type });
-    track('workout_type_selected', { type, source: 'new_run' });
+    const templateProps = templateAnalyticsProps(type);
+    track('home_template_tapped', { type, ...templateProps });
+    track('workout_type_selected', { type, source: 'new_run', ...templateProps });
     router.push({ pathname: '/workout/configure' as any, params: { quickStart: type } });
   };
 
@@ -34,6 +37,7 @@ export default function NewRunScreen() {
       showsVerticalScrollIndicator={false}
     >
       <WorkoutTypeGrid onSelect={openQuickStart} />
+      <MoreActivitiesSection onSelect={openQuickStart} />
 
       <TouchableOpacity
         onPress={() => router.push('/workout-types' as any)}

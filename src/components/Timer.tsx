@@ -15,7 +15,11 @@ export function Timer({ remainingSeconds, intervalType, label }: TimerProps) {
 
   return (
     <View style={styles.container}>
-      <Text style={[styles.label, { color }]} maxFontSizeMultiplier={MaxFontScale.display}>
+      <Text
+        style={[styles.label, { color }]}
+        maxFontSizeMultiplier={MaxFontScale.display}
+        numberOfLines={2}
+      >
         {label.toUpperCase()}
       </Text>
       <Text

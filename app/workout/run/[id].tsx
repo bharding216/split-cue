@@ -1401,11 +1401,15 @@ function ActiveWorkoutInner({
         contentContainerStyle={styles.runScrollContent}
         showsVerticalScrollIndicator={false}
       >
+        {runner.roundLabel ? (
+          <Text style={styles.roundLabel}>{runner.roundLabel}</Text>
+        ) : null}
+
         {/* Main timer — or distance display for distance-based intervals */}
         <View style={[styles.timerArea, large && styles.timerAreaLarge]}>
           {runner.isOpenEnded ? (
             <View style={styles.distanceTimerArea}>
-              <Text style={styles.distLabel} maxFontSizeMultiplier={MaxFontScale.display}>
+              <Text style={styles.distLabel} maxFontSizeMultiplier={MaxFontScale.display} numberOfLines={2}>
                 {runner.currentLabel}
               </Text>
               <Text
@@ -1454,6 +1458,10 @@ function ActiveWorkoutInner({
             />
           )}
         </View>
+
+        {runner.upNextLabel ? (
+          <Text style={styles.upNextLabel}>Up next  {runner.upNextLabel}</Text>
+        ) : null}
 
         {/* Progress bar */}
         {!runner.isOpenEnded && (
@@ -3232,6 +3240,21 @@ const styles = StyleSheet.create({
     fontSize: FontSize.lg,
     fontWeight: '700',
     color: Colors.textSecondary,
+    marginBottom: Spacing.sm,
+    textAlign: 'center',
+  },
+  roundLabel: {
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Colors.textMuted,
+    textAlign: 'center',
+    marginBottom: Spacing.xs,
+  },
+  upNextLabel: {
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+    textAlign: 'center',
     marginBottom: Spacing.sm,
   },
   distRemaining: {

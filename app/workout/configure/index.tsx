@@ -853,6 +853,11 @@ export default function ConfigureWorkoutScreen() {
                   track('workout_preset_selected', {
                     type: quickStart,
                     preset_id: presetId,
+                    template_preset: presetId,
+                    template_category:
+                      quickStart === 'indoor_bike' || quickStart === 'strength' || quickStart === 'circuit' || quickStart === 'brick'
+                        ? 'more_activities'
+                        : 'running',
                   });
                 };
                 const current = latestRef.current ?? workout;

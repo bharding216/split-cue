@@ -7,7 +7,8 @@ import { View, ActivityIndicator, StyleSheet, TouchableOpacity, Text } from 'rea
 import { Stack, useLocalSearchParams, useRouter, useGlobalSearchParams } from 'expo-router';
 import { ScrollView } from 'react-native-gesture-handler';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { categorizeWorkout, defaultSegmentLabel } from '../../../../../../../src/workout/workoutTypes';
+import { categorizeWorkout } from '../../../../../../../src/workout/workoutTypes';
+import { segmentDisplayName } from '../../../../../../../src/workout/segmentName';
 import { resolveDurationQuickStartType } from '../../../../../../../src/workout/durationInput';
 import { SegmentEditor } from '../../../../../../../src/components/WorkoutEditorForm';
 import {
@@ -89,7 +90,7 @@ export default function ConfigureInnerSegmentScreen() {
   }, [router, blockId, segmentId, search.id, search.quickStart]);
 
   const title = inner
-    ? inner.segment.label || defaultSegmentLabel(inner.segment.segmentType)
+    ? segmentDisplayName(inner.segment)
     : 'Edit segment';
   const backTitle =
     group?.blockType === 'repeat' ? `Repeat ${group.repetitions}×` : 'Edit block';

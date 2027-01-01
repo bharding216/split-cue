@@ -95,6 +95,11 @@ export interface Segment {
   blockType: 'segment';
   segmentType: SegmentType;
   label?: string;
+  /**
+   * Optional user-facing name for this segment, such as "Push-ups".
+   * Does not replace activity type, purpose, target, or intensity.
+   */
+  customName?: string;
   target: SegmentTarget;
   intensity?: Intensity;
   effort?: number; // 1-10 numeric intensity
@@ -214,6 +219,8 @@ export interface FlatInterval {
   durationSeconds: number;
   distanceMeters?: number;
   label: string;
+  /** Optional custom name copied from the source segment. */
+  customName?: string;
   effort?: number;
   targetPace?: number;
   targetHeartRate?: number;
@@ -246,6 +253,8 @@ export interface FlatInterval {
   capabilities?: import('./activityType').ActivityCapabilities;
   /** Original segment id, used to match mid-workout edits. */
   segmentId?: string;
+  /** True when this repeat group contains at least one custom-named segment. */
+  blockHasCustomNames?: boolean;
 }
 
 // ── Engine state ─────────────────────────────────────────────────────
@@ -344,6 +353,8 @@ export interface IntervalSplit {
   purpose?: import('./segmentActivity').SegmentPurpose;
   /** Original segment id when known. */
   segmentId?: string;
+  /** Snapshot of the custom name at execution time, if one was set. */
+  customName?: string;
 }
 
 // ── Workout Tags ─────────────────────────────────────────────────────
@@ -380,7 +391,19 @@ export const WORKOUT_NOTES_MAX_LENGTH = 1000;
 
 // ── Quick Start & Completed Workout ──────────────────────────────────
 
-export type QuickStartType = 'free_run' | 'distance' | 'timed' | 'intervals' | 'tempo' | 'easy_run' | 'run_walk' | 'custom';
+export type QuickStartType =
+  | 'free_run'
+  | 'distance'
+  | 'timed'
+  | 'intervals'
+  | 'tempo'
+  | 'easy_run'
+  | 'run_walk'
+  | 'custom'
+  | 'indoor_bike'
+  | 'strength'
+  | 'circuit'
+  | 'brick';
 
 /** Conditions at the end of a run, from Apple WeatherKit. Stored in metric. */
 export interface RunWeather {
@@ -582,6 +605,16 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
 // ── Segment helpers ──────────────────────────────────────────────────
 
+function resolvedCustomName(value: string | undefined): string | undefined {
+  const trimmed = value?.replace(/\s+/g, ' ').trim();
+  if (!trimmed) return undefined;
+  return trimmed.slice(0, 50);
+}
+
+function resolvedSegmentLabel(seg: Segment): string {
+  return resolvedCustomName(seg.customName) || seg.label || defaultSegmentLabel(seg.segmentType);
+}
+
 /** Default user-facing label for a segment type. */
 export function defaultSegmentLabel(st: SegmentType): string {
   switch (st) {
@@ -761,7 +794,7 @@ export function formatDistanceShort(meters: number, unit: 'minPerMile' | 'minPer
 /** Summarize a segment for spoken block summaries. */
 function summarizeSegment(seg: Segment, withIntensity: boolean): BlockSegmentSummary {
   return {
-    label: seg.label || defaultSegmentLabel(seg.segmentType),
+    label: resolvedSegmentLabel(seg),
     durationSeconds: segmentDuration(seg),
     distanceMeters: segmentDistance(seg),
     intensity: withIntensity && seg.intensity !== 'easy' ? seg.intensity : undefined,
@@ -788,7 +821,8 @@ function flattenBlockTree(
         type: segmentToIntervalType(seg.segmentType, seg.intensity),
         durationSeconds: segmentDuration(seg),
         distanceMeters: segmentDistance(seg),
-        label: seg.label || defaultSegmentLabel(seg.segmentType),
+        label: resolvedSegmentLabel(seg),
+        customName: resolvedCustomName(seg.customName),
         effort: seg.effort ?? (seg.intensity ? intensityToEffort(seg.intensity) : undefined),
         targetPace: seg.targetPace,
         targetHeartRate: seg.targetHeartRate,
@@ -815,6 +849,7 @@ function flattenBlockTree(
       const rg = block;
       const innerSegments = collectSegments(rg.blocks);
       const summary = innerSegments.map((s) => summarizeSegment(s, true));
+      const blockHasCustomNames = innerSegments.some((s) => resolvedCustomName(s.customName) != null);
 
       for (let r = 0; r < rg.repetitions; r++) {
         let innerIdx = 0;
@@ -825,7 +860,9 @@ function flattenBlockTree(
               type: segmentToIntervalType(seg.segmentType, seg.intensity),
               durationSeconds: segmentDuration(seg),
               distanceMeters: segmentDistance(seg),
-              label: seg.label || defaultSegmentLabel(seg.segmentType),
+              label: resolvedSegmentLabel(seg),
+              customName: resolvedCustomName(seg.customName),
+              blockHasCustomNames,
               effort: seg.effort ?? (seg.intensity ? intensityToEffort(seg.intensity) : undefined),
               targetPace: seg.targetPace,
               targetHeartRate: seg.targetHeartRate,

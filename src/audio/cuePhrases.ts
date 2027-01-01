@@ -31,6 +31,7 @@ import {
 } from '../workout/workoutTypes';
 import { cueDistanceMeters } from './cueSchedule';
 import { type Clip, clipKey } from './clipKey';
+import { sanitizeSpokenName } from '../workout/segmentName';
 
 export interface CueContext {
   /** The label of the interval that just started (e.g. "Hard", "Easy", "Warm Up"). */
@@ -64,6 +65,9 @@ export interface CueContext {
   currentActivity?: import('../workout/activityType').ActivityType | null;
   nextActivity?: import('../workout/activityType').ActivityType | null;
   currentPurpose?: import('../workout/segmentActivity').SegmentPurpose;
+  currentCustomName?: string;
+  nextCustomName?: string;
+  blockHasCustomNames?: boolean;
 }
 
 /** A spoken phrase: the clips that play it in the premium voice, and the text device TTS speaks. */
@@ -133,6 +137,9 @@ export function buildCueContext(
     currentActivity: ci.activityType ?? null,
     nextActivity: ni?.activityType ?? null,
     currentPurpose: ci.purpose,
+    currentCustomName: ci.customName,
+    nextCustomName: ni?.customName,
+    blockHasCustomNames: ci.blockHasCustomNames,
   };
 }
 
@@ -218,6 +225,26 @@ function startingPiece(label: string): Piece {
   return piece(`Starting ${label} for`, undefined, '3 minutes.');
 }
 
+function customNamePiece(name: string, final: boolean): Piece {
+  const spoken = sanitizeSpokenName(name);
+  return final ? piece(`${spoken}.`) : piece(`${spoken}.`, undefined, '45 seconds.');
+}
+
+function beginCustomPiece(name: string): Piece {
+  const spoken = sanitizeSpokenName(name);
+  return piece(`Begin ${spoken.toLowerCase()}.`);
+}
+
+function roundPiece(setNumber: number, totalSets: number): Piece {
+  if (setNumber >= totalSets) return piece('Final round.');
+  return piece(`Round ${setNumber} of ${totalSets}.`);
+}
+
+function upNextNamePiece(name: string): Piece {
+  const spoken = sanitizeSpokenName(name);
+  return piece(`Up next, ${spoken.toLowerCase()}.`);
+}
+
 function startEffortPiece(effort: number): Piece {
   return piece(`${effort} out of 10 effort.`, `${MEASURE_BEFORE} 3 minutes`);
 }
@@ -285,6 +312,29 @@ export function intervalStartCue(ctx: CueContext): CuePhrase | null {
   if (ctx.currentPurpose === 'transition' && measure(true).length === 0) {
     return toPhrase([piece(`When you're ready, ${nextActivityStartText(ctx.nextActivity)}.`)]);
   }
+
+  const custom = ctx.currentCustomName ? sanitizeSpokenName(ctx.currentCustomName) : '';
+  if (custom) {
+    const pieces: Piece[] = [];
+    const totalSets = ctx.totalSets ?? 1;
+    if (ctx.blockHasCustomNames && ctx.isFirstInSet && totalSets > 1) {
+      pieces.push(roundPiece(ctx.setNumber ?? 1, totalSets));
+    }
+    if (measure(true).length === 0) {
+      pieces.push(beginCustomPiece(custom));
+    } else {
+      pieces.push(customNamePiece(custom, false), ...measure(!ctx.effort && ctx.targetHeartRate == null && ctx.targetPace == null));
+      if (ctx.effort) pieces.push(startEffortPiece(ctx.effort));
+      if (ctx.targetPace != null && isFinite(ctx.targetPace)) {
+        pieces.push(...targetPacePieces(ctx.targetPace, ctx.paceUnit));
+      }
+      if (ctx.targetHeartRate != null) {
+        pieces.push(targetHrPiece(ctx.targetHeartRate));
+      }
+    }
+    return toPhrase(pieces);
+  }
+
   if (measure(true).length === 0) {
     return ctx.currentLabel ? toPhrase([blockTitlePiece(ctx.currentLabel)]) : null;
   }
@@ -292,15 +342,24 @@ export function intervalStartCue(ctx: CueContext): CuePhrase | null {
   const pieces: Piece[] = [];
   const blockTitle = ctx.blockName || `interval ${ctx.blockNumber}`;
   const totalSets = ctx.totalSets ?? 1;
-  if (ctx.isFirstInBlock && totalSets > 1) {
+  const circuit = !!ctx.blockHasCustomNames;
+  if (!circuit && ctx.isFirstInBlock && totalSets > 1) {
     pieces.push(blockTitlePiece(blockTitle), ...blockSummaryPieces(ctx.blockSegments ?? []), setsPiece(totalSets));
-  } else if (ctx.isFirstInBlock && (ctx.blockIntervalCount ?? 0) > 1) {
+  } else if (!circuit && ctx.isFirstInBlock && (ctx.blockIntervalCount ?? 0) > 1) {
     pieces.push(blockTitlePiece(blockTitle));
   } else if (ctx.isFirstInSet && totalSets > 1) {
-    pieces.push(setNumberPiece(ctx.setNumber ?? 1), setTotalPiece(totalSets));
+    if (circuit) pieces.push(roundPiece(ctx.setNumber ?? 1, totalSets));
+    else pieces.push(setNumberPiece(ctx.setNumber ?? 1), setTotalPiece(totalSets));
   }
 
   pieces.push(startingPiece(ctx.currentLabel ?? ''), ...measure(!ctx.effort));
+  if (
+    (ctx.currentPurpose === 'rest' || ctx.currentPurpose === 'recovery') &&
+    ctx.nextCustomName &&
+    (ctx.currentDuration ?? 0) > 10
+  ) {
+    pieces.push(upNextNamePiece(ctx.nextCustomName));
+  }
   if (ctx.effort) pieces.push(startEffortPiece(ctx.effort));
   if (ctx.targetPace != null && isFinite(ctx.targetPace)) {
     pieces.push(...targetPacePieces(ctx.targetPace, ctx.paceUnit));
@@ -317,7 +376,21 @@ export function warningCue(ctx: CueContext): CuePhrase | null {
   if (ctx.warningSeconds) pieces.push(warningSecondsPiece(ctx.warningSeconds));
 
   const nextMeasure = (final: boolean) => measurePieces(ctx.nextDuration, ctx.nextDistanceMeters, final);
-  if (ctx.nextLabel && nextMeasure(true).length > 0) {
+  const shortRest = (ctx.currentDuration ?? 0) > 0 && (ctx.currentDuration ?? 0) <= 20;
+  const alreadyAnnouncedNext =
+    shortRest &&
+    (ctx.currentPurpose === 'rest' || ctx.currentPurpose === 'recovery') &&
+    !!ctx.nextCustomName;
+  if (alreadyAnnouncedNext) {
+    return pieces.length > 0 ? toPhrase(pieces) : null;
+  }
+  if (ctx.nextCustomName && nextMeasure(true).length > 0) {
+    pieces.push(upNextNamePiece(ctx.nextCustomName));
+    if (!shortRest) pieces.push(...nextMeasure(!ctx.nextEffort));
+    if (!shortRest && ctx.nextTargetHeartRate != null) {
+      pieces.push(targetHrPiece(ctx.nextTargetHeartRate));
+    }
+  } else if (ctx.nextLabel && nextMeasure(true).length > 0) {
     pieces.push(nextUpPiece(ctx.nextLabel), ...nextMeasure(!ctx.nextEffort));
     if (ctx.nextEffort) pieces.push(nextEffortPiece(ctx.nextEffort));
     if (ctx.nextTargetPace != null && isFinite(ctx.nextTargetPace)) {

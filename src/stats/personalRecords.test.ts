@@ -269,6 +269,60 @@ test('IndoorBikeConfig with custom values round-trips through JSON', () => {
   assert.equal(parsed.customHeartRate, 145);
 });
 
+test('split running legs do not create a continuous fastest-mile record', () => {
+  const half = MILE / 2;
+  const mixed: CompletedWorkout = {
+    id: 'mix-mile',
+    workoutId: 'hybrid',
+    workoutName: 'Hybrid',
+    completedAt: START,
+    totalDurationMs: 20 * 60_000,
+    activityType: 'multisport',
+    runningDistanceMeters: MILE,
+    splits: [
+      { label: 'Run', type: 'hard', segmentType: 'run', activityType: 'running', plannedDurationSec: 0, actualDurationMs: 240_000, distanceMeters: half, avgPaceMinPerMile: 8, avgPaceMinPerKm: null, targetPace: undefined, effort: undefined },
+      { label: 'Strength', type: 'hard', segmentType: 'strength', activityType: 'strength', plannedDurationSec: 0, actualDurationMs: 600_000, distanceMeters: null, avgPaceMinPerMile: null, avgPaceMinPerKm: null, targetPace: undefined, effort: undefined },
+      { label: 'Run', type: 'hard', segmentType: 'run', activityType: 'running', plannedDurationSec: 0, actualDurationMs: 240_000, distanceMeters: half, avgPaceMinPerMile: 8, avgPaceMinPerKm: null, targetPace: undefined, effort: undefined },
+    ],
+    route: [
+      { lat: 40, lng: -74, alt: null, ts: START, dist: 0, activityType: 'running', leg: 0 },
+      { lat: 40.01, lng: -74, alt: null, ts: START + 240_000, dist: half, activityType: 'running', leg: 0 },
+      { lat: 40.01, lng: -74, alt: null, ts: START + 840_000, dist: half, activityType: 'running', leg: 1 },
+      { lat: 40.02, lng: -74, alt: null, ts: START + 1_080_000, dist: MILE, activityType: 'running', leg: 1 },
+    ],
+  };
+  const stats = computeStats([mixed]);
+  assert.equal(stats.totalDistanceMeters, MILE);
+  assert.ok(!stats.records.some((record) => record.category === 'fastest_mile'));
+  assert.ok(!stats.awards.some((award) => award.id === 'pace_sub12'));
+});
+
+test('strength and indoor cycling do not earn running distance awards', () => {
+  const history: CompletedWorkout[] = [
+    {
+      id: 's',
+      workoutId: 's',
+      workoutName: 'Strength',
+      completedAt: START,
+      totalDurationMs: 40 * 60_000,
+      activityType: 'strength',
+    },
+    {
+      id: 'b',
+      workoutId: 'b',
+      workoutName: 'Ride',
+      completedAt: START + DAY,
+      totalDurationMs: 40 * 60_000,
+      totalDistanceMeters: 20 * MILE,
+      activityType: 'indoor_cycling',
+    },
+  ];
+  const stats = computeStats(history);
+  assert.equal(stats.totalDistanceMeters, 0);
+  assert.ok(!stats.awards.some((award) => award.id.startsWith('dist_')));
+  assert.ok(!stats.records.some((record) => record.category === 'longest_run'));
+});
+
 test('IndoorBikeConfig audioSettings are preserved through JSON', () => {
   const config = {
     duration: 'open' as const,
